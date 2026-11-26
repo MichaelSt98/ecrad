@@ -56,6 +56,43 @@ contains
     !$acc end parallel loop
   end subroutine tripleclouds_clear_optics_sw_acc
 
+  ! Staged cloudy-region optics for one level of one column.
+  subroutine tripleclouds_cloudy_optics_sw_acc(ng,nband,mu0,band,od,ssa,g, &
+       & od_cloud,ssa_cloud,g_cloud,scaling,do_delta,r,t,rd,td,tt)
+    use parkind1, only : jprb
+    use radiation_two_stream, only : calc_ref_trans_sw_scalar_omp
+    implicit none
+    integer, intent(in) :: ng,nband,band(ng)
+    real(jprb), intent(in) :: mu0,od(ng),ssa(ng),g(ng)
+    real(jprb), intent(in) :: od_cloud(nband),ssa_cloud(nband),g_cloud(nband),scaling(2)
+    logical, intent(in) :: do_delta
+    real(jprb), intent(out) :: r(ng,2),t(ng,2),rd(ng,2),td(ng,2),tt(ng,2)
+    real(jprb) :: scatter,cloud_scatter,ot,st,gt,f
+    integer :: jg,jreg,iband
+    !$acc data copyin(band,od,ssa,g,od_cloud,ssa_cloud,g_cloud,scaling) copyout(r,t,rd,td,tt)
+    !$acc parallel loop collapse(2) private(iband,scatter,cloud_scatter,ot,st,gt,f)
+    do jreg=1,2
+      do jg=1,ng
+        iband=band(jg)
+        scatter=od(jg)*ssa(jg)
+        cloud_scatter=od_cloud(iband)*ssa_cloud(iband)*scaling(jreg)
+        ot=od(jg)+od_cloud(iband)*scaling(jreg)
+        st=(scatter+cloud_scatter)/ot
+        gt=(scatter*g(jg)+cloud_scatter*g_cloud(iband))/(scatter+cloud_scatter)
+        if (do_delta) then
+          f=gt*gt
+          ot=ot*(1.0_jprb-st*f)
+          st=st*(1.0_jprb-f)/(1.0_jprb-st*f)
+          gt=gt/(1.0_jprb+gt)
+        end if
+        call calc_ref_trans_sw_scalar_omp(mu0,ot,st,gt,r(jg,jreg),t(jg,jreg), &
+             & rd(jg,jreg),td(jg,jreg),tt(jg,jreg))
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc end data
+  end subroutine tripleclouds_cloudy_optics_sw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the shortwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -324,6 +361,14 @@ contains
       ! Cloudy layers
       do jlev = 1,nlev ! Start at top-of-atmosphere
         if (.not. is_clear_sky_layer(jlev)) then
+#ifdef _OPENACC
+          call tripleclouds_cloudy_optics_sw_acc(ng,config%n_bands_sw,mu0, &
+               & config%i_band_from_reordered_g_sw,od(:,jlev,jcol),ssa(:,jlev,jcol),g(:,jlev,jcol), &
+               & od_cloud(:,jlev,jcol),ssa_cloud(:,jlev,jcol),g_cloud(:,jlev,jcol), &
+               & od_scaling(2:3,jlev,jcol),config%do_sw_delta_scaling_with_gases, &
+               & reflectance(:,:,jlev),transmittance(:,:,jlev),ref_dir(:,:,jlev), &
+               & trans_dir_diff(:,:,jlev),trans_dir_dir(:,:,jlev))
+#else
           do jreg = 2,nregions
             do jg = 1,ng
               ! Mapping from g-point to band
@@ -355,6 +400,7 @@ contains
                &  reflectance(:,:,jlev), transmittance(:,:,jlev), &
                &  ref_dir(:,:,jlev), trans_dir_diff(:,:,jlev), &
                &  trans_dir_dir(:,:,jlev))
+#endif
         end if
       end do
 

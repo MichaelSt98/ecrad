@@ -137,7 +137,7 @@ Completed milestones:
   fresh A100 run (job 33885092) passed 72/74 selected tests; the two SP
   per-band IFS driver comparisons failed at 0.0020752 W m-2 against the
   unchanged 0.002 W m-2 threshold.
-  Cloudy shortwave layers and adding remain on the host.
+  At that milestone cloudy shortwave layers and adding remained on the host.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
 - The full A100 CTest run on `a69ee1f` failed 26 of 216 tests: SPARTACUS
@@ -192,6 +192,26 @@ The branch is not production-ready: full-array transfers in the hybrid bridge
 need particular scrutiny for simultaneous calls on shared objects.
 
 ## Next milestones
+
+In progress: a per-layer staged GPU implementation of shortwave cloudy
+optics passed isolated A100 comparisons for both precisions and both
+delta-scaling settings (job 33887263). The selected integrated A100 suite
+passed 72/74 tests (job 33886785); the two previously accepted SP per-band
+driver comparisons reached 0.0020142 W m-2 versus 0.002 W m-2. The CPU
+regression passed 64/64. Direct standalone CPU/GPU comparisons over
+`ecckd_tc`, `ecckd_tc_bands` and `tripleclouds` found maxima for net SW and
+clear net SW of 1.02e-8 and 1.03e-8 W m-2 in DP, and 0.00910 and
+0.01075 W m-2 in SP, respectively. These are end-to-end differences, not
+isolated errors of the cloudy kernel. This per-layer staging is not a
+performance endpoint.
+
+After the full target port is complete, perform a single-node CPU versus GPU
+performance comparison using the methodology in `../ecrad-dev/how_to_benchmark.md`
+as a guide, adapted to ecCKD/Tripleclouds. Record exact revisions, hardware,
+compiler/build options, workload and precision, CPU core/thread placement,
+GPU allocation, warm-up, repetitions, synchronized timing boundaries and
+numerical agreement. Include end-to-end time and transfer/staging costs; do
+not claim speedup until the hybrid staging bottlenecks have been assessed.
 
 1. Port the remaining ecCKD calculations and verify intermediate optical properties against
    the hybrid implementation, both precisions and relevant gas modes.

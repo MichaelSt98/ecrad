@@ -3,14 +3,16 @@
 program acc_tripleclouds_clear_sw
   use parkind1, only : jprb
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc
+  use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc
   use radiation_two_stream, only : calc_ref_trans_sw
   implicit none
   integer, parameter :: ng=7,nlev=4
   real(jprb) :: od(ng,nlev),ssa(ng,nlev),g(ng,nlev),mu,tol
   real(jprb) :: r(ng,nlev),t(ng,nlev),rd(ng,nlev),td(ng,nlev),tt(ng,nlev)
   real(jprb) :: rh(ng,nlev),th(ng,nlev),rdh(ng,nlev),tdh(ng,nlev),tth(ng,nlev)
-  integer :: i,k,j,on_host
+  real(jprb) :: rc(ng,2),tc(ng,2),rdc(ng,2),tdc(ng,2),ttc(ng,2)
+  real(jprb) :: oc(3),sc(3),gc(3),scale(2),ot(ng,2),st(ng,2),gt(ng,2),s1,s2,f
+  integer :: band(ng),i,k,j,on_host,reg,b
   do k=1,nlev
     do j=1,ng
       od(j,k)=0.03_jprb*real(j*k,jprb)
@@ -42,4 +44,36 @@ program acc_tripleclouds_clear_sw
     if (maxval(abs(tt-tth)) > tol) error stop 'direct transmittance mismatch'
   end do
   !$acc exit data delete(od,ssa,g,r,t,rd,td,tt)
+  band = [1,2,3,1,2,3,1]
+  oc = [0.1_jprb,0.3_jprb,0.8_jprb]
+  sc = [0.7_jprb,0.8_jprb,0.9_jprb]
+  gc = [0.4_jprb,0.5_jprb,0.6_jprb]
+  scale = [0.5_jprb,1.5_jprb]
+  mu = 0.7_jprb
+  do i=1,2
+    do reg=1,2
+      do j=1,ng
+        b=band(j)
+        s1=od(j,2)*ssa(j,2)
+        s2=oc(b)*sc(b)*scale(reg)
+        ot(j,reg)=od(j,2)+oc(b)*scale(reg)
+        st(j,reg)=(s1+s2)/ot(j,reg)
+        gt(j,reg)=(s1*g(j,2)+s2*gc(b))/(s1+s2)
+        if (i == 2) then
+          f=gt(j,reg)*gt(j,reg)
+          ot(j,reg)=ot(j,reg)*(1.0_jprb-st(j,reg)*f)
+          st(j,reg)=st(j,reg)*(1.0_jprb-f)/(1.0_jprb-st(j,reg)*f)
+          gt(j,reg)=gt(j,reg)/(1.0_jprb+gt(j,reg))
+        end if
+      end do
+    end do
+    call calc_ref_trans_sw(2*ng,mu,ot,st,gt,rh(:,1:2),th(:,1:2),rdh(:,1:2),tdh(:,1:2),tth(:,1:2))
+    call tripleclouds_cloudy_optics_sw_acc(ng,3,mu,band,od(:,2),ssa(:,2),g(:,2),oc,sc,gc,scale, &
+         & i == 2,rc,tc,rdc,tdc,ttc)
+    if (maxval(abs(rc-rh(:,1:2))) > tol) error stop 'cloudy diffuse reflectance mismatch'
+    if (maxval(abs(tc-th(:,1:2))) > tol) error stop 'cloudy diffuse transmittance mismatch'
+    if (maxval(abs(rdc-rdh(:,1:2))) > tol) error stop 'cloudy direct reflectance mismatch'
+    if (maxval(abs(tdc-tdh(:,1:2))) > tol) error stop 'cloudy direct diffuse mismatch'
+    if (maxval(abs(ttc-tth(:,1:2))) > tol) error stop 'cloudy direct transmission mismatch'
+  end do
 end program acc_tripleclouds_clear_sw
