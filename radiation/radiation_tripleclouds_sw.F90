@@ -117,6 +117,58 @@ contains
     !$acc end data
   end subroutine tripleclouds_clear_adding_sw_acc
 
+  ! All-sky bottom-up adding, including overlap between adjacent regions.
+  subroutine tripleclouds_adding_sw_acc(ng,nlev,clear,v,rc,tc,rdc,tdc,ttc, &
+       & r,t,rd,td,tt,albedo,albedo_direct)
+    use parkind1, only : jprb
+    implicit none
+    integer, intent(in) :: ng,nlev
+    logical, intent(in) :: clear(0:nlev+1)
+    real(jprb), intent(in) :: v(3,3,nlev+1)
+    real(jprb), intent(in) :: rc(ng,nlev),tc(ng,nlev),rdc(ng,nlev),tdc(ng,nlev),ttc(ng,nlev)
+    real(jprb), intent(in) :: r(ng,2:3,nlev),t(ng,2:3,nlev),rd(ng,2:3,nlev)
+    real(jprb), intent(in) :: td(ng,2:3,nlev),tt(ng,2:3,nlev)
+    real(jprb), intent(inout) :: albedo(ng,3,nlev+1),albedo_direct(ng,3,nlev+1)
+    real(jprb) :: below(3),below_direct(3),inverse
+    integer :: jg,jlev,jreg,jreg2
+    !$acc data copyin(clear,v,rc,tc,rdc,tdc,ttc,r,t,rd,td,tt) copy(albedo,albedo_direct)
+    !$acc parallel loop private(jlev,jreg,jreg2,below,below_direct,inverse)
+    do jg=1,ng
+      !$acc loop seq
+      do jlev=nlev,1,-1
+        below=0.0_jprb
+        below_direct=0.0_jprb
+        inverse=1.0_jprb/(1.0_jprb-albedo(jg,1,jlev+1)*rc(jg,jlev))
+        below(1)=rc(jg,jlev)+tc(jg,jlev)*tc(jg,jlev)*albedo(jg,1,jlev+1)*inverse
+        below_direct(1)=rdc(jg,jlev)+(ttc(jg,jlev)*albedo_direct(jg,1,jlev+1) &
+             & +tdc(jg,jlev)*albedo(jg,1,jlev+1))*tc(jg,jlev)*inverse
+        if (.not. clear(jlev)) then
+          do jreg=2,3
+            inverse=1.0_jprb/(1.0_jprb-albedo(jg,jreg,jlev+1)*r(jg,jreg,jlev))
+            below(jreg)=r(jg,jreg,jlev)+t(jg,jreg,jlev)*t(jg,jreg,jlev)*albedo(jg,jreg,jlev+1)*inverse
+            below_direct(jreg)=rd(jg,jreg,jlev)+(tt(jg,jreg,jlev)*albedo_direct(jg,jreg,jlev+1) &
+                 & +td(jg,jreg,jlev)*albedo(jg,jreg,jlev+1))*t(jg,jreg,jlev)*inverse
+          end do
+        end if
+        do jreg=1,3
+          if (clear(jlev) .and. clear(jlev-1)) then
+            albedo(jg,jreg,jlev)=below(jreg)
+            albedo_direct(jg,jreg,jlev)=below_direct(jreg)
+          else
+            albedo(jg,jreg,jlev)=0.0_jprb
+            albedo_direct(jg,jreg,jlev)=0.0_jprb
+            do jreg2=1,3
+              albedo(jg,jreg,jlev)=albedo(jg,jreg,jlev)+below(jreg2)*v(jreg2,jreg,jlev)
+              albedo_direct(jg,jreg,jlev)=albedo_direct(jg,jreg,jlev)+below_direct(jreg2)*v(jreg2,jreg,jlev)
+            end do
+          end if
+        end do
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc end data
+  end subroutine tripleclouds_adding_sw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the shortwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -463,6 +515,11 @@ contains
 
       ! Work up from the surface computing the total albedo of the
       ! atmosphere below that point using the adding method
+#ifdef _OPENACC
+      call tripleclouds_adding_sw_acc(ng,nlev,is_clear_sky_layer,v_matrix(:,:,:,jcol), &
+           & reflectance_clear,transmittance_clear,ref_dir_clear,trans_dir_diff_clear,trans_dir_dir_clear, &
+           & reflectance,transmittance,ref_dir,trans_dir_diff,trans_dir_dir,total_albedo,total_albedo_direct)
+#else
       do jlev = nlev,1,-1
 
         total_albedo_below        = 0.0_jprb
@@ -544,6 +601,7 @@ contains
         end if
 
       end do ! Reverse loop over levels
+#endif
 
       ! --------------------------------------------------------
       ! Section 5: Compute fluxes

@@ -212,6 +212,12 @@ performance endpoint.
   0.0020142 W m-2. Direct standalone CPU/GPU net-SW maxima remained
   approximately 1.03e-8 W m-2 DP and 0.01075 W m-2 SP across the three
   previously listed cases.
+- All-sky shortwave bottom-up adding, including overlap, is also staged
+  per column. The isolated A100 recurrence check passed both precisions
+  (job 33889653), the CPU regression passed 64/64, and the GPU suite passed
+  72/74 (job 33889256), with the same two accepted SP per-band comparisons
+  at 0.0020752 W m-2. Direct CPU/GPU net-SW maxima across the three cases
+  remained about 1.03e-8 W m-2 DP and 0.01075 W m-2 SP.
 
 After the full target port is complete, perform a single-node CPU versus GPU
 performance comparison using the methodology in `../ecrad-dev/how_to_benchmark.md`

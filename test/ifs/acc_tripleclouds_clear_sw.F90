@@ -4,7 +4,7 @@ program acc_tripleclouds_clear_sw
   use parkind1, only : jprb
   use openacc, only : acc_on_device, acc_device_host
   use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc, &
-       & tripleclouds_clear_adding_sw_acc
+       & tripleclouds_clear_adding_sw_acc, tripleclouds_adding_sw_acc
   use radiation_two_stream, only : calc_ref_trans_sw
   implicit none
   integer, parameter :: ng=7,nlev=4
@@ -14,7 +14,11 @@ program acc_tripleclouds_clear_sw
   real(jprb) :: rc(ng,2),tc(ng,2),rdc(ng,2),tdc(ng,2),ttc(ng,2)
   real(jprb) :: oc(3),sc(3),gc(3),scale(2),ot(ng,2),st(ng,2),gt(ng,2),s1,s2,f
   real(jprb) :: alb(ng,nlev+1),albd(ng,nlev+1),albh(ng,nlev+1),albdh(ng,nlev+1),inv
-  integer :: band(ng),i,k,j,on_host,reg,b
+  real(jprb) :: a3(ng,3,nlev+1),ad3(ng,3,nlev+1),h3(ng,3,nlev+1),hd3(ng,3,nlev+1)
+  real(jprb) :: cr(ng,2,nlev),ct(ng,2,nlev),crd(ng,2,nlev),ctd(ng,2,nlev),ctt(ng,2,nlev)
+  real(jprb) :: overlap(3,3,nlev+1),below(3),belowd(3)
+  logical :: clear(0:nlev+1)
+  integer :: band(ng),i,k,j,on_host,reg,b,reg2
   do k=1,nlev
     do j=1,ng
       od(j,k)=0.03_jprb*real(j*k,jprb)
@@ -94,4 +98,62 @@ program acc_tripleclouds_clear_sw
   call tripleclouds_clear_adding_sw_acc(ng,nlev,rh,th,rdh,tdh,tth,alb,albd)
   if (maxval(abs(alb-albh)) > tol) error stop 'clear adding albedo mismatch'
   if (maxval(abs(albd-albdh)) > tol) error stop 'clear adding direct albedo mismatch'
+  do k=1,nlev
+    do reg=1,2
+      cr(:,reg,k)=0.08_jprb*reg
+      ct(:,reg,k)=0.7_jprb
+      crd(:,reg,k)=0.03_jprb*reg
+      ctd(:,reg,k)=0.05_jprb
+      ctt(:,reg,k)=0.6_jprb
+    end do
+  end do
+  overlap=0.0_jprb
+  do k=1,nlev+1
+    do reg=1,3
+      overlap(reg,reg,k)=0.7_jprb
+      overlap(mod(reg,3)+1,reg,k)=0.3_jprb
+    end do
+  end do
+  clear=.false.
+  clear(0)=.true.
+  clear(1)=.true.
+  clear(2)=.true.
+  clear(nlev+1)=.true.
+  a3=0.0_jprb
+  ad3=0.0_jprb
+  a3(:,:,nlev+1)=0.2_jprb
+  ad3(:,:,nlev+1)=0.1_jprb
+  h3=a3
+  hd3=ad3
+  do k=nlev,1,-1
+    do j=1,ng
+      below=0.0_jprb
+      belowd=0.0_jprb
+      inv=1.0_jprb/(1.0_jprb-h3(j,1,k+1)*rh(j,k))
+      below(1)=rh(j,k)+th(j,k)*th(j,k)*h3(j,1,k+1)*inv
+      belowd(1)=rdh(j,k)+(tth(j,k)*hd3(j,1,k+1)+tdh(j,k)*h3(j,1,k+1))*th(j,k)*inv
+      if (.not. clear(k)) then
+        do reg=2,3
+          inv=1.0_jprb/(1.0_jprb-h3(j,reg,k+1)*cr(j,reg-1,k))
+          below(reg)=cr(j,reg-1,k)+ct(j,reg-1,k)**2*h3(j,reg,k+1)*inv
+          belowd(reg)=crd(j,reg-1,k)+(ctt(j,reg-1,k)*hd3(j,reg,k+1) &
+               & +ctd(j,reg-1,k)*h3(j,reg,k+1))*ct(j,reg-1,k)*inv
+        end do
+      end if
+      do reg=1,3
+        if (clear(k) .and. clear(k-1)) then
+          h3(j,reg,k)=below(reg)
+          hd3(j,reg,k)=belowd(reg)
+        else
+          do reg2=1,3
+            h3(j,reg,k)=h3(j,reg,k)+below(reg2)*overlap(reg2,reg,k)
+            hd3(j,reg,k)=hd3(j,reg,k)+belowd(reg2)*overlap(reg2,reg,k)
+          end do
+        end if
+      end do
+    end do
+  end do
+  call tripleclouds_adding_sw_acc(ng,nlev,clear,overlap,rh,th,rdh,tdh,tth,cr,ct,crd,ctd,ctt,a3,ad3)
+  if (maxval(abs(a3-h3)) > tol) error stop 'all-sky adding albedo mismatch'
+  if (maxval(abs(ad3-hd3)) > tol) error stop 'all-sky adding direct mismatch'
 end program acc_tripleclouds_clear_sw
