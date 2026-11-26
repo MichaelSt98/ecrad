@@ -107,6 +107,28 @@ Completed milestones:
   DP broadband shortwave outputs matched CPU for `ecckd_tc`, its per-band
   variant, and `tripleclouds`; maximum SP broadband differences with the
   fallback were 0.00220 W m-2 across those cases.
+- Initial -O0 and no-FMA diagnostic results were invalid: source compile
+  flags for the Tripleclouds file were overwritten by inline flags, so SP
+  used the host fallback. With corrected flags verified in `build.ninja`,
+  both SW and two-stream files at `-O0` and the SP GPU path enabled, the
+  two per-band SP driver comparisons failed at 0.00390625 W m-2. Corrected
+  -O3 GPU no-FMA testing gave the same maximum and failures. Both all-sky
+  and clear-sky net fluxes differ, with maxima at column 14 near the surface.
+  Temporary instrumentation compared GPU layer optics with the CPU
+  routine using identical inputs within each driver. For standalone column
+  14 (mu0=0.705602), diffuse reflectance/transmittance maxima were about
+  1.9e-7/4.2e-7, while direct reflectance/direct-to-diffuse maxima were
+  2.8e-5/2.5e-4 and direct transmission 6.0e-8. The apparent sensitivity
+  of the direct-beam formula near its denominator singularity was examined.
+  At its largest direct-to-diffuse discrepancy (g-point 13, level 70),
+  optical depth is 3.02e-4 and 1-(k*mu0)^2 is 2.41e-4; the host is clamped
+  to zero while the GPU gives 2.544719e-4. Re-evaluating the same equations
+  in double precision using the exact captured SP inputs gives 7.610868e-5,
+  supporting cancellation sensitivity. This is a diagnostic comparison,
+  not a validated replacement algorithm.
+  After removing the instrumentation and diagnostic flags, the normal
+  NVHPC 24.5 OpenACC build passed 74/74 selected A100 tests in both
+  precisions (job 33879981); the SP host fallback remains enabled.
   Cloudy shortwave layers and adding remain on the host.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
