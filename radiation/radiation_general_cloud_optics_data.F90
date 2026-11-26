@@ -57,11 +57,40 @@ module radiation_general_cloud_optics_data
    contains
      procedure :: setup => setup_general_cloud_optics
      procedure :: add_optical_properties
+     procedure :: add_optical_properties_acc
      procedure :: save => save_general_cloud_optics_data
+     procedure :: create_device => create_device_general_cloud_optics
+     procedure :: delete_device => delete_device_general_cloud_optics
 
   end type general_cloud_optics_type
 
 contains
+
+  ! The enclosing array of general_cloud_optics_type must already be present.
+  ! These lookup tables are immutable after setup.
+  subroutine create_device_general_cloud_optics(this)
+    class(general_cloud_optics_type), intent(inout) :: this
+#if defined(_OPENACC)
+    select type (this)
+    type is (general_cloud_optics_type)
+      !$acc enter data copyin(this%mass_ext) if(allocated(this%mass_ext)) async(1)
+      !$acc enter data copyin(this%ssa) if(allocated(this%ssa)) async(1)
+      !$acc enter data copyin(this%asymmetry) if(allocated(this%asymmetry)) async(1)
+    end select
+#endif
+  end subroutine create_device_general_cloud_optics
+
+  subroutine delete_device_general_cloud_optics(this)
+    class(general_cloud_optics_type), intent(inout) :: this
+#if defined(_OPENACC)
+    select type (this)
+    type is (general_cloud_optics_type)
+      !$acc exit data delete(this%mass_ext) if(allocated(this%mass_ext)) async(1)
+      !$acc exit data delete(this%ssa) if(allocated(this%ssa)) async(1)
+      !$acc exit data delete(this%asymmetry) if(allocated(this%asymmetry)) async(1)
+    end select
+#endif
+  end subroutine delete_device_general_cloud_optics
 
   ! Provides elemental function "delta_eddington"
 #include "radiation_delta_eddington.h"
@@ -328,6 +357,50 @@ contains
     if (lhook) call dr_hook('radiation_general_cloud_optics_data:add_optical_properties',1,hook_handle)
 
   end subroutine add_optical_properties
+
+  ! Device-resident version. Scattering outputs, when present, are the
+  ! extensive scattering optical depth and scattering times asymmetry.
+  subroutine add_optical_properties_acc(this, ng, nlev, ncol, cloud_fraction, &
+       &  water_path, effective_radius, od, scat_od, scat_asymmetry)
+    class(general_cloud_optics_type), intent(in) :: this
+    integer, intent(in) :: ng, nlev, ncol
+    real(jprb), intent(in) :: cloud_fraction(:,:), water_path(:,:), effective_radius(:,:)
+    real(jprb), intent(inout) :: od(ng,nlev,ncol)
+    real(jprb), optional, intent(inout) :: scat_od(ng,nlev,ncol), scat_asymmetry(ng,nlev,ncol)
+    real(jprb) :: re_index, weight1, weight2, od_local
+    integer :: ire, jcol, jlev, jg
+    logical :: do_scattering
+
+    do_scattering = present(scat_od)
+    !$acc parallel loop collapse(3) default(present) async(1) private(re_index,weight1,weight2,od_local,ire)
+    do jcol=1,ncol
+      do jlev=1,nlev
+        do jg=1,ng
+          if ((do_scattering .and. cloud_fraction(jcol,jlev) > 0.0_jprb) .or. &
+               & (.not. do_scattering .and. water_path(jcol,jlev) > 0.0_jprb)) then
+            re_index = max(1.0_jprb, min(1.0_jprb + (effective_radius(jcol,jlev)-this%effective_radius_0) &
+                 &              / this%d_effective_radius, this%n_effective_radius-0.0001_jprb))
+            ire = int(re_index)
+            weight2 = re_index - ire
+            weight1 = 1.0_jprb - weight2
+            od_local = water_path(jcol,jlev) * (weight1*this%mass_ext(jg,ire) &
+                 &                              +weight2*this%mass_ext(jg,ire+1))
+            if (do_scattering) then
+              od(jg,jlev,jcol) = od(jg,jlev,jcol) + od_local
+              od_local = od_local * (weight1*this%ssa(jg,ire) + weight2*this%ssa(jg,ire+1))
+              scat_od(jg,jlev,jcol) = scat_od(jg,jlev,jcol) + od_local
+              scat_asymmetry(jg,jlev,jcol) = scat_asymmetry(jg,jlev,jcol) &
+                   &  + od_local * (weight1*this%asymmetry(jg,ire) + weight2*this%asymmetry(jg,ire+1))
+            else
+              od(jg,jlev,jcol) = od(jg,jlev,jcol) + od_local &
+                   &  * (1.0_jprb - (weight1*this%ssa(jg,ire)+weight2*this%ssa(jg,ire+1)))
+            end if
+          end if
+        end do
+      end do
+    end do
+    !$acc end parallel loop
+  end subroutine add_optical_properties_acc
 
 
   !---------------------------------------------------------------------

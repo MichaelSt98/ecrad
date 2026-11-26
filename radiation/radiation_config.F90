@@ -2221,6 +2221,9 @@ contains
   subroutine create_device(this)
 
     class(config_type), intent(inout) :: this
+#if defined(_OPENACC)
+    integer :: jtype
+#endif
 
 #if defined(_OPENACC) || defined(OMPGPU)
     select type (this)
@@ -2283,7 +2286,20 @@ contains
     !$ACC ENTER DATA COPYIN(this%cloud_optics) ASYNC(1)
     call this%cloud_optics%create_device()
 
-    ! NB: general_cloud_optics_type not yet implemented
+#if defined(_OPENACC)
+    if (allocated(this%cloud_optics_sw)) then
+      !$acc enter data copyin(this%cloud_optics_sw) async(1)
+      do jtype=1,size(this%cloud_optics_sw)
+        call this%cloud_optics_sw(jtype)%create_device()
+      end do
+    end if
+    if (allocated(this%cloud_optics_lw)) then
+      !$acc enter data copyin(this%cloud_optics_lw) async(1)
+      do jtype=1,size(this%cloud_optics_lw)
+        call this%cloud_optics_lw(jtype)%create_device()
+      end do
+    end if
+#endif
 
     !$OMP TARGET ENTER DATA MAP(TO:this%aerosol_optics)
     !$ACC ENTER DATA COPYIN(this%aerosol_optics) ASYNC(1)
@@ -2415,6 +2431,9 @@ contains
   subroutine delete_device(this)
 
     class(config_type), intent(inout) :: this
+#if defined(_OPENACC)
+    integer :: jtype
+#endif
 
 #if defined(_OPENACC) || defined(OMPGPU)
     select type (this)
@@ -2460,7 +2479,20 @@ contains
     !$ACC EXIT DATA DELETE(this%cloud_optics) ASYNC(1)
     call this%cloud_optics%delete_device()
 
-    ! NB: general_cloud_optics_type not yet implemented
+#if defined(_OPENACC)
+    if (allocated(this%cloud_optics_sw)) then
+      do jtype=1,size(this%cloud_optics_sw)
+        call this%cloud_optics_sw(jtype)%delete_device()
+      end do
+      !$acc exit data delete(this%cloud_optics_sw) async(1)
+    end if
+    if (allocated(this%cloud_optics_lw)) then
+      do jtype=1,size(this%cloud_optics_lw)
+        call this%cloud_optics_lw(jtype)%delete_device()
+      end do
+      !$acc exit data delete(this%cloud_optics_lw) async(1)
+    end if
+#endif
 
     !$OMP TARGET EXIT DATA MAP(DELETE:this%aerosol_optics)
     !$ACC EXIT DATA DELETE(this%aerosol_optics) ASYNC(1)

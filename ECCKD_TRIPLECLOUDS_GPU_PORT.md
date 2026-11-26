@@ -47,6 +47,12 @@ Completed milestones:
   reference and driver comparisons. It currently stages results back to
   the host for remaining optics work and then back to the device; it is not
   a performance endpoint.
+- General cloud optics coefficient tables now have an experimental OpenACC
+  lifecycle, exercised by 100 selected A100 tests including a repeated
+  create/delete device test. An isolated accumulation kernel passes
+  single- and double-precision device tests for scattering and
+  absorption-only cases. The production cloud-optics computation remains
+  on the host.
 - OpenMP offload, multiple simultaneous host threads, reversed vertical input,
   additional compiler families and performance have not been validated.
 
