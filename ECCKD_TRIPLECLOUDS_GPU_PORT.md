@@ -68,6 +68,12 @@ Completed milestones:
   Hybrid production integration passed 110 selected A100 tests; its
   intermediate arrays are copied back to the host for the remaining solver.
   The selected CPU-build regression passed 92/92 tests.
+- An absorption-only cloudy longwave layer kernel passed isolated A100
+  comparisons against the CPU in both precisions. Hybrid integration passed
+  110 selected A100 tests, including after making its band mapping
+  independent of unrelated configuration staging changes.
+  The selected CPU-build regression passed 92/92 tests. Cloud-scattering
+  and the multi-region adding calculation remain on the host.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
 - The full A100 CTest run on `a69ee1f` failed 26 of 216 tests: SPARTACUS

@@ -65,6 +65,45 @@ contains
     !$acc end parallel loop
   end subroutine tripleclouds_clear_lw_acc
 
+  ! Absorption-only cloudy-region layer properties. The region-dependent
+  ! emission is weighted here, as in the host Tripleclouds calculation.
+  ! All inputs and outputs must be present on the device.
+  subroutine tripleclouds_cloud_absorption_lw_acc(ng,nband,nlev,istartcol,iendcol, &
+       &  band,od,od_cloud,od_scaling,region_fracs,planck_hl,trans,source_up,source_dn)
+    use parkind1, only : jprb
+    use radiation_two_stream, only : calc_no_scattering_transmittance_lw_single_cell_omp
+    implicit none
+    integer, intent(in) :: ng,nband,nlev,istartcol,iendcol
+    integer, intent(in) :: band(ng)
+    real(jprb), intent(in) :: od(ng,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: od_cloud(nband,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: od_scaling(2:3,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: region_fracs(3,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: planck_hl(ng,nlev+1,istartcol:iendcol)
+    real(jprb), intent(out) :: trans(ng,2:3,nlev,istartcol:iendcol)
+    real(jprb), intent(out) :: source_up(ng,2:3,nlev,istartcol:iendcol)
+    real(jprb), intent(out) :: source_dn(ng,2:3,nlev,istartcol:iendcol)
+    real(jprb) :: od_total
+    integer :: jcol,jlev,jreg,jg
+
+    !$acc parallel loop collapse(4) default(present) private(od_total) async(1)
+    do jcol=istartcol,iendcol
+      do jlev=1,nlev
+        do jreg=2,3
+          do jg=1,ng
+            od_total=od(jg,jlev,jcol)+od_cloud(band(jg),jlev,jcol)*od_scaling(jreg,jlev,jcol)
+            call calc_no_scattering_transmittance_lw_single_cell_omp(od_total, &
+                 & planck_hl(jg,jlev,jcol),planck_hl(jg,jlev+1,jcol),trans(jg,jreg,jlev,jcol), &
+                 & source_up(jg,jreg,jlev,jcol),source_dn(jg,jreg,jlev,jcol))
+            source_up(jg,jreg,jlev,jcol)=region_fracs(jreg,jlev,jcol)*source_up(jg,jreg,jlev,jcol)
+            source_dn(jg,jreg,jlev,jcol)=region_fracs(jreg,jlev,jcol)*source_dn(jg,jreg,jlev,jcol)
+          end do
+        end do
+      end do
+    end do
+    !$acc end parallel loop
+  end subroutine tripleclouds_cloud_absorption_lw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the longwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -200,6 +239,8 @@ contains
     ! Temporary bridge until the cloudy calculation also remains on device.
     real(jprb), allocatable :: acc_trans(:,:,:), acc_su(:,:,:), acc_sd(:,:,:)
     real(jprb), allocatable :: acc_up(:,:,:), acc_dn(:,:,:)
+    real(jprb), allocatable :: acc_cloud_trans(:,:,:,:), acc_cloud_su(:,:,:,:), acc_cloud_sd(:,:,:,:)
+    integer :: cloud_band(config%n_g_lw)
 #endif
 
     ! Clear-sky equivalent, but actually its reciprocal to replace
@@ -266,6 +307,19 @@ contains
       call tripleclouds_clear_lw_acc(ng,nlev,istartcol,iendcol,od,planck_hl,emission,albedo, &
            & acc_trans,acc_su,acc_sd,acc_up,acc_dn)
       !$ACC UPDATE HOST(acc_trans,acc_su,acc_sd,acc_up,acc_dn) ASYNC(1)
+      !$ACC WAIT(1)
+      !$ACC END DATA
+    end if
+    if (.not. config%do_lw_cloud_scattering) then
+      cloud_band = config%i_band_from_reordered_g_lw
+      allocate(acc_cloud_trans(ng,2:3,nlev,istartcol:iendcol), &
+           & acc_cloud_su(ng,2:3,nlev,istartcol:iendcol),acc_cloud_sd(ng,2:3,nlev,istartcol:iendcol))
+      !$ACC DATA COPYIN(od,od_cloud,od_scaling,region_fracs,planck_hl,cloud_band) &
+      !$ACC      CREATE(acc_cloud_trans,acc_cloud_su,acc_cloud_sd)
+      call tripleclouds_cloud_absorption_lw_acc(ng,config%n_bands_lw,nlev,istartcol,iendcol, &
+           & cloud_band,od,od_cloud,od_scaling,region_fracs,planck_hl, &
+           & acc_cloud_trans,acc_cloud_su,acc_cloud_sd)
+      !$ACC UPDATE HOST(acc_cloud_trans,acc_cloud_su,acc_cloud_sd) ASYNC(1)
       !$ACC WAIT(1)
       !$ACC END DATA
     end if
@@ -441,16 +495,25 @@ contains
                    &  reflectance(:,jreg,jlev), transmittance(:,jreg,jlev), &
                    &  source_up(:,jreg,jlev), source_dn(:,jreg,jlev))
             else
+#if defined(_OPENACC)
+              transmittance(:,jreg,jlev) = acc_cloud_trans(:,jreg,jlev,jcol)
+              source_up(:,jreg,jlev) = acc_cloud_su(:,jreg,jlev,jcol)
+              source_dn(:,jreg,jlev) = acc_cloud_sd(:,jreg,jlev,jcol)
+#else
               ! No-scattering case: use simpler functions for
               ! transmission and emission
               call calc_no_scattering_transmittance_lw(ng, od_total, &
                    &  planck_hl(:,jlev,jcol), planck_hl(:,jlev+1, jcol), &
                    &  transmittance(:,jreg,jlev), source_up(:,jreg,jlev), source_dn(:,jreg,jlev))
+#endif
               reflectance(:,jreg,jlev) = 0.0_jprb
             end if
           end do
           ! Emission is scaled by the size of each region
           do jreg = 1,nregions
+#if defined(_OPENACC)
+            if (jreg > 1 .and. .not. config%do_lw_cloud_scattering) cycle
+#endif
             source_up(:,jreg,jlev) = region_fracs(jreg,jlev,jcol) * source_up(:,jreg,jlev)
             source_dn(:,jreg,jlev) = region_fracs(jreg,jlev,jcol) * source_dn(:,jreg,jlev)
           end do

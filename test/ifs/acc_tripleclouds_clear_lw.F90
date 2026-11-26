@@ -3,7 +3,7 @@
 program acc_tripleclouds_clear_lw
   use parkind1, only : jprb
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_lw, only : tripleclouds_clear_lw_acc
+  use radiation_tripleclouds_lw, only : tripleclouds_clear_lw_acc, tripleclouds_cloud_absorption_lw_acc
   use radiation_two_stream, only : calc_no_scattering_transmittance_lw
   use radiation_adding_ica_lw, only : calc_fluxes_no_scattering_lw
   implicit none
@@ -14,7 +14,12 @@ program acc_tripleclouds_clear_lw
   real(jprb) :: up(ng,nlev+1,first:last),dn(ng,nlev+1,first:last)
   real(jprb) :: th(ng,nlev,first:last),suh(ng,nlev,first:last),sdh(ng,nlev,first:last)
   real(jprb) :: uph(ng,nlev+1,first:last),dnh(ng,nlev+1,first:last),tol
-  integer :: i,k,g,on_host
+  integer :: i,k,g,r,on_host
+  integer :: band(ng) = [1,2,1,2,1]
+  real(jprb) :: cloud_od(2,nlev,first:last),scale(2:3,nlev,first:last),frac(3,nlev,first:last)
+  real(jprb) :: ct(ng,2:3,nlev,first:last),cu(ng,2:3,nlev,first:last),cd(ng,2:3,nlev,first:last)
+  real(jprb) :: cth(ng,2:3,nlev,first:last),cuh(ng,2:3,nlev,first:last),cdh(ng,2:3,nlev,first:last)
+  real(jprb) :: total(ng)
   do i=first,last
     do k=1,nlev+1
       do g=1,ng
@@ -49,5 +54,31 @@ program acc_tripleclouds_clear_lw
   if (maxval(abs(sd-sdh)) > tol) error stop 'downward source mismatch'
   if (maxval(abs(up-uph)) > tol) error stop 'upward flux mismatch'
   if (maxval(abs(dn-dnh)) > tol) error stop 'downward flux mismatch'
+  cloud_od=0.4_jprb
+  cloud_od(:,1,first)=0.0_jprb
+  scale(2,:,:)=0.2_jprb
+  scale(3,:,:)=1.8_jprb
+  frac(1,:,:)=0.5_jprb
+  frac(2,:,:)=0.3_jprb
+  frac(3,:,:)=0.2_jprb
+  do i=first,last
+    do k=1,nlev
+      do r=2,3
+        total=od(:,k,i)+cloud_od(band,k,i)*scale(r,k,i)
+        call calc_no_scattering_transmittance_lw(ng,total,pl(:,k,i),pl(:,k+1,i), &
+             & cth(:,r,k,i),cuh(:,r,k,i),cdh(:,r,k,i))
+        cuh(:,r,k,i)=frac(r,k,i)*cuh(:,r,k,i)
+        cdh(:,r,k,i)=frac(r,k,i)*cdh(:,r,k,i)
+      end do
+    end do
+  end do
+  !$acc enter data copyin(band,cloud_od,scale,frac) create(ct,cu,cd)
+  call tripleclouds_cloud_absorption_lw_acc(ng,2,nlev,first,last,band,od,cloud_od,scale,frac,pl,ct,cu,cd)
+  !$acc update host(ct,cu,cd) async(1)
+  !$acc wait(1)
+  if (maxval(abs(ct-cth)) > tol) error stop 'cloud transmittance mismatch'
+  if (maxval(abs(cu-cuh)) > tol) error stop 'cloud upward source mismatch'
+  if (maxval(abs(cd-cdh)) > tol) error stop 'cloud downward source mismatch'
+  !$acc exit data delete(band,cloud_od,scale,frac,ct,cu,cd)
   !$acc exit data delete(od,pl,emission,albedo,t,su,sd,up,dn)
 end program acc_tripleclouds_clear_lw
