@@ -33,6 +33,29 @@ contains
   ! regions
 #include "radiation_optical_depth_scaling.h"
 
+  ! Clear-region shortwave two-stream properties for one sunlit column.
+  ! The caller must not invoke this for mu0 below the horizon.
+  subroutine tripleclouds_clear_optics_sw_acc(ng,nlev,mu0,od,ssa,g, &
+       &  reflectance,transmittance,ref_dir,trans_dir_diff,trans_dir_dir)
+    use parkind1, only : jprb
+    use radiation_two_stream, only : calc_ref_trans_sw_scalar_omp
+    implicit none
+    integer, intent(in) :: ng,nlev
+    real(jprb), intent(in) :: mu0,od(ng,nlev),ssa(ng,nlev),g(ng,nlev)
+    real(jprb), intent(out) :: reflectance(ng,nlev),transmittance(ng,nlev),ref_dir(ng,nlev)
+    real(jprb), intent(out) :: trans_dir_diff(ng,nlev),trans_dir_dir(ng,nlev)
+    integer :: jg,jlev
+    !$acc parallel loop collapse(2) default(present) async(1)
+    do jlev=1,nlev
+      do jg=1,ng
+        call calc_ref_trans_sw_scalar_omp(mu0,od(jg,jlev),ssa(jg,jlev),g(jg,jlev), &
+             & reflectance(jg,jlev),transmittance(jg,jlev),ref_dir(jg,jlev), &
+             & trans_dir_diff(jg,jlev),trans_dir_dir(jg,jlev))
+      end do
+    end do
+    !$acc end parallel loop
+  end subroutine tripleclouds_clear_optics_sw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the shortwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -278,11 +301,23 @@ contains
       ! are computed for each layer
 
       ! Clear-sky quantities for all layers at once
+#if defined(_OPENACC) && !defined(PARKIND1_SINGLE)
+      !$ACC DATA COPYIN(od(:,:,jcol),ssa(:,:,jcol),g(:,:,jcol)) &
+      !$ACC      CREATE(reflectance_clear,transmittance_clear,ref_dir_clear, &
+      !$ACC             trans_dir_diff_clear,trans_dir_dir_clear)
+      call tripleclouds_clear_optics_sw_acc(ng,nlev,mu0,od(:,:,jcol),ssa(:,:,jcol),g(:,:,jcol), &
+           & reflectance_clear,transmittance_clear,ref_dir_clear,trans_dir_diff_clear,trans_dir_dir_clear)
+      !$ACC UPDATE HOST(reflectance_clear,transmittance_clear,ref_dir_clear, &
+      !$ACC             trans_dir_diff_clear,trans_dir_dir_clear) ASYNC(1)
+      !$ACC WAIT(1)
+      !$ACC END DATA
+#else
       call calc_ref_trans_sw(ng*nlev, &
           &  mu0, od(:,:,jcol), ssa(:,:,jcol), g(:,:,jcol), &
           &  reflectance_clear, transmittance_clear, &
           &  ref_dir_clear, trans_dir_diff_clear, &
           &  trans_dir_dir_clear)
+#endif
 
       ! Cloudy layers
       do jlev = 1,nlev ! Start at top-of-atmosphere

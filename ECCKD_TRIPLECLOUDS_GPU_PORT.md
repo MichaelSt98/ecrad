@@ -97,6 +97,17 @@ Completed milestones:
   72 selected A100 and 64 selected CPU tests. Direct standalone broadband
   LW differences for the three cases above remained unchanged. Broadband
   and spectral diagnostics remain on the host.
+- A clear-region shortwave two-stream kernel passed isolated A100/CPU
+  comparisons in both precisions. Integrated SP runs exceeded the existing
+  0.002 W m-2 per-band driver comparison threshold (0.002075 W m-2).
+  Direct SP CPU/GPU broadband differences reached 0.00971 W m-2 in the
+  per-band case. SP therefore retains host clear-region optics pending
+  investigation; DP per-column staged integration passed 74 selected A100
+  tests. The CPU build passed 64 selected regression tests. Direct standalone
+  DP broadband shortwave outputs matched CPU for `ecckd_tc`, its per-band
+  variant, and `tripleclouds`; maximum SP broadband differences with the
+  fallback were 0.00220 W m-2 across those cases.
+  Cloudy shortwave layers and adding remain on the host.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
 - The full A100 CTest run on `a69ee1f` failed 26 of 216 tests: SPARTACUS
