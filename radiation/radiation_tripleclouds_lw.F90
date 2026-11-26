@@ -29,6 +29,42 @@ contains
   ! regions
 #include "radiation_optical_depth_scaling.h"
 
+  ! Clear-sky, absorption-only longwave calculation. All arrays are present
+  ! on the accelerator; vertical recurrences remain sequential per g-point.
+  subroutine tripleclouds_clear_lw_acc(ng,nlev,istartcol,iendcol,od,planck_hl,emission,albedo, &
+       &  trans,source_up,source_dn,flux_up,flux_dn)
+    use parkind1, only : jprb
+    use radiation_two_stream, only : calc_no_scattering_transmittance_lw_single_cell_omp
+    implicit none
+    integer, intent(in) :: ng,nlev,istartcol,iendcol
+    real(jprb), intent(in) :: od(ng,nlev,istartcol:iendcol),planck_hl(ng,nlev+1,istartcol:iendcol)
+    real(jprb), intent(in) :: emission(ng,istartcol:iendcol),albedo(ng,istartcol:iendcol)
+    real(jprb), intent(out) :: trans(ng,nlev,istartcol:iendcol)
+    real(jprb), intent(out) :: source_up(ng,nlev,istartcol:iendcol),source_dn(ng,nlev,istartcol:iendcol)
+    real(jprb), intent(out) :: flux_up(ng,nlev+1,istartcol:iendcol),flux_dn(ng,nlev+1,istartcol:iendcol)
+    integer :: jcol,jg,jlev
+
+    !$acc parallel loop collapse(2) default(present) async(1)
+    do jcol=istartcol,iendcol
+      do jg=1,ng
+        flux_dn(jg,1,jcol)=0.0_jprb
+        !$acc loop seq
+        do jlev=1,nlev
+          call calc_no_scattering_transmittance_lw_single_cell_omp(od(jg,jlev,jcol), &
+               & planck_hl(jg,jlev,jcol),planck_hl(jg,jlev+1,jcol),trans(jg,jlev,jcol), &
+               & source_up(jg,jlev,jcol),source_dn(jg,jlev,jcol))
+          flux_dn(jg,jlev+1,jcol)=trans(jg,jlev,jcol)*flux_dn(jg,jlev,jcol)+source_dn(jg,jlev,jcol)
+        end do
+        flux_up(jg,nlev+1,jcol)=emission(jg,jcol)+albedo(jg,jcol)*flux_dn(jg,nlev+1,jcol)
+        !$acc loop seq
+        do jlev=nlev,1,-1
+          flux_up(jg,jlev,jcol)=trans(jg,jlev,jcol)*flux_up(jg,jlev+1,jcol)+source_up(jg,jlev,jcol)
+        end do
+      end do
+    end do
+    !$acc end parallel loop
+  end subroutine tripleclouds_clear_lw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the longwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -160,6 +196,11 @@ contains
     ! ...clear-sky equivalent (no distinction between "above/below")
     real(jprb), dimension(config%n_g_lw, nlev+1) &
          &  :: flux_dn_clear, flux_up_clear
+#if defined(_OPENACC)
+    ! Temporary bridge until the cloudy calculation also remains on device.
+    real(jprb), allocatable :: acc_trans(:,:,:), acc_su(:,:,:), acc_sd(:,:,:)
+    real(jprb), allocatable :: acc_up(:,:,:), acc_dn(:,:,:)
+#endif
 
     ! Clear-sky equivalent, but actually its reciprocal to replace
     ! some divisions by multiplications
@@ -216,6 +257,20 @@ contains
          &  cloud_cover=flux%cloud_cover_lw)
 #endif
 
+#if defined(_OPENACC)
+    if (.not. config%use_aerosols .or. .not. config%do_lw_aerosol_scattering) then
+      allocate(acc_trans(ng,nlev,istartcol:iendcol),acc_su(ng,nlev,istartcol:iendcol), &
+           & acc_sd(ng,nlev,istartcol:iendcol),acc_up(ng,nlev+1,istartcol:iendcol), &
+           & acc_dn(ng,nlev+1,istartcol:iendcol))
+      !$ACC DATA COPYIN(od,planck_hl,emission,albedo) CREATE(acc_trans,acc_su,acc_sd,acc_up,acc_dn)
+      call tripleclouds_clear_lw_acc(ng,nlev,istartcol,iendcol,od,planck_hl,emission,albedo, &
+           & acc_trans,acc_su,acc_sd,acc_up,acc_dn)
+      !$ACC UPDATE HOST(acc_trans,acc_su,acc_sd,acc_up,acc_dn) ASYNC(1)
+      !$ACC WAIT(1)
+      !$ACC END DATA
+    end if
+#endif
+
     ! Main loop over columns
     do jcol = istartcol, iendcol
       ! --------------------------------------------------------
@@ -247,6 +302,14 @@ contains
 
       if (.not. config%use_aerosols &
            .or. .not. config%do_lw_aerosol_scattering) then
+#if defined(_OPENACC)
+        trans_clear=acc_trans(:,:,jcol)
+        source_up_clear=acc_su(:,:,jcol)
+        source_dn_clear=acc_sd(:,:,jcol)
+        flux_up_clear=acc_up(:,:,jcol)
+        flux_dn_clear=acc_dn(:,:,jcol)
+        ref_clear=0.0_jprb
+#else
         ! No scattering in clear-sky flux calculation; note that here
         ! the first two dimensions of the input arrays are unpacked
         ! into vectors inside the routine        
@@ -261,6 +324,7 @@ contains
              &  trans_clear, source_up_clear, source_dn_clear, &
              &  emission(:,jcol), albedo(:,jcol), &
              &  flux_up_clear, flux_dn_clear)
+#endif
       else
         ! Scattering in clear-sky flux calculation
         call calc_ref_trans_lw(ng*nlev, &

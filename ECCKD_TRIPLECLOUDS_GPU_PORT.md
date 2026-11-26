@@ -63,6 +63,11 @@ Completed milestones:
   precisions for alpha and beta overlap. Its hybrid integration into the
   Tripleclouds preparation paths passed 108 selected A100 tests and 92
   selected CPU-build regression tests. The main solvers still run on the host.
+- A longwave clear-sky, absorption-only device kernel passes isolated
+  CPU/GPU comparisons of layer sources and fluxes in both precisions.
+  Hybrid production integration passed 110 selected A100 tests; its
+  intermediate arrays are copied back to the host for the remaining solver.
+  The selected CPU-build regression passed 92/92 tests.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
 - The full A100 CTest run on `a69ee1f` failed 26 of 216 tests: SPARTACUS
