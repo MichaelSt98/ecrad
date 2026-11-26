@@ -296,14 +296,12 @@ contains
              &  od_sw, rayleigh_od_fl=ssa_sw, concentration_scaling=concentration_scaling)
 #endif
       end if
-#if defined(_OPENACC)
-      !$ACC UPDATE HOST(od_sw, ssa_sw) ASYNC(1)
-      !$ACC WAIT(1)
-#endif
-      
       ! At this point od_sw = absorption optical depth and ssa_sw =
       ! rayleigh optical depth: convert to total optical depth and
       ! single-scattering albedo
+#if defined(_OPENACC)
+      !$ACC PARALLEL LOOP COLLAPSE(3) PRESENT(od_sw,ssa_sw) ASYNC(1)
+#endif
       do jcol = istartcol,iendcol
         do jlev = 1, nlev
           do jg = 1, config%n_g_sw
@@ -312,6 +310,11 @@ contains
           end do
         end do
       end do
+#if defined(_OPENACC)
+      !$ACC END PARALLEL LOOP
+      !$ACC UPDATE HOST(od_sw, ssa_sw) ASYNC(1)
+      !$ACC WAIT(1)
+#endif
 
       if (present(incoming_sw)) then
         if (single_level%spectral_solar_cycle_multiplier == 0.0_jprb) then

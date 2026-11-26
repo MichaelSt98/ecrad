@@ -237,6 +237,11 @@ performance endpoint.
   tests passed (job 33893622), with the same accepted SP SW comparisons.
   Direct ecCKD/Tripleclouds net-LW differences stayed below 2.28e-13 W m-2
   DP and 4.58e-4 W m-2 SP in the three standalone cases.
+- Shortwave absorption and Rayleigh optical depths are combined on the GPU
+  before the host handoff. CPU regression passed 64/64, and 78/80 selected
+  A100 tests passed (job 33894284), with the same two accepted SP per-band
+  failures. Direct standalone net-SW differences were unchanged from the
+  preceding milestone (up to 1.03e-8 W m-2 DP and 0.01075 W m-2 SP).
 - Longwave scattering port caution: `calc_ref_trans_lw_scalar_omp` uses a
   different branch below optical depth 1e-8 than the CPU array routine
   `calc_ref_trans_lw`; the scalar helper must not be substituted blindly.
