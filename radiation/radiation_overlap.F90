@@ -22,6 +22,7 @@ module radiation_overlap
   implicit none
 
   public :: calc_overlap_matrices
+  public :: calc_tripleclouds_overlap_acc
 
 contains
 
@@ -65,6 +66,7 @@ contains
        &  frac_threshold) result(overlap_matrix)
 
     use parkind1, only : jprb
+    !$acc routine seq
 
     integer, intent(in) :: nreg ! Number of regions
 
@@ -131,6 +133,7 @@ contains
        &  frac_upper, frac_lower) result(overlap_matrix)
 
     use parkind1, only : jprb
+    !$acc routine seq
 
     integer, intent(in) :: nreg ! Number of regions
 
@@ -455,5 +458,76 @@ contains
     if (lhook) call dr_hook('radiation_overlap:calc_overlap_matrices',1,hook_handle)
 
   end subroutine calc_overlap_matrices
+
+  ! Three-region device variant. Inputs and outputs must already be present.
+  ! Each interface can be computed independently from its adjacent levels.
+  subroutine calc_tripleclouds_overlap_acc(nlev,istartcol,iendcol,region_fracs,overlap_param, &
+       &  u_matrix,v_matrix,decorrelation_scaling,frac_threshold,use_beta_overlap,cloud_cover)
+    use parkind1, only : jprb
+    integer, intent(in) :: nlev,istartcol,iendcol
+    real(jprb), intent(in) :: region_fracs(3,nlev,istartcol:iendcol), overlap_param(:,:)
+    real(jprb), intent(in) :: decorrelation_scaling,frac_threshold
+    logical, intent(in) :: use_beta_overlap
+    real(jprb), intent(out) :: u_matrix(3,3,nlev+1,istartcol:iendcol)
+    real(jprb), intent(out) :: v_matrix(3,3,nlev+1,istartcol:iendcol)
+    real(jprb), intent(inout) :: cloud_cover(:)
+    real(jprb) :: upper(3),lower(3),op(3),matrix(3,3),clear_fraction
+    integer :: jcol,jlev,ju,jl
+
+    !$acc parallel loop collapse(2) default(present) async(1) private(upper,lower,op,matrix,ju,jl)
+    do jcol=istartcol,iendcol
+      do jlev=1,nlev+1
+        if (jlev == 1) then
+          upper = [1.0_jprb,0.0_jprb,0.0_jprb]
+        else
+          upper = region_fracs(:,jlev-1,jcol)
+        end if
+        if (jlev == nlev+1) then
+          lower = [1.0_jprb,0.0_jprb,0.0_jprb]
+        else
+          lower = region_fracs(:,jlev,jcol)
+        end if
+        if (jlev == 1 .or. jlev == nlev+1) then
+          op = 1.0_jprb
+        else
+          op(1) = overlap_param(jcol,jlev-1)
+          if (op(1) >= 0.0_jprb) then
+            op(2:3) = op(1)**(1.0_jprb/decorrelation_scaling)
+          else
+            op(2:3) = op(1)
+          end if
+        end if
+        if (use_beta_overlap) then
+          matrix = calc_beta_overlap_matrix(3,op,upper,lower,frac_threshold)
+        else
+          matrix = calc_alpha_overlap_matrix(3,op(1),op(2),upper,lower)
+        end if
+        do ju=1,3
+          do jl=1,3
+            if (lower(jl) >= frac_threshold) then
+              u_matrix(ju,jl,jlev,jcol) = matrix(ju,jl)/lower(jl)
+            else
+              u_matrix(ju,jl,jlev,jcol) = 0.0_jprb
+            end if
+            if (upper(ju) >= frac_threshold) then
+              v_matrix(jl,ju,jlev,jcol) = matrix(ju,jl)/upper(ju)
+            else
+              v_matrix(jl,ju,jlev,jcol) = 0.0_jprb
+            end if
+          end do
+        end do
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc parallel loop default(present) async(1) private(clear_fraction)
+    do jcol=istartcol,iendcol
+      clear_fraction = 1.0_jprb
+      do jlev=1,nlev+1
+        clear_fraction = clear_fraction*v_matrix(1,1,jlev,jcol)
+      end do
+      cloud_cover(jcol) = 1.0_jprb-clear_fraction
+    end do
+    !$acc end parallel loop
+  end subroutine calc_tripleclouds_overlap_acc
 
 end module radiation_overlap

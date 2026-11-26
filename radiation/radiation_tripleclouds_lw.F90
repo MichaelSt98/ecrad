@@ -48,7 +48,7 @@ contains
     use radiation_config, only         : config_type, IPdfShapeGamma
     use radiation_cloud, only          : cloud_type
     use radiation_regions, only        : calc_region_properties, calc_tripleclouds_regions_acc
-    use radiation_overlap, only        : calc_overlap_matrices
+    use radiation_overlap, only        : calc_overlap_matrices, calc_tripleclouds_overlap_acc
     use radiation_flux, only           : flux_type, indexed_sum
     use radiation_matrix, only         : singlemat_x_vec
     use radiation_two_stream, only     : calc_ref_trans_lw, &
@@ -190,12 +190,16 @@ contains
     ! Compute the wavelength-independent region fractions and
     ! optical-depth scalings
 #if defined(_OPENACC)
-    !$ACC DATA COPYIN(cloud%fraction, cloud%fractional_std) CREATE(region_fracs, od_scaling)
+    !$ACC DATA COPYIN(cloud%fraction, cloud%fractional_std, cloud%overlap_param, flux%cloud_cover_lw) &
+    !$ACC      CREATE(region_fracs, od_scaling, u_matrix, v_matrix)
     call calc_tripleclouds_regions_acc(nlev,istartcol,iendcol, &
          &  config%i_cloud_pdf_shape == IPdfShapeGamma, &
          &  cloud%fraction, cloud%fractional_std, region_fracs, &
          &  od_scaling, config%cloud_fraction_threshold)
-    !$ACC UPDATE HOST(region_fracs, od_scaling) ASYNC(1)
+    call calc_tripleclouds_overlap_acc(nlev,istartcol,iendcol,region_fracs,cloud%overlap_param, &
+         &  u_matrix,v_matrix,config%cloud_inhom_decorr_scaling,config%cloud_fraction_threshold, &
+         &  config%use_beta_overlap,flux%cloud_cover_lw)
+    !$ACC UPDATE HOST(region_fracs, od_scaling, u_matrix, v_matrix, flux%cloud_cover_lw) ASYNC(1)
     !$ACC WAIT(1)
     !$ACC END DATA
 #else
@@ -203,9 +207,6 @@ contains
          &  config%i_cloud_pdf_shape == IPdfShapeGamma, &
          &  cloud%fraction, cloud%fractional_std, region_fracs, &
          &  od_scaling, config%cloud_fraction_threshold)
-#endif
-
-    ! Compute wavelength-independent overlap matrices u_matrix and v_matrix
     call calc_overlap_matrices(nlev,nregions,istartcol,iendcol, &
          &  region_fracs, cloud%overlap_param, &
          &  u_matrix, v_matrix, &
@@ -213,6 +214,7 @@ contains
          &  cloud_fraction_threshold=config%cloud_fraction_threshold, &
          &  use_beta_overlap=config%use_beta_overlap, &
          &  cloud_cover=flux%cloud_cover_lw)
+#endif
 
     ! Main loop over columns
     do jcol = istartcol, iendcol

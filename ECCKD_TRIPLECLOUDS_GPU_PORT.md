@@ -59,6 +59,10 @@ Completed milestones:
   data-region pattern passed with initially unmapped input arrays; direct
   host-only solver calls have not been tested. Overlap and both
   radiative-transfer solvers remain host-side.
+- A three-region overlap kernel passes A100/CPU comparisons in both
+  precisions for alpha and beta overlap. Its hybrid integration into the
+  Tripleclouds preparation paths passed 108 selected A100 tests and 92
+  selected CPU-build regression tests. The main solvers still run on the host.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
 - The full A100 CTest run on `a69ee1f` failed 26 of 216 tests: SPARTACUS
@@ -74,6 +78,38 @@ Completed milestones:
   comparisons are documented as not currently correct, so these results
   do not establish scientific agreement for SPARTACUS. The selected CPU
   regression was rerun after the fix and passed 92/92 tests.
+- Further investigation identified missing device mappings for the reordered
+  g-point lookup arrays used by RRTMG/SPARTACUS. An uncommitted mapping
+  change eliminated the observed CUDA illegal-address failures in the 50-test
+  SPARTACUS/cloudless subset, leaving 8 failures: three standalone
+  double-precision SPARTACUS runs with nonphysical output and five cloudless
+  comparisons. The SPARTACUS comparison tests are expected failures and
+  do not establish correctness. An uncommitted cloudless host-staging change
+  passed 54/54 selected A100 tests, including cloudless reference comparisons.
+  An analogous SPARTACUS staging change allowed all 88 selected
+  SPARTACUS/cloudless/ecCKD-Tripleclouds CTest tests to complete, but
+  SPARTACUS comparisons are marked expected failures. Inspecting the
+  raw IFS-versus-standalone comparisons shows substantial remaining errors:
+  for ecCKD/SPARTACUS, maximum net longwave differences were 0.0447 W/m2
+  (DP) and 488.77 W/m2 (SP), and maximum net shortwave differences were
+  about 0.2835 W/m2 in both precisions. These results are not validated.
+- The full A100 CTest suite reports 218/218 passing with these uncommitted
+  changes, but includes inverted expected-failure SPARTACUS comparisons;
+  it must not be interpreted as numerical validation of those cases.
+- An NVHPC 24.5 CPU-only SPARTACUS/cloudless run reports 50/50 tests
+  passing, again including expected-failure SPARTACUS comparisons. Its raw
+  single-precision ecCKD/SPARTACUS IFS-versus-standalone net-longwave
+  difference is 488.92 W/m2, close to the GPU-build value of 488.77 W/m2.
+  Separately comparing CPU and GPU builds for the same standalone input
+  reveals a maximum net-longwave difference of 8.3129 W/m2 in single
+  precision (column 19, half-level 113, one-based), versus 2.8502e-7 W/m2
+  in double precision. The cause of this precision-dependent difference
+  remains unknown; the staging changes remain uncommitted.
+- The same standalone CPU/GPU comparison for single-precision
+  RRTMG/SPARTACUS shows far larger differences, including 397 W/m2 in
+  clear-sky net longwave and 1128 W/m2 in clear-sky net shortwave flux.
+  Thus removing the illegal-address error did not make this configuration
+  numerically correct, even for clear-sky diagnostics.
 - OpenMP offload, multiple simultaneous host threads, reversed vertical input,
   additional compiler families and performance have not been validated.
 
