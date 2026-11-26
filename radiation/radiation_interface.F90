@@ -580,8 +580,9 @@ contains
         if (config%i_solver_lw == ISolverMcICA) then
 #if defined(_OPENACC) || defined(OMPGPU)
           !$OMP TARGET UPDATE FROM(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, planck_hl, &
-          !$OMP& lw_emission, lw_albedo)
+          !$OMP& lw_emission, lw_albedo, single_level%iseed)
           !$ACC UPDATE HOST(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, planck_hl, lw_emission, lw_albedo)
+          !$ACC UPDATE HOST(single_level%iseed)
           !$ACC WAIT(1)
           call cloud%update_host()
           call flux%update_host()
@@ -660,8 +661,9 @@ contains
         if (config%i_solver_sw == ISolverMcICA) then
 #if defined(_OPENACC) || defined(OMPGPU)
           !$OMP TARGET UPDATE FROM(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
-          !$OMP& sw_albedo_direct, sw_albedo_diffuse, incoming_sw)
+          !$OMP& sw_albedo_direct, sw_albedo_diffuse, incoming_sw, single_level%cos_sza, single_level%iseed)
           !$ACC UPDATE HOST(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, incoming_sw)
+          !$ACC UPDATE HOST(single_level%cos_sza, single_level%iseed)
           !$ACC WAIT(1)
           call cloud%update_host()
           call flux%update_host()
