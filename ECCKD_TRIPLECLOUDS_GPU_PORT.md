@@ -224,6 +224,14 @@ performance endpoint.
   passed 64/64, and the GPU suite passed 72/74 (job 33890163) with the same
   accepted SP per-band failures at 0.0020752 W m-2. Direct standalone
   CPU/GPU differences remained at the preceding maxima.
+- ecCKD half-level and surface Planck interpolation now uses the existing
+  GPU kernel with contiguous per-column staging. The selected A100 suite
+  passed 78/80 (job 33891285), with the two accepted SP SW per-band
+  comparison failures; CPU regression passed 64/64. Across the three
+  ecCKD/Tripleclouds standalone configurations, direct CPU/GPU net-LW
+  differences were at most 2.28e-13 W m-2 DP and 4.58e-4 W m-2 SP.
+  A dedicated non-unit-starting-column test for this Planck staging and
+  staging/performance reduction remain outstanding.
 
 After the full target port is complete, perform a single-node CPU versus GPU
 performance comparison using the methodology in `../ecrad-dev/how_to_benchmark.md`

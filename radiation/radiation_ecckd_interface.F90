@@ -222,6 +222,10 @@ contains
 
     ! Temperature at full levels (K)
     real(jprb) :: temperature_fl(istartcol:iendcol,nlev)
+#ifdef _OPENACC
+    ! Contiguous staging avoids passing strided column sections to the device.
+    real(jprb) :: planck_temperature(nlev+2), planck_column(config%n_g_lw,nlev+2)
+#endif
 
     real(jprb) :: concentration_scaling(NMaxGases)
     
@@ -352,6 +356,19 @@ contains
 #endif
 
       ! Calculate the Planck function for each g point
+#ifdef _OPENACC
+      do jcol = istartcol,iendcol
+        planck_temperature(1:nlev+1) = thermodynamics%temperature_hl(jcol,:)
+        planck_temperature(nlev+2) = single_level%skin_temperature(jcol)
+        !$acc data copyin(planck_temperature) create(planck_column)
+        call config%gas_optics_lw%calc_planck_function_acc(nlev+2,planck_temperature,planck_column)
+        !$acc update host(planck_column) async(1)
+        !$acc wait(1)
+        !$acc end data
+        planck_hl(:,:,jcol) = planck_column(:,1:nlev+1)
+        lw_emission(:,jcol) = planck_column(:,nlev+2)
+      end do
+#else
       do jcol = istartcol,iendcol
         call config%gas_optics_lw%calc_planck_function(nlev+1, &
              &  thermodynamics%temperature_hl(jcol,:), planck_hl(:,:,jcol))
@@ -359,6 +376,7 @@ contains
       call config%gas_optics_lw%calc_planck_function(iendcol+1-istartcol, &
            &  single_level%skin_temperature(istartcol:iendcol), &
            &  lw_emission(:,:))
+#endif
 !NEC$ forced_collapse
       lw_emission = lw_emission * (1.0_jprb - lw_albedo)
 
