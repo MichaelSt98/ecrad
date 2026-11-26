@@ -188,6 +188,18 @@ contains
       ssa_lw_cloud = 0.0_jprb
       g_lw_cloud   = 0.0_jprb
     end if
+#if defined(_OPENACC)
+    !$ACC DATA CREATE(water_path)
+    if (config%do_lw) then
+      !$ACC UPDATE DEVICE(od_lw_cloud) ASYNC(1)
+      if (config%do_lw_cloud_scattering) then
+        !$ACC UPDATE DEVICE(ssa_lw_cloud, g_lw_cloud) ASYNC(1)
+      end if
+    end if
+    if (config%do_sw) then
+      !$ACC UPDATE DEVICE(od_sw_cloud, ssa_sw_cloud, g_sw_cloud) ASYNC(1)
+    end if
+#endif
 
     ! Loop over cloud types
     do jtype = 1,config%n_cloud_types
@@ -205,6 +217,9 @@ contains
              &                 * max(config%cloud_fraction_threshold, &
              &                       cloud%fraction(istartcol:iendcol,:))))
       end if
+#if defined(_OPENACC)
+      !$ACC UPDATE DEVICE(water_path) ASYNC(1)
+#endif
 
       ! Add optical properties to the cumulative total for the
       ! longwave and shortwave
@@ -213,14 +228,27 @@ contains
         ! containers for scattering optical depth and scattering
         ! coefficient x asymmetry factor, then scale after
         if (config%do_lw_cloud_scattering) then
+#if defined(_OPENACC)
+          call config%cloud_optics_lw(jtype)%add_optical_properties_acc(config%n_bands_lw, nlev, &
+               &  iendcol+1-istartcol, cloud%fraction(istartcol:iendcol,:), &
+               &  water_path, cloud%effective_radius(istartcol:iendcol,:,jtype), &
+               &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud)
+#else
           call config%cloud_optics_lw(jtype)%add_optical_properties(config%n_bands_lw, nlev, &
                &  iendcol+1-istartcol, cloud%fraction(istartcol:iendcol,:), &
                &  water_path, cloud%effective_radius(istartcol:iendcol,:,jtype), &
                &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud)
+#endif
         else
+#if defined(_OPENACC)
+          call config%cloud_optics_lw(jtype)%add_optical_properties_acc(config%n_bands_lw, nlev, &
+               &  iendcol+1-istartcol, cloud%fraction(istartcol:iendcol,:), &
+               &  water_path, cloud%effective_radius(istartcol:iendcol,:,jtype), od_lw_cloud)
+#else
           call config%cloud_optics_lw(jtype)%add_optical_properties(config%n_bands_lw, nlev, &
                &  iendcol+1-istartcol, cloud%fraction(istartcol:iendcol,:), &
                &  water_path, cloud%effective_radius(istartcol:iendcol,:,jtype), od_lw_cloud)
+#endif
         end if
       end if
       
@@ -228,12 +256,36 @@ contains
         ! For the moment, we use ssa_sw_cloud and g_sw_cloud as
         ! containers for scattering optical depth and scattering
         ! coefficient x asymmetry factor, then scale after
+#if defined(_OPENACC)
+        call config%cloud_optics_sw(jtype)%add_optical_properties_acc(config%n_bands_sw, nlev, &
+             &  iendcol+1-istartcol, cloud%fraction(istartcol:iendcol,:), &
+             &  water_path, cloud%effective_radius(istartcol:iendcol,:,jtype), &
+             &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
+#else
         call config%cloud_optics_sw(jtype)%add_optical_properties(config%n_bands_sw, nlev, &
              &  iendcol+1-istartcol, cloud%fraction(istartcol:iendcol,:), &
              &  water_path, cloud%effective_radius(istartcol:iendcol,:,jtype), &
              &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
+#endif
       end if
+#if defined(_OPENACC)
+      ! The next cloud type reuses the host water_path buffer.
+      !$ACC WAIT(1)
+#endif
     end do
+#if defined(_OPENACC)
+    if (config%do_lw) then
+      !$ACC UPDATE HOST(od_lw_cloud) ASYNC(1)
+      if (config%do_lw_cloud_scattering) then
+        !$ACC UPDATE HOST(ssa_lw_cloud, g_lw_cloud) ASYNC(1)
+      end if
+    end if
+    if (config%do_sw) then
+      !$ACC UPDATE HOST(od_sw_cloud, ssa_sw_cloud, g_sw_cloud) ASYNC(1)
+    end if
+    !$ACC WAIT(1)
+    !$ACC END DATA
+#endif
 
     ! Scale the combined longwave optical properties
     if (config%do_lw_cloud_scattering) then

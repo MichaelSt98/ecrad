@@ -3,9 +3,9 @@
 ## Status
 
 The current implementation is a **hybrid baseline**, not a full GPU port.
-The OpenACC interface routes ecCKD absorption through the GPU but retains
-host preparation and source terms. General cloud optics and both Tripleclouds
-solvers still execute on the host.
+The OpenACC interface routes ecCKD absorption and general-cloud optical
+property accumulation through the GPU but retains host preparation and
+source/scaling calculations. Both Tripleclouds solvers execute on the host.
 The explicit transfers are a correctness bridge, not a performance solution.
 
 Completed milestones:
@@ -47,12 +47,10 @@ Completed milestones:
   reference and driver comparisons. It currently stages results back to
   the host for remaining optics work and then back to the device; it is not
   a performance endpoint.
-- General cloud optics coefficient tables now have an experimental OpenACC
-  lifecycle, exercised by 100 selected A100 tests including a repeated
-  create/delete device test. An isolated accumulation kernel passes
-  single- and double-precision device tests for scattering and
-  absorption-only cases. The production cloud-optics computation remains
-  on the host.
+- General cloud optics coefficient tables and the accumulation kernel are
+  integrated into the OpenACC path. 102 selected A100 tests passed, including
+  repeated table create/delete and scattering/absorption-only device tests.
+  Water-path preparation and final scaling remain host-side with transfers.
 - OpenMP offload, multiple simultaneous host threads, reversed vertical input,
   additional compiler families and performance have not been validated.
 
