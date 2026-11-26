@@ -377,6 +377,33 @@ add_ecrad_ifs_test(
     REFERENCE_FILE ${CMAKE_CURRENT_SOURCE_DIR}/ecrad_meridian_ecckd_tc_out_REFERENCE.nc
 )
 
+# Exercise the general cloud-optics absorption-only longwave path.
+add_ecrad_ifs_test(
+    NAME ecckd_tc_no_lw_scattering
+    CONFIG_FILE "${TEST_ECCKD_CONFIG}"
+    NAMELIST_OPTIONS "do_lw_cloud_scattering=false"
+    DP_SW_THRESHOLD 1e-10
+    DP_LW_THRESHOLD 1e-10
+    SP_SW_THRESHOLD 0.002
+    SP_LW_THRESHOLD 2.5e-4
+    ENABLED ON
+)
+
+# Cloud and aerosol properties can also be provided per band rather than
+# per g-point; exercise their spectral indexing with ecCKD and Tripleclouds.
+add_ecrad_ifs_test(
+    NAME ecckd_tc_bands
+    CONFIG_FILE "${TEST_ECCKD_CONFIG}"
+    NAMELIST_OPTIONS
+        "do_cloud_aerosol_per_sw_g_point=false"
+        "do_cloud_aerosol_per_lw_g_point=false"
+    DP_SW_THRESHOLD 1e-10
+    DP_LW_THRESHOLD 1e-10
+    SP_SW_THRESHOLD 0.002
+    SP_LW_THRESHOLD 2.5e-4
+    ENABLED ON
+)
+
 # ecCKD with no aerosols
 add_ecrad_ifs_test(
     NAME ecckd_noaer
