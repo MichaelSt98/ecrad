@@ -6,6 +6,8 @@ The current implementation is a **hybrid baseline**, not a full GPU port.
 The OpenACC interface routes ecCKD absorption and general-cloud optical
 property accumulation through the GPU but retains host preparation and
 source/scaling calculations. Both Tripleclouds solvers execute on the host.
+The hybrid integration computes Tripleclouds region fractions and
+optical-depth scalings on the device before copying them back to the host.
 The explicit transfers are a correctness bridge, not a performance solution.
 
 Completed milestones:
@@ -51,6 +53,14 @@ Completed milestones:
   integrated into the OpenACC path. 102 selected A100 tests passed, including
   repeated table create/delete and scattering/absorption-only device tests.
   Water-path preparation and final scaling remain host-side with transfers.
+- The Tripleclouds region integration passed 104 selected A100
+  tests in both precisions, including isolated gamma and lognormal region
+  comparisons and end-to-end reference comparisons. A separate test of its
+  data-region pattern passed with initially unmapped input arrays; direct
+  host-only solver calls have not been tested. Overlap and both
+  radiative-transfer solvers remain host-side.
+- A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
+  and reference-comparison tests across both precisions.
 - OpenMP offload, multiple simultaneous host threads, reversed vertical input,
   additional compiler families and performance have not been validated.
 

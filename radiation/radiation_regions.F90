@@ -21,8 +21,58 @@ module radiation_regions
   implicit none
 
   public :: calc_region_properties
+  public :: calc_tripleclouds_regions_acc
 
 contains
+
+  ! Device variant for the three-region Tripleclouds representation.
+  ! Arrays are already present on the accelerator.
+  subroutine calc_tripleclouds_regions_acc(nlev,istartcol,iendcol,do_gamma, &
+       &  cloud_fraction,frac_std,reg_fracs,od_scaling,frac_threshold)
+    use parkind1, only : jprb
+    integer, intent(in) :: nlev,istartcol,iendcol
+    logical, intent(in) :: do_gamma
+    real(jprb), intent(in) :: cloud_fraction(:,:),frac_std(:,:),frac_threshold
+    real(jprb), intent(out) :: reg_fracs(3,nlev,istartcol:iendcol), od_scaling(2:3,nlev,istartcol:iendcol)
+    real(jprb), parameter :: min_gamma_od=0.025_jprb, min_lower=0.5_jprb, max_lower=0.9_jprb
+    real(jprb), parameter :: gradient=(max_lower-min_lower)/(3.725_jprb-1.5_jprb)
+    real(jprb), parameter :: intercept=min_lower-1.5_jprb*gradient
+    integer :: jcol,jlev
+
+    !$acc parallel loop collapse(2) default(present) async(1)
+    do jcol=istartcol,iendcol
+      do jlev=1,nlev
+        if (cloud_fraction(jcol,jlev) < frac_threshold) then
+          reg_fracs(1,jlev,jcol)=1.0_jprb
+          reg_fracs(2:3,jlev,jcol)=0.0_jprb
+          od_scaling(2:3,jlev,jcol)=1.0_jprb
+        else if (.not. do_gamma) then
+          reg_fracs(1,jlev,jcol)=1.0_jprb-cloud_fraction(jcol,jlev)
+          reg_fracs(2:3,jlev,jcol)=cloud_fraction(jcol,jlev)*0.5_jprb
+          od_scaling(2,jlev,jcol)=exp(-sqrt(log(frac_std(jcol,jlev)**2+1))) &
+               &                         / sqrt(frac_std(jcol,jlev)**2+1)
+          od_scaling(3,jlev,jcol)=2.0_jprb-od_scaling(2,jlev,jcol)
+        else
+          reg_fracs(1,jlev,jcol)=1.0_jprb-cloud_fraction(jcol,jlev)
+#ifdef OLD_GAMMA_REGION_BEHAVIOUR
+          reg_fracs(2,jlev,jcol)=cloud_fraction(jcol,jlev)*0.5_jprb
+          od_scaling(2,jlev,jcol)=exp(-frac_std(jcol,jlev)*(1.0_jprb+0.5_jprb*frac_std(jcol,jlev) &
+               &                   *(1.0_jprb+0.5_jprb*frac_std(jcol,jlev))))
+#else
+          reg_fracs(2,jlev,jcol)=cloud_fraction(jcol,jlev) &
+               & * max(min_lower,min(max_lower,intercept+frac_std(jcol,jlev)*gradient))
+          od_scaling(2,jlev,jcol)=min_gamma_od+(1.0_jprb-min_gamma_od) &
+               & * exp(-frac_std(jcol,jlev)*(1.0_jprb+0.5_jprb*frac_std(jcol,jlev) &
+               &                   *(1.0_jprb+0.5_jprb*frac_std(jcol,jlev))))
+#endif
+          reg_fracs(3,jlev,jcol)=1.0_jprb-reg_fracs(1,jlev,jcol)-reg_fracs(2,jlev,jcol)
+          od_scaling(3,jlev,jcol)=(cloud_fraction(jcol,jlev)-reg_fracs(2,jlev,jcol)*od_scaling(2,jlev,jcol)) &
+               & / reg_fracs(3,jlev,jcol)
+        end if
+      end do
+    end do
+    !$acc end parallel loop
+  end subroutine calc_tripleclouds_regions_acc
 
   !---------------------------------------------------------------------
   ! Compute the optical depth scalings for the optically "thick" and
@@ -199,4 +249,3 @@ contains
   end subroutine calc_region_properties
 
 end module radiation_regions
-
