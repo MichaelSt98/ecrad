@@ -4,7 +4,8 @@ program acc_tripleclouds_clear_sw
   use parkind1, only : jprb
   use openacc, only : acc_on_device, acc_device_host
   use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc, &
-       & tripleclouds_clear_adding_sw_acc, tripleclouds_adding_sw_acc, tripleclouds_down_layer_sw_acc
+       & tripleclouds_cloudy_column_sw_acc, tripleclouds_clear_adding_sw_acc, &
+       & tripleclouds_adding_sw_acc, tripleclouds_down_layer_sw_acc
   use radiation_two_stream, only : calc_ref_trans_sw
   implicit none
   integer, parameter :: ng=7,nlev=4
@@ -13,6 +14,7 @@ program acc_tripleclouds_clear_sw
   real(jprb) :: rh(ng,nlev),th(ng,nlev),rdh(ng,nlev),tdh(ng,nlev),tth(ng,nlev)
   real(jprb) :: rc(ng,2),tc(ng,2),rdc(ng,2),tdc(ng,2),ttc(ng,2)
   real(jprb) :: oc(3),sc(3),gc(3),scale(2),ot(ng,2),st(ng,2),gt(ng,2),s1,s2,f
+  real(jprb) :: oc_column(3,nlev),sc_column(3,nlev),gc_column(3,nlev),scale_column(2,nlev)
   real(jprb) :: alb(ng,nlev+1),albd(ng,nlev+1),albh(ng,nlev+1),albdh(ng,nlev+1),inv
   real(jprb) :: a3(ng,3,nlev+1),ad3(ng,3,nlev+1),h3(ng,3,nlev+1),hd3(ng,3,nlev+1)
   real(jprb) :: cr(ng,2,nlev),ct(ng,2,nlev),crd(ng,2,nlev),ctd(ng,2,nlev),ctt(ng,2,nlev)
@@ -83,6 +85,31 @@ program acc_tripleclouds_clear_sw
     if (maxval(abs(rdc-rdh(:,1:2))) > tol) error stop 'cloudy direct reflectance mismatch'
     if (maxval(abs(tdc-tdh(:,1:2))) > tol) error stop 'cloudy direct diffuse mismatch'
     if (maxval(abs(ttc-tth(:,1:2))) > tol) error stop 'cloudy direct transmission mismatch'
+  end do
+  do k=1,nlev
+    oc_column(:,k)=oc*real(k,jprb)
+    sc_column(:,k)=sc
+    gc_column(:,k)=gc
+    scale_column(:,k)=scale
+  end do
+  clear=.false.
+  clear(2)=.true.
+  do i=1,2
+    call tripleclouds_cloudy_column_sw_acc(ng,3,nlev,mu,band,clear,od,ssa,g, &
+         & oc_column,sc_column,gc_column,scale_column,i == 2,cr,ct,crd,ctd,ctt)
+    do k=1,nlev
+      if (clear(k)) then
+        if (any(cr(:,:,k) /= 0.0_jprb) .or. any(ct(:,:,k) /= 0.0_jprb) .or. &
+             & any(crd(:,:,k) /= 0.0_jprb) .or. any(ctd(:,:,k) /= 0.0_jprb) .or. &
+             & any(ctt(:,:,k) /= 0.0_jprb)) error stop 'clear layer should be zero'
+      else
+        call tripleclouds_cloudy_optics_sw_acc(ng,3,mu,band,od(:,k),ssa(:,k),g(:,k), &
+             & oc_column(:,k),sc_column(:,k),gc_column(:,k),scale_column(:,k),i == 2,rc,tc,rdc,tdc,ttc)
+        if (maxval(abs(cr(:,:,k)-rc)) > tol .or. maxval(abs(ct(:,:,k)-tc)) > tol .or. &
+             & maxval(abs(crd(:,:,k)-rdc)) > tol .or. maxval(abs(ctd(:,:,k)-tdc)) > tol .or. &
+             & maxval(abs(ctt(:,:,k)-ttc)) > tol) error stop 'column cloudy optics mismatch'
+      end if
+    end do
   end do
   alb=0.0_jprb
   albd=0.0_jprb

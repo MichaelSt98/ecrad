@@ -93,6 +93,54 @@ contains
     !$acc end data
   end subroutine tripleclouds_cloudy_optics_sw_acc
 
+  ! Stage all layers of a column together rather than transferring each layer.
+  subroutine tripleclouds_cloudy_column_sw_acc(ng,nband,nlev,mu0,band,clear,od,ssa,g, &
+       & od_cloud,ssa_cloud,g_cloud,scaling,do_delta,r,t,rd,td,tt)
+    use parkind1, only : jprb
+    use radiation_two_stream, only : calc_ref_trans_sw_scalar_omp
+    implicit none
+    integer, intent(in) :: ng,nband,nlev,band(ng)
+    logical, intent(in) :: clear(0:nlev+1),do_delta
+    real(jprb), intent(in) :: mu0,od(ng,nlev),ssa(ng,nlev),g(ng,nlev)
+    real(jprb), intent(in) :: od_cloud(nband,nlev),ssa_cloud(nband,nlev),g_cloud(nband,nlev)
+    real(jprb), intent(in) :: scaling(2,nlev)
+    real(jprb), intent(out) :: r(ng,2,nlev),t(ng,2,nlev),rd(ng,2,nlev),td(ng,2,nlev),tt(ng,2,nlev)
+    real(jprb) :: scatter,cloud_scatter,ot,st,gt,f
+    integer :: jg,jreg,jlev,iband
+    !$acc data copyin(band,clear,od,ssa,g,od_cloud,ssa_cloud,g_cloud,scaling) copyout(r,t,rd,td,tt)
+    !$acc parallel loop collapse(3) private(iband,scatter,cloud_scatter,ot,st,gt,f)
+    do jlev=1,nlev
+      do jreg=1,2
+        do jg=1,ng
+          if (.not. clear(jlev)) then
+            iband=band(jg)
+            scatter=od(jg,jlev)*ssa(jg,jlev)
+            cloud_scatter=od_cloud(iband,jlev)*ssa_cloud(iband,jlev)*scaling(jreg,jlev)
+            ot=od(jg,jlev)+od_cloud(iband,jlev)*scaling(jreg,jlev)
+            st=(scatter+cloud_scatter)/ot
+            gt=(scatter*g(jg,jlev)+cloud_scatter*g_cloud(iband,jlev))/(scatter+cloud_scatter)
+            if (do_delta) then
+              f=gt*gt
+              ot=ot*(1.0_jprb-st*f)
+              st=st*(1.0_jprb-f)/(1.0_jprb-st*f)
+              gt=gt/(1.0_jprb+gt)
+            end if
+            call calc_ref_trans_sw_scalar_omp(mu0,ot,st,gt,r(jg,jreg,jlev),t(jg,jreg,jlev), &
+                 & rd(jg,jreg,jlev),td(jg,jreg,jlev),tt(jg,jreg,jlev))
+          else
+            r(jg,jreg,jlev)=0.0_jprb
+            t(jg,jreg,jlev)=0.0_jprb
+            rd(jg,jreg,jlev)=0.0_jprb
+            td(jg,jreg,jlev)=0.0_jprb
+            tt(jg,jreg,jlev)=0.0_jprb
+          end if
+        end do
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc end data
+  end subroutine tripleclouds_cloudy_column_sw_acc
+
   ! Clear-sky adding is independent at each g-point, but sequential in level.
   subroutine tripleclouds_clear_adding_sw_acc(ng,nlev,r,t,rd,td,tt,albedo,albedo_direct)
     use parkind1, only : jprb
@@ -481,16 +529,15 @@ contains
 #endif
 
       ! Cloudy layers
+#ifdef _OPENACC
+      call tripleclouds_cloudy_column_sw_acc(ng,config%n_bands_sw,nlev,mu0, &
+           & config%i_band_from_reordered_g_sw,is_clear_sky_layer,od(:,:,jcol),ssa(:,:,jcol),g(:,:,jcol), &
+           & od_cloud(:,:,jcol),ssa_cloud(:,:,jcol),g_cloud(:,:,jcol),od_scaling(2:3,:,jcol), &
+           & config%do_sw_delta_scaling_with_gases,reflectance,transmittance,ref_dir, &
+           & trans_dir_diff,trans_dir_dir)
+#else
       do jlev = 1,nlev ! Start at top-of-atmosphere
         if (.not. is_clear_sky_layer(jlev)) then
-#ifdef _OPENACC
-          call tripleclouds_cloudy_optics_sw_acc(ng,config%n_bands_sw,mu0, &
-               & config%i_band_from_reordered_g_sw,od(:,jlev,jcol),ssa(:,jlev,jcol),g(:,jlev,jcol), &
-               & od_cloud(:,jlev,jcol),ssa_cloud(:,jlev,jcol),g_cloud(:,jlev,jcol), &
-               & od_scaling(2:3,jlev,jcol),config%do_sw_delta_scaling_with_gases, &
-               & reflectance(:,:,jlev),transmittance(:,:,jlev),ref_dir(:,:,jlev), &
-               & trans_dir_diff(:,:,jlev),trans_dir_dir(:,:,jlev))
-#else
           do jreg = 2,nregions
             do jg = 1,ng
               ! Mapping from g-point to band
@@ -522,9 +569,9 @@ contains
                &  reflectance(:,:,jlev), transmittance(:,:,jlev), &
                &  ref_dir(:,:,jlev), trans_dir_diff(:,:,jlev), &
                &  trans_dir_dir(:,:,jlev))
-#endif
         end if
       end do
+#endif
 
       ! --------------------------------------------------------
       ! Section 4: Compute total albedos

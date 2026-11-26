@@ -219,6 +219,13 @@ this as the performance of a completed port. The corrected run's saved
 outputs were finite with matching variable names; maximum LW/SW flux
 differences were 8.71e-8/3.73e-7 W m-2.
 
+The first optimization, bounded Planck batching, was measured with the same
+instrumented build settings and workload on the same node (job 33908929).
+Its single post-warm-up GPU iteration took 503.993 s versus the baseline's
+509.140 s. All saved numeric outputs were finite and identical to the baseline.
+The approximately 1% difference is not statistically established; substantial
+other staging remains. No transfer-time attribution was measured.
+
 All saved numeric outputs were finite and variable names matched. Maximum
 CPU/GPU absolute differences were 8.71e-8 W m-2 for LW flux fields and
 3.73e-7 W m-2 for SW flux fields; LW derivative differed by at most 2.96e-10.
@@ -290,6 +297,12 @@ performance endpoint.
   differences were at most 8.71e-8 W m-2. The driver processed the full
   16,960-column input despite its requested column subset, so this is not a
   non-unit gas-optics starting-index test. That dedicated test remains needed.
+- Shortwave cloudy optics now stages the layers of each column together rather
+  than staging each cloudy layer separately. The isolated all-layer versus
+  per-layer comparison passed on A100 in DP and SP for both delta-scaling
+  modes and mixed clear/cloudy layers (job 33914616). CPU regression passed
+  64/64 and A100 regression passed 78/80 (job 33911036), with the two
+  previously accepted SP SW failures. A full-input timing is pending.
 - Longwave scattering port caution: `calc_ref_trans_lw_scalar_omp` uses a
   different branch below optical depth 1e-8 than the CPU array routine
   `calc_ref_trans_lw`; the scalar helper must not be substituted blindly.
