@@ -226,6 +226,12 @@ Its single post-warm-up GPU iteration took 503.993 s versus the baseline's
 The approximately 1% difference is not statistically established; substantial
 other staging remains. No transfer-time attribution was measured.
 
+The subsequent all-layer SW cloudy-optics staging (job 33914653, same node
+and workload) took 465.799 s for its single post-warm-up GPU iteration,
+about 7.6% less than the 503.993 s Planck-batched sample. All saved numeric
+outputs were finite and identical to that preceding GPU run. This remains a
+single-sample comparison, without transfer attribution.
+
 All saved numeric outputs were finite and variable names matched. Maximum
 CPU/GPU absolute differences were 8.71e-8 W m-2 for LW flux fields and
 3.73e-7 W m-2 for SW flux fields; LW derivative differed by at most 2.96e-10.
@@ -302,7 +308,8 @@ performance endpoint.
   per-layer comparison passed on A100 in DP and SP for both delta-scaling
   modes and mixed clear/cloudy layers (job 33914616). CPU regression passed
   64/64 and A100 regression passed 78/80 (job 33911036), with the two
-  previously accepted SP SW failures. A full-input timing is pending.
+  previously accepted SP SW failures. The preliminary full-input timing is
+  recorded above.
 - Longwave scattering port caution: `calc_ref_trans_lw_scalar_omp` uses a
   different branch below optical depth 1e-8 than the CPU array routine
   `calc_ref_trans_lw`; the scalar helper must not be substituted blindly.
