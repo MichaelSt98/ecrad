@@ -104,6 +104,79 @@ contains
     !$acc end parallel loop
   end subroutine tripleclouds_cloud_absorption_lw_acc
 
+  ! Bottom-up part of the three-region adding method. Each g-point and
+  ! column is independent; layer interfaces must be traversed sequentially.
+  ! The input layer sources already include the region area fractions.
+  subroutine tripleclouds_adding_up_lw_acc(ng,nlev,istartcol,iendcol,cloud_top,clear_layer, &
+       &  region_fracs,u_matrix,v_matrix,reflectance,transmittance,source_up,source_dn, &
+       &  emission,albedo,total_albedo,total_source)
+    use parkind1, only : jprb
+    implicit none
+    integer, intent(in) :: ng,nlev,istartcol,iendcol
+    integer, intent(in) :: cloud_top(istartcol:iendcol)
+    logical, intent(in) :: clear_layer(0:nlev+1,istartcol:iendcol)
+    real(jprb), intent(in) :: region_fracs(3,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: u_matrix(3,3,nlev+1,istartcol:iendcol)
+    real(jprb), intent(in) :: v_matrix(3,3,nlev+1,istartcol:iendcol)
+    real(jprb), intent(in) :: reflectance(ng,3,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: transmittance(ng,3,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: source_up(ng,3,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: source_dn(ng,3,nlev,istartcol:iendcol)
+    real(jprb), intent(in) :: emission(ng,istartcol:iendcol),albedo(ng,istartcol:iendcol)
+    real(jprb), intent(out) :: total_albedo(ng,3,nlev+1,istartcol:iendcol)
+    real(jprb), intent(out) :: total_source(ng,3,nlev+1,istartcol:iendcol)
+    real(jprb) :: below_albedo(3),below_source(3),inv_denom
+    integer :: jcol,jg,jlev,jreg,jreg2,nreg
+
+    !$acc parallel loop collapse(2) default(present) private(below_albedo,below_source,inv_denom,nreg) async(1)
+    do jcol=istartcol,iendcol
+      do jg=1,ng
+        do jlev=1,nlev
+          do jreg=1,3
+            total_albedo(jg,jreg,jlev,jcol)=0.0_jprb
+            total_source(jg,jreg,jlev,jcol)=0.0_jprb
+          end do
+        end do
+        do jreg=1,3
+          total_albedo(jg,jreg,nlev+1,jcol)=albedo(jg,jcol)
+          total_source(jg,jreg,nlev+1,jcol)=region_fracs(jreg,nlev,jcol)*emission(jg,jcol)
+        end do
+        !$acc loop seq
+        do jlev=nlev,cloud_top(jcol),-1
+          below_albedo=0.0_jprb
+          below_source=0.0_jprb
+          nreg=3
+          if (clear_layer(jlev,jcol)) nreg=1
+          do jreg=1,nreg
+            inv_denom=1.0_jprb/(1.0_jprb-total_albedo(jg,jreg,jlev+1,jcol)*reflectance(jg,jreg,jlev,jcol))
+            below_albedo(jreg)=reflectance(jg,jreg,jlev,jcol) &
+                 & +transmittance(jg,jreg,jlev,jcol)*transmittance(jg,jreg,jlev,jcol) &
+                 & *total_albedo(jg,jreg,jlev+1,jcol)*inv_denom
+            below_source(jreg)=source_up(jg,jreg,jlev,jcol) &
+                 & +transmittance(jg,jreg,jlev,jcol)*(total_source(jg,jreg,jlev+1,jcol) &
+                 & +total_albedo(jg,jreg,jlev+1,jcol)*source_dn(jg,jreg,jlev,jcol))*inv_denom
+          end do
+          do jreg=1,3
+            total_albedo(jg,jreg,jlev,jcol)=0.0_jprb
+            total_source(jg,jreg,jlev,jcol)=0.0_jprb
+            if (clear_layer(jlev,jcol) .and. clear_layer(jlev-1,jcol)) then
+              total_albedo(jg,jreg,jlev,jcol)=below_albedo(jreg)
+              total_source(jg,jreg,jlev,jcol)=below_source(jreg)
+            else
+              do jreg2=1,3
+                total_source(jg,jreg,jlev,jcol)=total_source(jg,jreg,jlev,jcol) &
+                     & +u_matrix(jreg,jreg2,jlev,jcol)*below_source(jreg2)
+                total_albedo(jg,jreg,jlev,jcol)=total_albedo(jg,jreg,jlev,jcol) &
+                     & +below_albedo(jreg2)*v_matrix(jreg2,jreg,jlev,jcol)
+              end do
+            end if
+          end do
+        end do
+      end do
+    end do
+    !$acc end parallel loop
+  end subroutine tripleclouds_adding_up_lw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the longwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -241,6 +314,8 @@ contains
     real(jprb), allocatable :: acc_up(:,:,:), acc_dn(:,:,:)
     real(jprb), allocatable :: acc_cloud_trans(:,:,:,:), acc_cloud_su(:,:,:,:), acc_cloud_sd(:,:,:,:)
     integer :: cloud_band(config%n_g_lw)
+    integer :: acc_cloud_top(1)
+    logical :: acc_clear_layer(0:nlev+1,1)
 #endif
 
     ! Clear-sky equivalent, but actually its reciprocal to replace
@@ -528,6 +603,20 @@ contains
       total_albedo(:,:,:) = 0.0_jprb
       total_source(:,:,:) = 0.0_jprb
 
+#if defined(_OPENACC)
+      acc_cloud_top(1)=i_cloud_top
+      acc_clear_layer(:,1)=is_clear_sky_layer(:)
+      !$ACC DATA COPYIN(acc_cloud_top,acc_clear_layer,region_fracs(:,:,jcol),u_matrix(:,:,:,jcol), &
+      !$ACC      v_matrix(:,:,:,jcol),reflectance,transmittance,source_up,source_dn,emission(:,jcol), &
+      !$ACC      albedo(:,jcol)) CREATE(total_albedo,total_source)
+      call tripleclouds_adding_up_lw_acc(ng,nlev,1,1,acc_cloud_top,acc_clear_layer, &
+           & region_fracs(:,:,jcol),u_matrix(:,:,:,jcol),v_matrix(:,:,:,jcol), &
+           & reflectance,transmittance,source_up,source_dn,emission(:,jcol),albedo(:,jcol), &
+           & total_albedo,total_source)
+      !$ACC UPDATE HOST(total_albedo,total_source) ASYNC(1)
+      !$ACC WAIT(1)
+      !$ACC END DATA
+#else
       ! Calculate the upwelling radiation emitted by the surface, and
       ! copy the surface albedo into total_albedo 
       do jreg = 1,nregions
@@ -596,6 +685,7 @@ contains
         end if
         
       end do ! Reverse loop over levels
+#endif
 
       ! --------------------------------------------------------
       ! Section 6: Copy over downwelling fluxes above cloud top

@@ -74,6 +74,24 @@ Completed milestones:
   independent of unrelated configuration staging changes.
   The selected CPU-build regression passed 92/92 tests. Cloud-scattering
   and the multi-region adding calculation remain on the host.
+  For the standalone `ecckd_tc_no_lw_scattering` output, direct CPU/GPU
+  comparison found zero maximum differences in the reported DP flux fields;
+  SP broadband LW up/down maxima were 4.28e-4/3.36e-4 W m-2 and SW
+  up/down maxima were 6.11e-4/1.96e-3 W m-2. These are end-to-end
+  differences, not isolated errors attributable to this kernel.
+- The separate SPARTACUS/cloudless investigation changes were stashed.
+  With those changes absent, 58 selected Tripleclouds A100 tests passed.
+- A bottom-up longwave three-region adding kernel passes isolated CPU/GPU
+  comparisons in both precisions. Initial per-column staged integration
+  passed 72 selected A100 and 64 CPU regression tests. The
+  subsequent flux sweep and diagnostics remain on host.
+  The initial DP test exposed mixed-precision test module resolution; an
+  isolated module directory fixed the issue.
+  Direct standalone CPU/GPU broadband LW comparisons for `ecckd_tc`,
+  `ecckd_tc_no_lw_scattering`, and `tripleclouds` found maximum up/down
+  differences respectively of 0/0, 0/0, and 0/4.77e-7 W m-2 in DP;
+  SP maxima were 4.28e-4/3.36e-4, 4.28e-4/3.36e-4, and
+  2.75e-4/1.68e-4 W m-2. These are end-to-end differences.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
 - The full A100 CTest run on `a69ee1f` failed 26 of 216 tests: SPARTACUS
