@@ -3,8 +3,9 @@
 program acc_tripleclouds_clear_lw
   use parkind1, only : jprb
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_lw, only : tripleclouds_clear_lw_acc, tripleclouds_cloud_absorption_lw_acc
-  use radiation_two_stream, only : calc_no_scattering_transmittance_lw
+  use radiation_tripleclouds_lw, only : tripleclouds_clear_lw_acc, tripleclouds_cloud_absorption_lw_acc, &
+       & tripleclouds_scattering_lw_acc
+  use radiation_two_stream, only : calc_no_scattering_transmittance_lw, calc_ref_trans_lw
   use radiation_adding_ica_lw, only : calc_fluxes_no_scattering_lw
   implicit none
   integer, parameter :: ng=5,nlev=4,first=2,last=4
@@ -20,6 +21,7 @@ program acc_tripleclouds_clear_lw
   real(jprb) :: ct(ng,2:3,nlev,first:last),cu(ng,2:3,nlev,first:last),cd(ng,2:3,nlev,first:last)
   real(jprb) :: cth(ng,2:3,nlev,first:last),cuh(ng,2:3,nlev,first:last),cdh(ng,2:3,nlev,first:last)
   real(jprb) :: total(ng)
+  real(jprb) :: scatter(ng),asym(ng),rr(ng),rt(ng),rsu(ng),rsd(ng),hr(ng),ht(ng),hsu(ng),hsd(ng)
   do i=first,last
     do k=1,nlev+1
       do g=1,ng
@@ -81,4 +83,13 @@ program acc_tripleclouds_clear_lw
   if (maxval(abs(cd-cdh)) > tol) error stop 'cloud downward source mismatch'
   !$acc exit data delete(band,cloud_od,scale,frac,ct,cu,cd)
   !$acc exit data delete(od,pl,emission,albedo,t,su,sd,up,dn)
+  total=[0.0_jprb,0.5e-8_jprb,1.0e-8_jprb,1.0e-3_jprb,0.4_jprb]
+  scatter=[0.0_jprb,0.2_jprb,0.5_jprb,0.8_jprb,0.9_jprb]
+  asym=0.4_jprb
+  call calc_ref_trans_lw(ng,total,scatter,asym,pl(:,1,first),pl(:,2,first),hr,ht,hsu,hsd)
+  call tripleclouds_scattering_lw_acc(ng,total,scatter,asym,pl(:,1,first),pl(:,2,first),rr,rt,rsu,rsd)
+  if (maxval(abs(rr-hr)) > tol) error stop 'scattering reflectance mismatch'
+  if (maxval(abs(rt-ht)) > tol) error stop 'scattering transmittance mismatch'
+  if (maxval(abs(rsu-hsu)) > tol) error stop 'scattering upward source mismatch'
+  if (maxval(abs(rsd-hsd)) > tol) error stop 'scattering downward source mismatch'
 end program acc_tripleclouds_clear_lw

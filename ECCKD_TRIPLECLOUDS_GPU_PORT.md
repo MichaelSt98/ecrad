@@ -232,6 +232,18 @@ performance endpoint.
   differences were at most 2.28e-13 W m-2 DP and 4.58e-4 W m-2 SP.
   A dedicated non-unit-starting-column test for this Planck staging and
   staging/performance reduction remain outstanding.
+- Longwave scattering port caution: `calc_ref_trans_lw_scalar_omp` uses a
+  different branch below optical depth 1e-8 than the CPU array routine
+  `calc_ref_trans_lw`; the scalar helper must not be substituted blindly.
+  Preserve the array routine's small-optical-depth behavior or explicitly
+  validate and document any change, including zero and boundary cases.
+- The longwave cloud-scattering layer path now calls the array
+  routine on the GPU with per-region staging. Its A100 thin-layer unit test
+  passed in both precisions (job 33893246); the selected integrated suite
+  passed 78/80 (job 33892715), with the two accepted SP SW comparison
+  failures. CPU regression passed 64/64; standalone direct CPU/GPU net-LW
+  differences across ecCKD and RRTMG Tripleclouds cases were at most
+  7.66e-9 W m-2 DP and 4.58e-4 W m-2 SP. Region-level staging remains.
 
 After the full target port is complete, perform a single-node CPU versus GPU
 performance comparison using the methodology in `../ecrad-dev/how_to_benchmark.md`

@@ -29,6 +29,22 @@ contains
   ! regions
 #include "radiation_optical_depth_scaling.h"
 
+  ! Per-region staging of the existing array scattering formulation.
+  ! Calling the array routine preserves its optically thin limit.
+  subroutine tripleclouds_scattering_lw_acc(ng,od,ssa,g,planck_top,planck_bot,r,t,su,sd)
+    use parkind1, only : jprb
+    use radiation_two_stream, only : calc_ref_trans_lw
+    implicit none
+    integer, intent(in) :: ng
+    real(jprb), intent(in) :: od(ng),ssa(ng),g(ng),planck_top(ng),planck_bot(ng)
+    real(jprb), intent(out) :: r(ng),t(ng),su(ng),sd(ng)
+    !$acc data copyin(od,ssa,g,planck_top,planck_bot) copyout(r,t,su,sd)
+    !$acc parallel num_gangs(1) default(present)
+    call calc_ref_trans_lw(ng,od,ssa,g,planck_top,planck_bot,r,t,su,sd)
+    !$acc end parallel
+    !$acc end data
+  end subroutine tripleclouds_scattering_lw_acc
+
   ! Clear-sky, absorption-only longwave calculation. All arrays are present
   ! on the accelerator; vertical recurrences remain sequential per g-point.
   subroutine tripleclouds_clear_lw_acc(ng,nlev,istartcol,iendcol,od,planck_hl,emission,albedo, &
@@ -617,7 +633,11 @@ contains
                        &     *  od_cloud_new / (ssa_total*od_total)
                 end where
               end if
+#ifdef _OPENACC
+              call tripleclouds_scattering_lw_acc(ng, &
+#else
               call calc_ref_trans_lw(ng, &
+#endif
                    &  od_total, ssa_total, g_total, &
                    &  planck_hl(:,jlev,jcol), planck_hl(:,jlev+1,jcol), &
                    &  reflectance(:,jreg,jlev), transmittance(:,jreg,jlev), &
