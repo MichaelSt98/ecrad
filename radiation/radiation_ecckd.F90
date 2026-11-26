@@ -113,13 +113,74 @@ module radiation_ecckd
 #endif
     procedure :: print => print_ckd_model
     procedure :: calc_planck_function
+    procedure :: calc_planck_function_acc
     procedure :: calc_incoming_sw
+    procedure :: create_device => create_device_ckd_model
+    procedure :: delete_device => delete_device_ckd_model
 !    procedure :: deallocate => deallocate_ckd_model
 
   end type ckd_model_type
 
 
 contains
+
+  !---------------------------------------------------------------------
+  ! The coefficient tables are read during setup and remain immutable during
+  ! radiation calls. The enclosing ckd_model_type must already be present.
+  subroutine create_device_ckd_model(this)
+    class(ckd_model_type), intent(inout) :: this
+#if defined(_OPENACC)
+    integer :: jgas
+    select type (this)
+    type is (ckd_model_type)
+      !$ACC ENTER DATA COPYIN(this%temperature1) IF(allocated(this%temperature1)) ASYNC(1)
+      !$ACC ENTER DATA COPYIN(this%planck_function) IF(allocated(this%planck_function)) ASYNC(1)
+      !$ACC ENTER DATA COPYIN(this%norm_solar_irradiance) IF(allocated(this%norm_solar_irradiance)) ASYNC(1)
+      !$ACC ENTER DATA COPYIN(this%norm_amplitude_solar_irradiance) &
+      !$ACC   IF(allocated(this%norm_amplitude_solar_irradiance)) ASYNC(1)
+      !$ACC ENTER DATA COPYIN(this%rayleigh_molar_scat) IF(allocated(this%rayleigh_molar_scat)) ASYNC(1)
+      if (allocated(this%single_gas)) then
+        !$ACC ENTER DATA COPYIN(this%single_gas) ASYNC(1)
+        do jgas = 1,size(this%single_gas)
+          if (allocated(this%single_gas(jgas)%molar_abs)) then
+            !$ACC ENTER DATA COPYIN(this%single_gas(jgas)%molar_abs) ASYNC(1)
+          end if
+          if (allocated(this%single_gas(jgas)%molar_abs_conc)) then
+            !$ACC ENTER DATA COPYIN(this%single_gas(jgas)%molar_abs_conc) ASYNC(1)
+          end if
+        end do
+      end if
+    end select
+#endif
+  end subroutine create_device_ckd_model
+
+  ! Delete children before their descriptors and the enclosing model.
+  subroutine delete_device_ckd_model(this)
+    class(ckd_model_type), intent(inout) :: this
+#if defined(_OPENACC)
+    integer :: jgas
+    select type (this)
+    type is (ckd_model_type)
+      if (allocated(this%single_gas)) then
+        do jgas = 1,size(this%single_gas)
+          if (allocated(this%single_gas(jgas)%molar_abs)) then
+            !$ACC EXIT DATA DELETE(this%single_gas(jgas)%molar_abs) ASYNC(1)
+          end if
+          if (allocated(this%single_gas(jgas)%molar_abs_conc)) then
+            !$ACC EXIT DATA DELETE(this%single_gas(jgas)%molar_abs_conc) ASYNC(1)
+          end if
+        end do
+        !$ACC EXIT DATA DELETE(this%single_gas) ASYNC(1)
+      end if
+      !$ACC EXIT DATA DELETE(this%temperature1) IF(allocated(this%temperature1)) ASYNC(1)
+      !$ACC EXIT DATA DELETE(this%planck_function) IF(allocated(this%planck_function)) ASYNC(1)
+      !$ACC EXIT DATA DELETE(this%norm_solar_irradiance) IF(allocated(this%norm_solar_irradiance)) ASYNC(1)
+      !$ACC EXIT DATA DELETE(this%norm_amplitude_solar_irradiance) &
+      !$ACC   IF(allocated(this%norm_amplitude_solar_irradiance)) ASYNC(1)
+      !$ACC EXIT DATA DELETE(this%rayleigh_molar_scat) IF(allocated(this%rayleigh_molar_scat)) ASYNC(1)
+    end select
+#endif
+  end subroutine delete_device_ckd_model
 
   !---------------------------------------------------------------------
   ! Read a complete ecCKD gas optics model from a NetCDF file
@@ -926,6 +987,41 @@ contains
     end do
 
   end subroutine calc_planck_function
+
+
+  !---------------------------------------------------------------------
+  ! Device-resident counterpart of calc_planck_function. The model and its
+  ! coefficient tables, input temperatures and output array must be present.
+  ! Keep this separate from the host entry point so callers can explicitly
+  ! manage the lifetime of intermediate arrays.
+  subroutine calc_planck_function_acc(this, nt, temperature, planck)
+    class(ckd_model_type), intent(in) :: this
+    integer, intent(in) :: nt
+    real(jprb), intent(in) :: temperature(:)
+    real(jprb), intent(out) :: planck(this%ng,nt)
+    real(jprb) :: tindex1, tw1, tw2
+    integer :: it1, jt, jg
+
+    !$acc parallel loop collapse(2) default(present) async(1) private(tindex1,tw1,tw2,it1)
+    do jt = 1,nt
+      do jg = 1,this%ng
+        tindex1 = (temperature(jt) - this%temperature1_planck) &
+             &   * (1.0_jprb / this%d_temperature_planck)
+        if (tindex1 >= 0) then
+          tindex1 = 1.0_jprb + tindex1
+          it1 = min(int(tindex1), this%nplanck-1)
+          tw2 = tindex1 - it1
+          tw1 = 1.0_jprb - tw2
+          planck(jg,jt) = tw1 * this%planck_function(jg,it1) &
+               &        + tw2 * this%planck_function(jg,it1+1)
+        else
+          planck(jg,jt) = this%planck_function(jg,1) &
+               &        * (temperature(jt)/this%temperature1_planck)
+        end if
+      end do
+    end do
+    !$acc end parallel loop
+  end subroutine calc_planck_function_acc
   
 
   !---------------------------------------------------------------------

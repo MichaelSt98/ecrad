@@ -2268,7 +2268,16 @@ contains
     !$ACC ENTER DATA COPYIN(this%i_spec_from_reordered_g_lw) IF(allocated(this%i_spec_from_reordered_g_lw)) ASYNC(1)
     !$ACC ENTER DATA COPYIN(this%i_spec_from_reordered_g_sw) IF(allocated(this%i_spec_from_reordered_g_sw)) ASYNC(1)
 
-    ! NB: ckd_model_type not yet implemented
+#if defined(_OPENACC)
+    if (this%do_sw .and. this%i_gas_model_sw == IGasModelECCKD) then
+      !$ACC ENTER DATA COPYIN(this%gas_optics_sw) ASYNC(1)
+      call this%gas_optics_sw%create_device()
+    end if
+    if (this%do_lw .and. this%i_gas_model_lw == IGasModelECCKD) then
+      !$ACC ENTER DATA COPYIN(this%gas_optics_lw) ASYNC(1)
+      call this%gas_optics_lw%create_device()
+    end if
+#endif
 
     !$OMP TARGET ENTER DATA MAP(TO:this%cloud_optics)
     !$ACC ENTER DATA COPYIN(this%cloud_optics) ASYNC(1)
@@ -2324,7 +2333,7 @@ contains
     !$ACC UPDATE HOST(this%i_spec_from_reordered_g_lw) IF(allocated(this%i_spec_from_reordered_g_lw)) ASYNC(1)
     !$ACC UPDATE HOST(this%i_spec_from_reordered_g_sw) IF(allocated(this%i_spec_from_reordered_g_sw)) ASYNC(1)
 
-    ! NB: ckd_model_type not yet implemented
+    ! ecCKD coefficient tables are immutable after setup.
 
     !$OMP TARGET UPDATE FROM(this%cloud_optics)
     !$ACC UPDATE HOST(this%cloud_optics) ASYNC(1)
@@ -2380,7 +2389,7 @@ contains
     !$ACC UPDATE DEVICE(this%i_spec_from_reordered_g_lw) IF(allocated(this%i_spec_from_reordered_g_lw)) ASYNC(1)
     !$ACC UPDATE DEVICE(this%i_spec_from_reordered_g_sw) IF(allocated(this%i_spec_from_reordered_g_sw)) ASYNC(1)
 
-    ! NB: ckd_model_type not yet implemented
+    ! ecCKD coefficient tables are copied once in create_device.
 
     !$OMP TARGET UPDATE TO(this%cloud_optics)
     !$ACC UPDATE DEVICE(this%cloud_optics) ASYNC(1)
@@ -2436,7 +2445,16 @@ contains
     !$ACC EXIT DATA DELETE(this%i_spec_from_reordered_g_lw) IF(allocated(this%i_spec_from_reordered_g_lw)) ASYNC(1)
     !$ACC EXIT DATA DELETE(this%i_spec_from_reordered_g_sw) IF(allocated(this%i_spec_from_reordered_g_sw)) ASYNC(1)
 
-    ! NB: ckd_model_type not yet implemented
+#if defined(_OPENACC)
+    if (this%do_sw .and. this%i_gas_model_sw == IGasModelECCKD) then
+      call this%gas_optics_sw%delete_device()
+      !$ACC EXIT DATA DELETE(this%gas_optics_sw) ASYNC(1)
+    end if
+    if (this%do_lw .and. this%i_gas_model_lw == IGasModelECCKD) then
+      call this%gas_optics_lw%delete_device()
+      !$ACC EXIT DATA DELETE(this%gas_optics_lw) ASYNC(1)
+    end if
+#endif
 
     !$OMP TARGET EXIT DATA MAP(DELETE:this%cloud_optics)
     !$ACC EXIT DATA DELETE(this%cloud_optics) ASYNC(1)

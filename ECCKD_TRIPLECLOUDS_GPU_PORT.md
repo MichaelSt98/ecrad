@@ -1,0 +1,55 @@
+# ecCKD + Tripleclouds accelerator port: working notes
+
+## Status
+
+The current implementation is a **hybrid baseline**, not a full GPU port.
+ecCKD gas optics, general cloud optics and both Tripleclouds solvers execute
+on the host. The accelerator pipeline explicitly transfers their inputs and
+outputs. These transfers are a correctness bridge, not a performance solution.
+
+Completed milestones:
+
+- `7db370a`: add ecCKD/Tripleclouds tests for band-indexed cloud and aerosol
+  optics and for longwave absorption without cloud scattering.
+- `656a1b1`: stage host computations in the accelerator pipeline and forward
+  the accelerator flag to ecCKD gas-unit conversion.
+- `71abbfa`: synchronize solar zenith angle and seeds for host McICA fallback.
+
+## Validation so far
+
+- NVHPC 24.5, OpenACC, NVIDIA A100, single and double precision, standalone
+  replacements for FIAT, FIELD_API disabled, host OpenMP disabled,
+  `ENABLE_BITIDENTITY_TESTING=ON`.
+- 96 selected GPU-build CTest tests passed, covering ecCKD/Tripleclouds,
+  ecCKD/McICA, default RRTMG/McICA, RRTMG/Tripleclouds, no aerosol,
+  absorption-only cloud optics, per-band optics, accelerator gas metadata
+  and flux range tests. This includes available reference and driver
+  comparisons, with their existing tolerances.
+- 64 selected CPU-build tests passed across both precisions for the relevant
+  Tripleclouds and cloud-optics configurations.
+- The in-progress OpenACC ecCKD table lifecycle passed 98 selected A100
+  tests, including two new device tests checking nested tables and repeated
+  create/delete. Absorption and Planck calculations are still host-side in
+  the production path.
+- A separate OpenACC Planck interpolation kernel passes a synthetic exact
+  comparison with the host routine in both precisions, including interpolation
+  and low/high-temperature extrapolation. It is not yet used in production.
+- OpenMP offload, multiple simultaneous host threads, reversed vertical input,
+  additional compiler families and performance have not been validated.
+
+The branch is not production-ready: full-array transfers in the hybrid bridge
+need particular scrutiny for simultaneous calls on shared objects.
+
+## Next milestones
+
+1. Port the remaining ecCKD calculations and verify intermediate optical properties against
+   the hybrid implementation, both precisions and relevant gas modes.
+2. Port general cloud optics, including its coefficient data lifecycle and
+   scattering, absorption-only, per-band and per-g-point paths.
+3. Port Tripleclouds region/overlap preparation and LW/SW solvers, including
+   clear-sky and spectral diagnostics and LW derivatives.
+4. Remove unnecessary staging, test partial blocks, non-unit starting
+   columns and concurrency, compare against CPU, and profile end to end.
+
+For each milestone retain the CPU implementation and numerical tolerances,
+and update this document with tests, limitations and any discrepancies.

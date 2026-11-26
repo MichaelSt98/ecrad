@@ -31,6 +31,13 @@ set( TEST_ECCKD_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/configCY50R1_ecckd.nam" )
 # is already present through the original OMP-baseline commit 57a7d34.
 if( HAVE_GPU AND HAVE_ACC )
     ecbuild_add_test(
+        TARGET ecrad_${PREC}_acc_ecckd_tables
+        SOURCES acc_ecckd_tables.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_acc_ecckd_tables PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ecckd-tables-module" )
+    ecbuild_add_test(
         TARGET ecrad_${PREC}_acc_gas_metadata
         SOURCES acc_gas_metadata.F90
         LIBS ecrad.${PREC} ecrad_base.${PREC}
