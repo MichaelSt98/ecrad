@@ -3,11 +3,9 @@
 ## Status
 
 The current implementation is a **hybrid baseline**, not a full GPU port.
-The OpenACC interface routes ecCKD absorption and general-cloud optical
-property accumulation through the GPU but retains host preparation and
-source/scaling calculations. Both Tripleclouds solvers execute on the host.
-The hybrid integration computes Tripleclouds region fractions and
-optical-depth scalings on the device before copying them back to the host.
+The OpenACC interface and Tripleclouds solvers offload several calculations,
+but retain host preparation and diagnostics and use extensive staging between
+device kernels and host code. The details and validation are recorded below.
 The explicit transfers are a correctness bridge, not a performance solution.
 
 Known numerical TODO: `SHORTWAVE_STABILITY_TODO.md` tracks the accepted
@@ -191,6 +189,43 @@ Completed milestones:
 The branch is not production-ready: full-array transfers in the hybrid bridge
 need particular scrutiny for simultaneous calls on shared objects.
 
+## Provisional benchmark
+
+On 2026-11-26, job 33898230 ran the hybrid baseline `5eb7eba` on
+`ac6-301` (A100-SXM4-40GB, AMD EPYC 7742), NVHPC 24.5 Release, DP,
+standalone FIAT replacements, OpenACC only for GPU, host OpenMP disabled.
+The blocked IFS driver used 16,960 columns, 137 levels, NPROMA=200,
+ecCKD/Tripleclouds, general cloud and aerosol optics, spectral diagnostics
+and LW derivatives. The reference input SHA-256 was
+`214b418cccfaac72b2f772eb7a8135ac8e8f8a2719fed96764d6caef51d5cb89`.
+Each process ran two iterations including one warm-up, with one host thread,
+sequentially on the allocated node. Process elapsed times including setup and
+I/O were 82.58 s CPU and 1011.13 s GPU; these are **not** the guide's primary
+iteration metric. The GPU driver's own per-iteration total was 504.10 and
+503.16 s, including block transfers. An intended synchronized timer was
+accidentally omitted by ecbuild from this pilot, and a corrected timed run is
+pending; no performance ratio is claimed from these process times.
+
+The corrected instrumented run (job 33899139, `ac6-300`, same A100/EPYC
+model, workload and block size) used `ECRAD_Fortran_FLAGS` with `-O3
+-Mrecursive -DECRAD_BENCHMARK` and additionally `-gpu=cc80` for GPU.
+The actual preprocessed drivers contain the timer. After one warm-up,
+one measured iteration took **10.783 s CPU and 509.140 s GPU**. The timer
+surrounds the blocked radiation loop; the GPU timer waits before and after
+and includes per-block transfers. This is a single preliminary sample, not
+the five-process/nine-iteration protocol or a kernel-only measurement. The
+GPU hybrid is approximately 47 times slower in this sample; do not interpret
+this as the performance of a completed port. The corrected run's saved
+outputs were finite with matching variable names; maximum LW/SW flux
+differences were 8.71e-8/3.73e-7 W m-2.
+
+All saved numeric outputs were finite and variable names matched. Maximum
+CPU/GPU absolute differences were 8.71e-8 W m-2 for LW flux fields and
+3.73e-7 W m-2 for SW flux fields; LW derivative differed by at most 2.96e-10.
+The full configuration, logs, outputs and build directories are retained under
+`/perm/nams/opt/opencode-v2/ecckd-tc-benchmark-5eb7eba/`. These results
+describe the hybrid baseline, not a completed GPU port.
+
 ## Next milestones
 
 In progress: a per-layer staged GPU implementation of shortwave cloudy
@@ -246,6 +281,15 @@ performance endpoint.
   calculated on the GPU and staged back to the host. Isolated table tests
   passed in both precisions; CPU regression passed 64/64 and A100 regression
   passed 78/80 (job 33894971), with the same accepted SP SW failures.
+- Planck interpolation and surface emissivity scaling now stage bounded batches
+  of up to 32 columns instead of staging each column separately. CPU
+  regression passed 64/64 and A100 regression passed 78/80 (job 33898542),
+  with the same accepted SP SW failures. A DP blocked-driver run with
+  NPROMA=65 (job 33903221) exercised two full Planck batches and a partial
+  batch per full block; all saved values were finite and CPU/GPU LW flux
+  differences were at most 8.71e-8 W m-2. The driver processed the full
+  16,960-column input despite its requested column subset, so this is not a
+  non-unit gas-optics starting-index test. That dedicated test remains needed.
 - Longwave scattering port caution: `calc_ref_trans_lw_scalar_omp` uses a
   different branch below optical depth 1e-8 than the CPU array routine
   `calc_ref_trans_lw`; the scalar helper must not be substituted blindly.

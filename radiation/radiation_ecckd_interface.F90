@@ -223,9 +223,10 @@ contains
     ! Temperature at full levels (K)
     real(jprb) :: temperature_fl(istartcol:iendcol,nlev)
 #ifdef _OPENACC
-    ! Contiguous staging avoids passing strided column sections to the device.
-    real(jprb) :: planck_temperature(nlev+2), planck_column(config%n_g_lw,nlev+2)
-    real(jprb) :: planck_emissivity(config%n_g_lw)
+    ! Bound scratch independently of block size while batching device launches.
+    integer, parameter :: planck_batch_size = 32
+    real(jprb), allocatable :: planck_temperature(:), planck_batch(:,:), planck_emissivity(:,:)
+    integer :: first_batch, batch_columns, batch_col, point_offset, batch_points
 #endif
 
     real(jprb) :: concentration_scaling(NMaxGases)
@@ -370,23 +371,43 @@ contains
 
       ! Calculate the Planck function for each g point
 #ifdef _OPENACC
-      do jcol = istartcol,iendcol
-        planck_temperature(1:nlev+1) = thermodynamics%temperature_hl(jcol,:)
-        planck_temperature(nlev+2) = single_level%skin_temperature(jcol)
-        planck_emissivity = 1.0_jprb - lw_albedo(:,jcol)
-        !$acc data copyin(planck_temperature,planck_emissivity) create(planck_column)
-        call config%gas_optics_lw%calc_planck_function_acc(nlev+2,planck_temperature,planck_column)
-        !$acc parallel loop present(planck_column,planck_emissivity) async(1)
-        do jg=1,config%n_g_lw
-          planck_column(jg,nlev+2) = planck_column(jg,nlev+2)*planck_emissivity(jg)
+      allocate(planck_temperature((nlev+2)*min(planck_batch_size,iendcol-istartcol+1)), &
+           & planck_batch(config%n_g_lw,(nlev+2)*min(planck_batch_size,iendcol-istartcol+1)), &
+           & planck_emissivity(config%n_g_lw,min(planck_batch_size,iendcol-istartcol+1)))
+      planck_temperature = 0.0_jprb
+      planck_emissivity = 0.0_jprb
+      do first_batch = istartcol,iendcol,planck_batch_size
+        batch_columns = min(planck_batch_size,iendcol-first_batch+1)
+        batch_points = (nlev+2)*batch_columns
+        do batch_col = 1,batch_columns
+          jcol = first_batch+batch_col-1
+          point_offset = (batch_col-1)*(nlev+2)
+          planck_temperature(point_offset+1:point_offset+nlev+1) = thermodynamics%temperature_hl(jcol,:)
+          planck_temperature(point_offset+nlev+2) = single_level%skin_temperature(jcol)
+          planck_emissivity(:,batch_col) = 1.0_jprb - lw_albedo(:,jcol)
+        end do
+        !$acc data copyin(planck_temperature,planck_emissivity) create(planck_batch)
+        call config%gas_optics_lw%calc_planck_function_acc(batch_points, &
+             & planck_temperature(1:batch_points),planck_batch(:,1:batch_points))
+        !$acc parallel loop collapse(2) present(planck_batch,planck_emissivity) async(1)
+        do batch_col = 1,batch_columns
+          do jg = 1,config%n_g_lw
+            planck_batch(jg,batch_col*(nlev+2)) = &
+                 & planck_batch(jg,batch_col*(nlev+2))*planck_emissivity(jg,batch_col)
+          end do
         end do
         !$acc end parallel loop
-        !$acc update host(planck_column) async(1)
+        !$acc update host(planck_batch(:,1:batch_points)) async(1)
         !$acc wait(1)
         !$acc end data
-        planck_hl(:,:,jcol) = planck_column(:,1:nlev+1)
-        lw_emission(:,jcol) = planck_column(:,nlev+2)
+        do batch_col = 1,batch_columns
+          jcol = first_batch+batch_col-1
+          point_offset = (batch_col-1)*(nlev+2)
+          planck_hl(:,:,jcol) = planck_batch(:,point_offset+1:point_offset+nlev+1)
+          lw_emission(:,jcol) = planck_batch(:,point_offset+nlev+2)
+        end do
       end do
+      deallocate(planck_temperature,planck_batch,planck_emissivity)
 #else
       do jcol = istartcol,iendcol
         call config%gas_optics_lw%calc_planck_function(nlev+1, &
