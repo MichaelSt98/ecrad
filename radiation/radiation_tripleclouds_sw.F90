@@ -169,6 +169,52 @@ contains
     !$acc end data
   end subroutine tripleclouds_adding_sw_acc
 
+  ! Staged downward propagation through one layer; overlap remains with
+  ! the caller so diagnostic summation retains its original ordering.
+  subroutine tripleclouds_down_layer_sw_acc(ng,clear_layer,do_clear,rc,tc,tdc,ttc, &
+       & r,t,td,tt,a,ad,ac,adc,dn,up,direct,dnc,upc,directc)
+    use parkind1, only : jprb
+    implicit none
+    integer, intent(in) :: ng
+    logical, intent(in) :: clear_layer,do_clear
+    real(jprb), intent(in) :: rc(ng),tc(ng),tdc(ng),ttc(ng)
+    real(jprb), intent(in) :: r(ng,2:3),t(ng,2:3),td(ng,2:3),tt(ng,2:3)
+    real(jprb), intent(in) :: a(ng,3),ad(ng,3),ac(ng),adc(ng)
+    real(jprb), intent(inout) :: dn(ng,3),direct(ng,3),dnc(ng),directc(ng)
+    real(jprb), intent(out) :: up(ng,3),upc(ng)
+    integer :: jg,jreg
+    !$acc data copyin(rc,tc,tdc,ttc,r,t,td,tt,a,ad,ac,adc) &
+    !$acc      copy(dn,direct,dnc,directc) copyout(up,upc)
+    !$acc parallel loop private(jreg)
+    do jg=1,ng
+      if (do_clear) then
+        dnc(jg)=(tc(jg)*dnc(jg)+directc(jg)*(ttc(jg)*adc(jg)*rc(jg)+tdc(jg))) &
+             & /(1.0_jprb-rc(jg)*ac(jg))
+        directc(jg)=ttc(jg)*directc(jg)
+        upc(jg)=directc(jg)*adc(jg)+dnc(jg)*ac(jg)
+      end if
+      dn(jg,1)=(tc(jg)*dn(jg,1)+direct(jg,1)*(ttc(jg)*ad(jg,1)*rc(jg)+tdc(jg))) &
+           & /(1.0_jprb-rc(jg)*a(jg,1))
+      direct(jg,1)=ttc(jg)*direct(jg,1)
+      up(jg,1)=direct(jg,1)*ad(jg,1)+dn(jg,1)*a(jg,1)
+      do jreg=2,3
+        if (clear_layer) then
+          dn(jg,jreg)=0.0_jprb
+          direct(jg,jreg)=0.0_jprb
+          up(jg,jreg)=0.0_jprb
+        else
+          dn(jg,jreg)=(t(jg,jreg)*dn(jg,jreg)+direct(jg,jreg) &
+               & *(tt(jg,jreg)*ad(jg,jreg)*r(jg,jreg)+td(jg,jreg))) &
+               & /(1.0_jprb-r(jg,jreg)*a(jg,jreg))
+          direct(jg,jreg)=tt(jg,jreg)*direct(jg,jreg)
+          up(jg,jreg)=direct(jg,jreg)*ad(jg,jreg)+dn(jg,jreg)*a(jg,jreg)
+        end if
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc end data
+  end subroutine tripleclouds_down_layer_sw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the shortwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -701,6 +747,15 @@ contains
 
       ! Final loop back down through the atmosphere to compute fluxes
       do jlev = 1,nlev
+#ifdef _OPENACC
+        call tripleclouds_down_layer_sw_acc(ng,is_clear_sky_layer(jlev),config%do_clear, &
+             & reflectance_clear(:,jlev),transmittance_clear(:,jlev), &
+             & trans_dir_diff_clear(:,jlev),trans_dir_dir_clear(:,jlev), &
+             & reflectance(:,:,jlev),transmittance(:,:,jlev),trans_dir_diff(:,:,jlev),trans_dir_dir(:,:,jlev), &
+             & total_albedo(:,:,jlev+1),total_albedo_direct(:,:,jlev+1), &
+             & total_albedo_clear(:,jlev+1),total_albedo_clear_direct(:,jlev+1), &
+             & flux_dn,flux_up,direct_dn,flux_dn_clear,flux_up_clear,direct_dn_clear)
+#else
         if (config%do_clear) then
           do jg = 1,ng
             flux_dn_clear(jg) = (transmittance_clear(jg,jlev)*flux_dn_clear(jg) + direct_dn_clear(jg) &
@@ -742,6 +797,7 @@ contains
             end do
           end do
         end if
+#endif
         
         if (.not. (is_clear_sky_layer(jlev) &
              &    .and. is_clear_sky_layer(jlev+1))) then

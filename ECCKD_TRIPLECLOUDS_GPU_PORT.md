@@ -218,6 +218,12 @@ performance endpoint.
   72/74 (job 33889256), with the same two accepted SP per-band comparisons
   at 0.0020752 W m-2. Direct CPU/GPU net-SW maxima across the three cases
   remained about 1.03e-8 W m-2 DP and 0.01075 W m-2 SP.
+- Shortwave downward layer propagation is staged per layer on the GPU,
+  while overlap conversion and diagnostics remain on the host. The isolated
+  clear/cloudy test passed both precisions (job 33890750), the CPU suite
+  passed 64/64, and the GPU suite passed 72/74 (job 33890163) with the same
+  accepted SP per-band failures at 0.0020752 W m-2. Direct standalone
+  CPU/GPU differences remained at the preceding maxima.
 
 After the full target port is complete, perform a single-node CPU versus GPU
 performance comparison using the methodology in `../ecrad-dev/how_to_benchmark.md`

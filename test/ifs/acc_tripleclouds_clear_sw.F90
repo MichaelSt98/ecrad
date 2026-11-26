@@ -4,7 +4,7 @@ program acc_tripleclouds_clear_sw
   use parkind1, only : jprb
   use openacc, only : acc_on_device, acc_device_host
   use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc, &
-       & tripleclouds_clear_adding_sw_acc, tripleclouds_adding_sw_acc
+       & tripleclouds_clear_adding_sw_acc, tripleclouds_adding_sw_acc, tripleclouds_down_layer_sw_acc
   use radiation_two_stream, only : calc_ref_trans_sw
   implicit none
   integer, parameter :: ng=7,nlev=4
@@ -17,6 +17,8 @@ program acc_tripleclouds_clear_sw
   real(jprb) :: a3(ng,3,nlev+1),ad3(ng,3,nlev+1),h3(ng,3,nlev+1),hd3(ng,3,nlev+1)
   real(jprb) :: cr(ng,2,nlev),ct(ng,2,nlev),crd(ng,2,nlev),ctd(ng,2,nlev),ctt(ng,2,nlev)
   real(jprb) :: overlap(3,3,nlev+1),below(3),belowd(3)
+  real(jprb) :: dn(ng,3),up(ng,3),dd(ng,3),dnh(ng,3),uph(ng,3),ddh(ng,3)
+  real(jprb) :: dnc(ng),upc(ng),ddc(ng),dnch(ng),upch(ng),ddch(ng)
   logical :: clear(0:nlev+1)
   integer :: band(ng),i,k,j,on_host,reg,b,reg2
   do k=1,nlev
@@ -156,4 +158,44 @@ program acc_tripleclouds_clear_sw
   call tripleclouds_adding_sw_acc(ng,nlev,clear,overlap,rh,th,rdh,tdh,tth,cr,ct,crd,ctd,ctt,a3,ad3)
   if (maxval(abs(a3-h3)) > tol) error stop 'all-sky adding albedo mismatch'
   if (maxval(abs(ad3-hd3)) > tol) error stop 'all-sky adding direct mismatch'
+  do i=1,2
+    dn=0.15_jprb
+    dd=0.45_jprb
+    dnc=0.2_jprb
+    ddc=0.5_jprb
+    dnh=dn
+    ddh=dd
+    dnch=dnc
+    ddch=ddc
+    do j=1,ng
+      dnch(j)=(th(j,1)*dnch(j)+ddch(j)*(tth(j,1)*albdh(j,2)*rh(j,1)+tdh(j,1))) &
+           & /(1.0_jprb-rh(j,1)*albh(j,2))
+      ddch(j)=tth(j,1)*ddch(j)
+      upch(j)=ddch(j)*albdh(j,2)+dnch(j)*albh(j,2)
+      dnh(j,1)=(th(j,1)*dnh(j,1)+ddh(j,1)*(tth(j,1)*hd3(j,1,2)*rh(j,1)+tdh(j,1))) &
+           & /(1.0_jprb-rh(j,1)*h3(j,1,2))
+      ddh(j,1)=tth(j,1)*ddh(j,1)
+      uph(j,1)=ddh(j,1)*hd3(j,1,2)+dnh(j,1)*h3(j,1,2)
+      do reg=2,3
+        if (i == 1) then
+          dnh(j,reg)=0.0_jprb
+          ddh(j,reg)=0.0_jprb
+          uph(j,reg)=0.0_jprb
+        else
+          dnh(j,reg)=(ct(j,reg-1,1)*dnh(j,reg)+ddh(j,reg) &
+               & *(ctt(j,reg-1,1)*hd3(j,reg,2)*cr(j,reg-1,1)+ctd(j,reg-1,1))) &
+               & /(1.0_jprb-cr(j,reg-1,1)*h3(j,reg,2))
+          ddh(j,reg)=ctt(j,reg-1,1)*ddh(j,reg)
+          uph(j,reg)=ddh(j,reg)*hd3(j,reg,2)+dnh(j,reg)*h3(j,reg,2)
+        end if
+      end do
+    end do
+    call tripleclouds_down_layer_sw_acc(ng,i==1,.true.,rh(:,1),th(:,1),tdh(:,1),tth(:,1), &
+         & cr(:,:,1),ct(:,:,1),ctd(:,:,1),ctt(:,:,1),h3(:,:,2),hd3(:,:,2),albh(:,2),albdh(:,2), &
+         & dn,up,dd,dnc,upc,ddc)
+    if (maxval(abs(dn-dnh)) > tol .or. maxval(abs(up-uph)) > tol .or. &
+         & maxval(abs(dd-ddh)) > tol) error stop 'all-sky downward mismatch'
+    if (maxval(abs(dnc-dnch)) > tol .or. maxval(abs(upc-upch)) > tol .or. &
+         & maxval(abs(ddc-ddch)) > tol) error stop 'clear downward mismatch'
+  end do
 end program acc_tripleclouds_clear_sw
