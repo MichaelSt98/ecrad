@@ -10,6 +10,10 @@ The hybrid integration computes Tripleclouds region fractions and
 optical-depth scalings on the device before copying them back to the host.
 The explicit transfers are a correctness bridge, not a performance solution.
 
+Known numerical TODO: `SHORTWAVE_STABILITY_TODO.md` tracks the accepted
+single-precision GPU clear-region deviations and the opt-in stable-formula
+work. Existing comparison tolerances remain unchanged.
+
 Completed milestones:
 
 - `7db370a`: add ecCKD/Tripleclouds tests for band-indexed cloud and aerosol
@@ -102,7 +106,7 @@ Completed milestones:
   0.002 W m-2 per-band driver comparison threshold (0.002075 W m-2).
   Direct SP CPU/GPU broadband differences reached 0.00971 W m-2 in the
   per-band case. SP therefore retains host clear-region optics pending
-  investigation; DP per-column staged integration passed 74 selected A100
+  investigation at that milestone; DP per-column staged integration passed 74 selected A100
   tests. The CPU build passed 64 selected regression tests. Direct standalone
   DP broadband shortwave outputs matched CPU for `ecckd_tc`, its per-band
   variant, and `tripleclouds`; maximum SP broadband differences with the
@@ -128,7 +132,11 @@ Completed milestones:
   not a validated replacement algorithm.
   After removing the instrumentation and diagnostic flags, the normal
   NVHPC 24.5 OpenACC build passed 74/74 selected A100 tests in both
-  precisions (job 33879981); the SP host fallback remains enabled.
+  precisions (job 33879981) with the SP host fallback. Subsequently, SP
+  offload was enabled by request with the known deviations accepted. The
+  fresh A100 run (job 33885092) passed 72/74 selected tests; the two SP
+  per-band IFS driver comparisons failed at 0.0020752 W m-2 against the
+  unchanged 0.002 W m-2 threshold.
   Cloudy shortwave layers and adding remain on the host.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.

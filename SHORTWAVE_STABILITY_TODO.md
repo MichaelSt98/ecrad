@@ -1,0 +1,41 @@
+# TODO: stable shortwave clear-region optics
+
+The OpenACC Tripleclouds clear-region calculation is enabled in both
+precisions. Its single-precision direct-beam terms are numerically sensitive:
+the current CPU and GPU implementations can differ substantially for thin
+layers near `1-(k*mu0)**2 = 0`. This is a known accepted deviation during
+the port, not a validated numerical fix.
+
+## Reproducer and evidence
+
+With NVHPC 24.5 on A100, the optimized SP GPU path exceeded the existing
+0.002 W m-2 per-band driver comparison threshold by reaching 0.0020752
+W m-2. Corrected `-O0` and GPU no-FMA runs each reached 0.00390625 W m-2.
+These are standalone-versus-IFS driver comparisons, not isolated GPU error.
+Direct CPU/GPU broadband SW differences reached 0.00971 W m-2 in the
+per-band case. Thresholds have not been changed.
+
+For a captured standalone layer, `mu0=0.70560199022293091`,
+`od=0.00030228283139877021`, `ssa=0.38877150416374207` and
+`g=0.27947169542312622`, the CPU returned zero after clamping and the
+GPU returned 2.544719e-4 for direct-to-diffuse transmittance. Evaluating
+the same equations at high precision gives approximately 7.61086819e-5.
+See `test/ifs/two_stream_reference.py` for the reference calculation.
+
+## Work remaining
+
+- [ ] Derive a stable expression for thin layers and the removable limit
+  as `k*mu0` approaches one; assess error across the transition.
+- [ ] Determine the correct behavior when the existing lower bound on
+  `k**2` is active: the modified equations do not necessarily have the
+  same removable limit.
+- [ ] Add reference tests around both singularity and safeguard, including
+  optically thin/thick, zero-scattering and conservative-scattering cases.
+- [ ] Implement the new formulation as an explicit opt-in, consistently
+  in the CPU and GPU clear-region paths, with the current behavior default.
+- [ ] Compare both precisions and all affected drivers with existing
+  thresholds and quantify scientific changes versus the original CPU.
+- [ ] Benchmark the option and document its scope and limitations.
+
+Do not silently loosen regression tolerances or regard this TODO as done
+merely because the offload executes.

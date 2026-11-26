@@ -301,7 +301,9 @@ contains
       ! are computed for each layer
 
       ! Clear-sky quantities for all layers at once
-#if defined(_OPENACC) && !defined(PARKIND1_SINGLE)
+#ifdef _OPENACC
+      ! Single precision can differ from the host near the direct-beam
+      ! two-stream singularity; see SHORTWAVE_STABILITY_TODO.md.
       !$ACC DATA COPYIN(od(:,:,jcol),ssa(:,:,jcol),g(:,:,jcol)) &
       !$ACC      CREATE(reflectance_clear,transmittance_clear,ref_dir_clear, &
       !$ACC             trans_dir_diff_clear,trans_dir_dir_clear)
