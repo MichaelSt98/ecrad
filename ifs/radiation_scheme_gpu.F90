@@ -760,6 +760,11 @@ IF (         RAD_CONFIG%I_SOLVER_LW == ISOLVERSPARTACUS &
      &  .OR. RAD_CONFIG%I_SOLVER_SW == ISOLVERSPARTACUS) THEN
   ! We are using the SPARTACUS solver so need to specify cloud scale,
   ! and use Mark Fielding's parameterization based on ARM data
+  ! The parameterization runs on the host, after the cloud fraction has
+  ! been constructed on the accelerator.
+  !$ACC UPDATE HOST(YLCLOUD%FRACTION, PPRESSURE_H) ASYNC(1) IF(LLACC)
+  !$ACC WAIT(1)
+  !$OMP TARGET UPDATE FROM(YLCLOUD%FRACTION, PPRESSURE_H) IF(LLACC)
   call YLCLOUD%PARAM_CLOUD_EFFECTIVE_SEPARATION_ETA(KLON, KLEV, &
        &  PPRESSURE_H, YRERAD%RCLOUD_SEPARATION_SCALE_SURF, &
        &  YRERAD%RCLOUD_SEPARATION_SCALE_TOA, 3.5_JPRB, 0.75_JPRB, &

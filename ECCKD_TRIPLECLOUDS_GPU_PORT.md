@@ -61,6 +61,19 @@ Completed milestones:
   radiative-transfer solvers remain host-side.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
+- The full A100 CTest run on `a69ee1f` failed 26 of 216 tests: SPARTACUS
+  executions (including CUDA illegal-address failures in RRTMG runs and
+  ecCKD/SPARTACUS failures) and cloudless numerical comparisons. These were
+  outside the earlier selected subset. A same-configuration A100 run of
+  pre-port baseline `5586411` reproduced 22 of those failures. Four
+  ecCKD/SPARTACUS IFS and blocked-IFS executions (both precisions) passed
+  there but initially failed on this branch with host-created cloud-size
+  fields absent from the device. With the synchronization fix, all four
+  executions pass again; a device test also checks mapped and unmapped
+  cloud-size fields in both precisions. The baseline ecCKD/SPARTACUS
+  comparisons are documented as not currently correct, so these results
+  do not establish scientific agreement for SPARTACUS. The selected CPU
+  regression was rerun after the fix and passed 92/92 tests.
 - OpenMP offload, multiple simultaneous host threads, reversed vertical input,
   additional compiler families and performance have not been validated.
 

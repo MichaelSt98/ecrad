@@ -1106,6 +1106,9 @@ contains
   ! updates fields on host
   subroutine update_host_cloud(this)
 
+#if defined(_OPENACC)
+    use openacc, only : acc_is_present
+#endif
     class(cloud_type), intent(inout) :: this
 
 #if defined(_OPENACC)  || defined(OMPGPU)
@@ -1124,8 +1127,21 @@ contains
     !$ACC UPDATE HOST(this%fraction) IF(allocated(this%fraction)) ASYNC(1)
     !$ACC UPDATE HOST(this%overlap_param) IF(allocated(this%overlap_param)) ASYNC(1)
     !$ACC UPDATE HOST(this%fractional_std) IF(allocated(this%fractional_std)) ASYNC(1)
-    !$ACC UPDATE HOST(this%inv_cloud_effective_size) IF(allocated(this%inv_cloud_effective_size)) ASYNC(1)
-    !$ACC UPDATE HOST(this%inv_inhom_effective_size) IF(allocated(this%inv_inhom_effective_size)) ASYNC(1)
+    ! The IFS SPARTACUS setup may allocate and calculate these fields on
+    ! the host after create_device_cloud.  Preserve those host values when
+    ! no device mapping exists; other callers can provide device values.
+#if defined(_OPENACC)
+    if (associated(this%inv_cloud_effective_size)) then
+      if (acc_is_present(this%inv_cloud_effective_size)) then
+        !$ACC UPDATE HOST(this%inv_cloud_effective_size) ASYNC(1)
+      end if
+    end if
+    if (associated(this%inv_inhom_effective_size)) then
+      if (acc_is_present(this%inv_inhom_effective_size)) then
+        !$ACC UPDATE HOST(this%inv_inhom_effective_size) ASYNC(1)
+      end if
+    end if
+#endif
     class default
       call radiation_abort('*** Error: radiation_cloud:update_host_cloud: unexpected dynamic type')
     end select
