@@ -92,6 +92,11 @@ Completed milestones:
   differences respectively of 0/0, 0/0, and 0/4.77e-7 W m-2 in DP;
   SP maxima were 4.28e-4/3.36e-4, 4.28e-4/3.36e-4, and
   2.75e-4/1.68e-4 W m-2. These are end-to-end differences.
+- A downward longwave flux-sweep kernel passed isolated A100/CPU
+  comparisons in both precisions. Per-column staged integration passed
+  72 selected A100 and 64 selected CPU tests. Direct standalone broadband
+  LW differences for the three cases above remained unchanged. Broadband
+  and spectral diagnostics remain on the host.
 - A separate NVHPC 24.5 CPU-only release build passed 92 selected regression
   and reference-comparison tests across both precisions.
 - The full A100 CTest run on `a69ee1f` failed 26 of 216 tests: SPARTACUS

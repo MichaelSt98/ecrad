@@ -177,6 +177,58 @@ contains
     !$acc end parallel loop
   end subroutine tripleclouds_adding_up_lw_acc
 
+  ! Downward multi-region flux sweep after the bottom-up adding recurrence.
+  ! flux_up is before the interface overlap, flux_dn after it, as in the
+  ! host solver. Only interfaces at or below cloud_top are defined.
+  subroutine tripleclouds_sweep_down_lw_acc(ng,nlev,cloud_top,clear_layer,v_matrix, &
+       &  reflectance,transmittance,source_dn,total_albedo,total_source,flux_dn_top,flux_up,flux_dn)
+    use parkind1, only : jprb
+    implicit none
+    integer, intent(in) :: ng,nlev,cloud_top
+    logical, intent(in) :: clear_layer(0:nlev+1)
+    real(jprb), intent(in) :: v_matrix(3,3,nlev+1)
+    real(jprb), intent(in) :: reflectance(ng,3,nlev),transmittance(ng,3,nlev),source_dn(ng,3,nlev)
+    real(jprb), intent(in) :: total_albedo(ng,3,nlev+1),total_source(ng,3,nlev+1)
+    real(jprb), intent(in) :: flux_dn_top(ng)
+    real(jprb), intent(out) :: flux_up(ng,3,nlev+1),flux_dn(ng,3,nlev+1)
+    real(jprb) :: down(3),up(3),down_below(3)
+    integer :: jg,jlev,jreg,jreg2,nreg
+
+    !$acc parallel loop default(present) private(down,up,down_below,nreg) async(1)
+    do jg=1,ng
+      do jreg=1,3
+        down(jreg)=v_matrix(jreg,1,cloud_top)*flux_dn_top(jg)
+      end do
+      !$acc loop seq
+      do jlev=cloud_top,nlev
+        nreg=3
+        if (clear_layer(jlev)) nreg=1
+        up=0.0_jprb
+        do jreg=1,nreg
+          down(jreg)=(transmittance(jg,jreg,jlev)*down(jreg) &
+               & +reflectance(jg,jreg,jlev)*total_source(jg,jreg,jlev+1)+source_dn(jg,jreg,jlev)) &
+               & /(1.0_jprb-reflectance(jg,jreg,jlev)*total_albedo(jg,jreg,jlev+1))
+          up(jreg)=total_source(jg,jreg,jlev+1)+down(jreg)*total_albedo(jg,jreg,jlev+1)
+        end do
+        if (nreg == 1) down(2:3)=0.0_jprb
+        if (.not. (clear_layer(jlev).and.clear_layer(jlev+1))) then
+          down_below=0.0_jprb
+          do jreg=1,3
+            do jreg2=1,3
+              down_below(jreg)=down_below(jreg)+v_matrix(jreg,jreg2,jlev+1)*down(jreg2)
+            end do
+          end do
+          down=down_below
+        end if
+        do jreg=1,3
+          flux_up(jg,jreg,jlev+1)=up(jreg)
+          flux_dn(jg,jreg,jlev+1)=down(jreg)
+        end do
+      end do
+    end do
+    !$acc end parallel loop
+  end subroutine tripleclouds_sweep_down_lw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the longwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -316,6 +368,7 @@ contains
     integer :: cloud_band(config%n_g_lw)
     integer :: acc_cloud_top(1)
     logical :: acc_clear_layer(0:nlev+1,1)
+    real(jprb) :: acc_sweep_up(config%n_g_lw,3,nlev+1),acc_sweep_dn(config%n_g_lw,3,nlev+1)
 #endif
 
     ! Clear-sky equivalent, but actually its reciprocal to replace
@@ -760,9 +813,26 @@ contains
         flux_dn(:,jreg)  = v_matrix(jreg,1,i_cloud_top,jcol)*flux_dn_clear(:,i_cloud_top)
       end do
 
+#if defined(_OPENACC)
+      if (i_cloud_top <= nlev) then
+        !$ACC DATA COPYIN(is_clear_sky_layer,v_matrix(:,:,:,jcol),reflectance,transmittance, &
+        !$ACC      source_dn,total_albedo,total_source,flux_dn_clear(:,i_cloud_top)) &
+        !$ACC      CREATE(acc_sweep_up,acc_sweep_dn)
+        call tripleclouds_sweep_down_lw_acc(ng,nlev,i_cloud_top,is_clear_sky_layer, &
+             & v_matrix(:,:,:,jcol),reflectance,transmittance,source_dn,total_albedo,total_source, &
+             & flux_dn_clear(:,i_cloud_top),acc_sweep_up,acc_sweep_dn)
+        !$ACC UPDATE HOST(acc_sweep_up,acc_sweep_dn) ASYNC(1)
+        !$ACC WAIT(1)
+        !$ACC END DATA
+      end if
+#endif
       ! Final loop back down through the atmosphere to compute fluxes
       do jlev = i_cloud_top,nlev
 
+#if defined(_OPENACC)
+        flux_up=acc_sweep_up(:,:,jlev+1)
+        flux_dn=acc_sweep_dn(:,:,jlev+1)
+#else
         if (is_clear_sky_layer(jlev)) then
           do jg = 1,ng
             flux_dn(jg,1) = (transmittance(jg,1,jlev)*flux_dn(jg,1) &
@@ -788,6 +858,7 @@ contains
           flux_dn = flux_dn_below
         end if ! Otherwise the fluxes in each region are the same so
                ! nothing to do
+#endif
 
         ! Store the broadband fluxes
         sum_up = 0.0_jprb

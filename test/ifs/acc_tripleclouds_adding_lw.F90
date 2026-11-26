@@ -3,7 +3,7 @@
 program acc_tripleclouds_adding_lw
   use parkind1, only : jprb
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_lw, only : tripleclouds_adding_up_lw_acc
+  use radiation_tripleclouds_lw, only : tripleclouds_adding_up_lw_acc, tripleclouds_sweep_down_lw_acc
   use radiation_matrix, only : singlemat_x_vec
   implicit none
   integer, parameter :: ng=5,nlev=4,first=2,last=4
@@ -16,6 +16,8 @@ program acc_tripleclouds_adding_lw
   real(jprb) :: ta(ng,3,nlev+1,first:last),ts(ng,3,nlev+1,first:last)
   real(jprb) :: tah(ng,3,nlev+1,first:last),tsh(ng,3,nlev+1,first:last)
   real(jprb) :: ba(ng,3),bs(ng,3),inv(ng,3),tol
+  real(jprb) :: ftop(ng),fu(ng,3,nlev+1),fd(ng,3,nlev+1)
+  real(jprb) :: fuh(ng,3,nlev+1),fdh(ng,3,nlev+1),down(ng,3),up(ng,3)
 
   clear=.false.
   clear(0,:)=.true.
@@ -94,5 +96,36 @@ program acc_tripleclouds_adding_lw
     if (maxval(abs(ts(:,:,top(i):nlev+1,i)-tsh(:,:,top(i):nlev+1,i))) > tol) &
          & error stop 'total source mismatch'
   end do
+  i=first
+  ftop=0.25_jprb
+  do r=1,3
+    down(:,r)=v(r,1,top(i),i)*ftop
+  end do
+  do k=top(i),nlev
+    if (clear(k,i)) then
+      down(:,1)=(trans(:,1,k,i)*down(:,1)+refl(:,1,k,i)*tsh(:,1,k+1,i)+sd(:,1,k,i)) &
+           & /(1.0_jprb-refl(:,1,k,i)*tah(:,1,k+1,i))
+      up(:,1)=tsh(:,1,k+1,i)+down(:,1)*tah(:,1,k+1,i)
+      down(:,2:3)=0.0_jprb
+      up(:,2:3)=0.0_jprb
+    else
+      down=(trans(:,:,k,i)*down+refl(:,:,k,i)*tsh(:,:,k+1,i)+sd(:,:,k,i)) &
+           & /(1.0_jprb-refl(:,:,k,i)*tah(:,:,k+1,i))
+      up=tsh(:,:,k+1,i)+down*tah(:,:,k+1,i)
+    end if
+    if (.not.(clear(k,i).and.clear(k+1,i))) down=singlemat_x_vec(ng,ng,3,v(:,:,k+1,i),down)
+    fuh(:,:,k+1)=up
+    fdh(:,:,k+1)=down
+  end do
+  !$acc enter data copyin(ftop) create(fu,fd)
+  call tripleclouds_sweep_down_lw_acc(ng,nlev,top(i),clear(:,i),v(:,:,:,i),refl(:,:,:,i), &
+       & trans(:,:,:,i),sd(:,:,:,i),ta(:,:,:,i),ts(:,:,:,i),ftop,fu,fd)
+  !$acc update host(fu,fd) async(1)
+  !$acc wait(1)
+  if (maxval(abs(fu(:,:,top(i)+1:nlev+1)-fuh(:,:,top(i)+1:nlev+1))) > tol) &
+       & error stop 'sweep up mismatch'
+  if (maxval(abs(fd(:,:,top(i)+1:nlev+1)-fdh(:,:,top(i)+1:nlev+1))) > tol) &
+       & error stop 'sweep down mismatch'
+  !$acc exit data delete(ftop,fu,fd)
   !$acc exit data delete(top,clear,frac,u,v,refl,trans,su,sd,emission,albedo,ta,ts)
 end program acc_tripleclouds_adding_lw
