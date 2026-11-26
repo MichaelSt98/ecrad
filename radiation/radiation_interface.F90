@@ -184,7 +184,7 @@ contains
       call set_gas_units_ifs(gas, lacc=lacc)
     else
       ! Use volume mixing ratio preferred by ecCKD
-      call set_gas_units_ecckd(gas)
+      call set_gas_units_ecckd(gas, lacc=lacc)
     end if
 
   end subroutine set_gas_units
@@ -395,11 +395,35 @@ contains
         end if
         if (config%i_gas_model_sw == IGasModelECCKD &
              &   .or. config%i_gas_model_lw == IGasModelECCKD) then
+#if defined(_OPENACC) || defined(OMPGPU)
+          ! ecCKD still executes on the host.  The driver may have filled
+          ! these inputs on the device, and get_albedos produced lw_albedo
+          ! there.  Transfer only the fields read by ecCKD.
+          !$ACC WAIT(1)
+          !$ACC UPDATE HOST(thermodynamics%pressure_hl, thermodynamics%temperature_hl, gas%mixing_ratio)
+          !$OMP TARGET UPDATE FROM(thermodynamics%pressure_hl, thermodynamics%temperature_hl, gas%mixing_ratio)
+          if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
+            !$ACC UPDATE HOST(single_level%skin_temperature, lw_albedo)
+            !$OMP TARGET UPDATE FROM(single_level%skin_temperature, lw_albedo)
+          end if
+#endif
           call gas_optics_ecckd(ncol,nlev,istartcol,iendcol, config, &
                &  single_level, thermodynamics, gas, &
                &  od_lw, od_sw, ssa_sw, lw_albedo=lw_albedo, &
                &  planck_hl=planck_hl, lw_emission=lw_emission, &
                &  incoming_sw=incoming_sw)
+#if defined(_OPENACC) || defined(OMPGPU)
+          ! A mixed RRTMG/ecCKD configuration must not overwrite the other
+          ! gas model's device results with uninitialized host arrays.
+          if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) then
+            !$ACC UPDATE DEVICE(od_sw, ssa_sw, incoming_sw) ASYNC(1)
+            !$OMP TARGET UPDATE TO(od_sw, ssa_sw, incoming_sw)
+          end if
+          if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
+            !$ACC UPDATE DEVICE(od_lw, planck_hl, lw_emission) ASYNC(1)
+            !$OMP TARGET UPDATE TO(od_lw, planck_hl, lw_emission)
+          end if
+#endif
         end if
       end if
 #ifdef HAVE_NVTX
@@ -429,10 +453,33 @@ contains
                &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
         elseif (config%use_general_cloud_optics) then
+#if defined(_OPENACC) || defined(OMPGPU)
+          ! General cloud optics is a host implementation; cloud cropping
+          ! immediately above may have changed the device cloud fraction.
+          !$ACC WAIT(1)
+          call cloud%update_host()
+          !$ACC UPDATE HOST(thermodynamics%pressure_hl) ASYNC(1)
+          !$OMP TARGET UPDATE FROM(thermodynamics%pressure_hl)
+          !$ACC WAIT(1)
+#endif
           call general_cloud_optics(nlev, istartcol, iendcol, &
                &  config, thermodynamics, cloud, &
                &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
+#if defined(_OPENACC) || defined(OMPGPU)
+          if (config%do_lw) then
+            !$ACC UPDATE DEVICE(od_lw_cloud) ASYNC(1)
+            !$OMP TARGET UPDATE TO(od_lw_cloud)
+            if (config%do_lw_cloud_scattering) then
+              !$ACC UPDATE DEVICE(ssa_lw_cloud, g_lw_cloud) ASYNC(1)
+              !$OMP TARGET UPDATE TO(ssa_lw_cloud, g_lw_cloud)
+            end if
+          end if
+          if (config%do_sw) then
+            !$ACC UPDATE DEVICE(od_sw_cloud, ssa_sw_cloud, g_sw_cloud) ASYNC(1)
+            !$OMP TARGET UPDATE TO(od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
+          end if
+#endif
         else
           call cloud_optics(nlev, istartcol, iendcol, &
                &  config, thermodynamics, cloud, &
@@ -570,11 +617,26 @@ contains
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  planck_hl, lw_emission, lw_albedo, flux)
         else if (config%i_solver_lw == ISolverTripleclouds) then
+#if defined(_OPENACC) || defined(OMPGPU)
+          ! Until Tripleclouds is offloaded, explicitly stage its inputs and
+          ! preserve flux fields already computed by other solver stages.
+          !$ACC UPDATE HOST(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
+          !$ACC             planck_hl, lw_emission, lw_albedo) ASYNC(1)
+          !$OMP TARGET UPDATE FROM(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
+          !$OMP                    planck_hl, lw_emission, lw_albedo)
+          call cloud%update_host()
+          call flux%update_host()
+          !$ACC WAIT(1)
+#endif
           ! Compute fluxes using the Tripleclouds longwave solver
           call solver_tripleclouds_lw(nlev,istartcol,iendcol, &
                &  config, cloud, &
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  planck_hl, lw_emission, lw_albedo, flux)
+#if defined(_OPENACC) || defined(OMPGPU)
+          call flux%update_device()
+          !$ACC WAIT(1)
+#endif
         elseif (config%i_solver_lw == ISolverHomogeneous) then
           ! Compute fluxes using the homogeneous solver
           call solver_homogeneous_lw(nlev,istartcol,iendcol, &
@@ -639,12 +701,25 @@ contains
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
                &  incoming_sw, flux)
         else if (config%i_solver_sw == ISolverTripleclouds) then
+#if defined(_OPENACC) || defined(OMPGPU)
+          !$ACC UPDATE HOST(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
+          !$ACC             sw_albedo_direct, sw_albedo_diffuse, incoming_sw, single_level%cos_sza) ASYNC(1)
+          !$OMP TARGET UPDATE FROM(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
+          !$OMP                    sw_albedo_direct, sw_albedo_diffuse, incoming_sw, single_level%cos_sza)
+          call cloud%update_host()
+          call flux%update_host()
+          !$ACC WAIT(1)
+#endif
           ! Compute fluxes using the Tripleclouds shortwave solver
           call solver_tripleclouds_sw(nlev,istartcol,iendcol, &
                &  config, single_level, cloud, &
                &  od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, &
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
                &  incoming_sw, flux)
+#if defined(_OPENACC) || defined(OMPGPU)
+          call flux%update_device()
+          !$ACC WAIT(1)
+#endif
         elseif (config%i_solver_sw == ISolverHomogeneous) then
           ! Compute fluxes using the homogeneous solver
           call solver_homogeneous_sw(nlev,istartcol,iendcol, &
