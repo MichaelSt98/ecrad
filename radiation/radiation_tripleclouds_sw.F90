@@ -93,6 +93,30 @@ contains
     !$acc end data
   end subroutine tripleclouds_cloudy_optics_sw_acc
 
+  ! Clear-sky adding is independent at each g-point, but sequential in level.
+  subroutine tripleclouds_clear_adding_sw_acc(ng,nlev,r,t,rd,td,tt,albedo,albedo_direct)
+    use parkind1, only : jprb
+    implicit none
+    integer, intent(in) :: ng,nlev
+    real(jprb), intent(in) :: r(ng,nlev),t(ng,nlev),rd(ng,nlev),td(ng,nlev),tt(ng,nlev)
+    real(jprb), intent(inout) :: albedo(ng,nlev+1),albedo_direct(ng,nlev+1)
+    real(jprb) :: inverse
+    integer :: jg,jlev
+    !$acc data copyin(r,t,rd,td,tt) copy(albedo,albedo_direct)
+    !$acc parallel loop private(inverse,jlev)
+    do jg=1,ng
+      !$acc loop seq
+      do jlev=nlev,1,-1
+        inverse=1.0_jprb/(1.0_jprb-albedo(jg,jlev+1)*r(jg,jlev))
+        albedo(jg,jlev)=r(jg,jlev)+t(jg,jlev)*t(jg,jlev)*albedo(jg,jlev+1)*inverse
+        albedo_direct(jg,jlev)=rd(jg,jlev)+(tt(jg,jlev)*albedo_direct(jg,jlev+1) &
+             & +td(jg,jlev)*albedo(jg,jlev+1))*t(jg,jlev)*inverse
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc end data
+  end subroutine tripleclouds_clear_adding_sw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the shortwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -430,6 +454,11 @@ contains
       if (config%do_clear) then
         total_albedo_clear(:,nlev+1)        = total_albedo(:,1,nlev+1)
         total_albedo_clear_direct(:,nlev+1) = total_albedo_direct(:,1,nlev+1)
+#ifdef _OPENACC
+        call tripleclouds_clear_adding_sw_acc(ng,nlev,reflectance_clear,transmittance_clear, &
+             & ref_dir_clear,trans_dir_diff_clear,trans_dir_dir_clear, &
+             & total_albedo_clear,total_albedo_clear_direct)
+#endif
       end if
 
       ! Work up from the surface computing the total albedo of the
@@ -439,6 +468,7 @@ contains
         total_albedo_below        = 0.0_jprb
         total_albedo_below_direct = 0.0_jprb
 
+#ifndef _OPENACC
         if (config%do_clear) then
           ! For clear-skies there is no need to consider "above" and
           ! "below" quantities since with no cloud overlap to worry
@@ -456,6 +486,7 @@ contains
                  &  * transmittance_clear(jg,jlev) * inv_denom(jg,1)
           end do
         end if
+#endif
 
         ! All-sky fluxes: first the clear region
         do jg = 1,ng

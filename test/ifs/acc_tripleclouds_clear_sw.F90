@@ -3,7 +3,8 @@
 program acc_tripleclouds_clear_sw
   use parkind1, only : jprb
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc
+  use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc, &
+       & tripleclouds_clear_adding_sw_acc
   use radiation_two_stream, only : calc_ref_trans_sw
   implicit none
   integer, parameter :: ng=7,nlev=4
@@ -12,6 +13,7 @@ program acc_tripleclouds_clear_sw
   real(jprb) :: rh(ng,nlev),th(ng,nlev),rdh(ng,nlev),tdh(ng,nlev),tth(ng,nlev)
   real(jprb) :: rc(ng,2),tc(ng,2),rdc(ng,2),tdc(ng,2),ttc(ng,2)
   real(jprb) :: oc(3),sc(3),gc(3),scale(2),ot(ng,2),st(ng,2),gt(ng,2),s1,s2,f
+  real(jprb) :: alb(ng,nlev+1),albd(ng,nlev+1),albh(ng,nlev+1),albdh(ng,nlev+1),inv
   integer :: band(ng),i,k,j,on_host,reg,b
   do k=1,nlev
     do j=1,ng
@@ -76,4 +78,20 @@ program acc_tripleclouds_clear_sw
     if (maxval(abs(tdc-tdh(:,1:2))) > tol) error stop 'cloudy direct diffuse mismatch'
     if (maxval(abs(ttc-tth(:,1:2))) > tol) error stop 'cloudy direct transmission mismatch'
   end do
+  alb=0.0_jprb
+  albd=0.0_jprb
+  alb(:,nlev+1)=0.2_jprb
+  albd(:,nlev+1)=0.1_jprb
+  albh=alb
+  albdh=albd
+  do k=nlev,1,-1
+    do j=1,ng
+      inv=1.0_jprb/(1.0_jprb-albh(j,k+1)*rh(j,k))
+      albh(j,k)=rh(j,k)+th(j,k)*th(j,k)*albh(j,k+1)*inv
+      albdh(j,k)=rdh(j,k)+(tth(j,k)*albdh(j,k+1)+tdh(j,k)*albh(j,k+1))*th(j,k)*inv
+    end do
+  end do
+  call tripleclouds_clear_adding_sw_acc(ng,nlev,rh,th,rdh,tdh,tth,alb,albd)
+  if (maxval(abs(alb-albh)) > tol) error stop 'clear adding albedo mismatch'
+  if (maxval(abs(albd-albdh)) > tol) error stop 'clear adding direct albedo mismatch'
 end program acc_tripleclouds_clear_sw

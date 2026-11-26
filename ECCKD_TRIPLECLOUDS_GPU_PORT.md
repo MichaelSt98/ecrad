@@ -205,6 +205,14 @@ clear net SW of 1.02e-8 and 1.03e-8 W m-2 in DP, and 0.00910 and
 isolated errors of the cloudy kernel. This per-layer staging is not a
 performance endpoint.
 
+- Clear-sky shortwave bottom-up adding is staged on the GPU per column.
+  The isolated A100 check passed in both precisions (job 33888827), the
+  CPU regression passed 64/64, and the integrated GPU suite passed 72/74
+  (job 33888568), with the same two accepted SP per-band comparisons at
+  0.0020142 W m-2. Direct standalone CPU/GPU net-SW maxima remained
+  approximately 1.03e-8 W m-2 DP and 0.01075 W m-2 SP across the three
+  previously listed cases.
+
 After the full target port is complete, perform a single-node CPU versus GPU
 performance comparison using the methodology in `../ecrad-dev/how_to_benchmark.md`
 as a guide, adapted to ecCKD/Tripleclouds. Record exact revisions, hardware,
