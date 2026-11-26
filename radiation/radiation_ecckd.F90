@@ -114,6 +114,7 @@ module radiation_ecckd
     procedure :: print => print_ckd_model
     procedure :: calc_planck_function
     procedure :: calc_planck_function_acc
+    procedure :: calc_incoming_sw_acc
     procedure :: calc_optical_depth_acc
     procedure :: calc_incoming_sw
     procedure :: create_device => create_device_ckd_model
@@ -1161,5 +1162,36 @@ contains
     end if
 
   end subroutine calc_incoming_sw
+
+  ! Device counterpart; the model, coefficient tables and output are present.
+  subroutine calc_incoming_sw_acc(this,total_solar_irradiance,spectral_solar_irradiance,solar_spectral_multiplier)
+    use radiation_io, only : nulerr, radiation_abort
+    class(ckd_model_type), intent(in) :: this
+    real(jprb), intent(in) :: total_solar_irradiance,solar_spectral_multiplier
+    real(jprb), intent(out) :: spectral_solar_irradiance(:,:)
+    integer :: jg,jcol
+    if (solar_spectral_multiplier /= 0.0_jprb .and. .not. allocated(this%norm_amplitude_solar_irradiance)) then
+      write(nulerr, '(a)') '*** Error in calc_incoming_sw: no information present on solar cycle'
+      call radiation_abort()
+    end if
+    if (solar_spectral_multiplier == 0.0_jprb) then
+      !$acc parallel loop collapse(2) default(present) async(1)
+      do jcol=1,size(spectral_solar_irradiance,2)
+        do jg=1,this%ng
+          spectral_solar_irradiance(jg,jcol)=total_solar_irradiance*this%norm_solar_irradiance(jg)
+        end do
+      end do
+      !$acc end parallel loop
+    else
+      !$acc parallel loop collapse(2) default(present) async(1)
+      do jcol=1,size(spectral_solar_irradiance,2)
+        do jg=1,this%ng
+          spectral_solar_irradiance(jg,jcol)=total_solar_irradiance*(this%norm_solar_irradiance(jg) &
+               & +solar_spectral_multiplier*this%norm_amplitude_solar_irradiance(jg))
+        end do
+      end do
+      !$acc end parallel loop
+    end if
+  end subroutine calc_incoming_sw_acc
 
 end module radiation_ecckd

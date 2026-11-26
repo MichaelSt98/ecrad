@@ -242,6 +242,10 @@ performance endpoint.
   A100 tests passed (job 33894284), with the same two accepted SP per-band
   failures. Direct standalone net-SW differences were unchanged from the
   preceding milestone (up to 1.03e-8 W m-2 DP and 0.01075 W m-2 SP).
+- Incoming ecCKD solar irradiance, including the solar-cycle multiplier, is
+  calculated on the GPU and staged back to the host. Isolated table tests
+  passed in both precisions; CPU regression passed 64/64 and A100 regression
+  passed 78/80 (job 33894971), with the same accepted SP SW failures.
 - Longwave scattering port caution: `calc_ref_trans_lw_scalar_omp` uses a
   different branch below optical depth 1e-8 than the CPU array routine
   `calc_ref_trans_lw`; the scalar helper must not be substituted blindly.

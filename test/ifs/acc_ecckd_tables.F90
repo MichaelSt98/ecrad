@@ -8,6 +8,7 @@ program acc_ecckd_tables
   type(ckd_model_type) :: model
   integer :: errors, ipass
   real(jprb) :: temperature(4), host_planck(2,4), device_planck(2,4)
+  real(jprb) :: host_solar(2,3),device_solar(2,3)
 
   model%ngas = 2
   model%ng = 2
@@ -32,13 +33,23 @@ program acc_ecckd_tables
 
   ! Repeat to test cleanup and reattachment, including optional tables.
   do ipass = 1,2
-    !$acc enter data copyin(model,temperature) create(device_planck)
+    !$acc enter data copyin(model,temperature) create(device_planck,device_solar)
     call model%create_device()
     !$acc wait(1)
     call model%calc_planck_function_acc(size(temperature), temperature, device_planck)
     !$acc update host(device_planck) async(1)
     !$acc wait(1)
     if (any(device_planck /= host_planck)) error stop 'ecCKD device Planck mismatch'
+    call model%calc_incoming_sw(1200.0_jprb,host_solar)
+    call model%calc_incoming_sw_acc(1200.0_jprb,device_solar,0.0_jprb)
+    !$acc update host(device_solar) async(1)
+    !$acc wait(1)
+    if (any(device_solar /= host_solar)) error stop 'ecCKD device solar mismatch'
+    call model%calc_incoming_sw(1200.0_jprb,host_solar,0.5_jprb)
+    call model%calc_incoming_sw_acc(1200.0_jprb,device_solar,0.5_jprb)
+    !$acc update host(device_solar) async(1)
+    !$acc wait(1)
+    if (any(device_solar /= host_solar)) error stop 'ecCKD device solar cycle mismatch'
     !$acc serial default(present) copyout(errors)
     errors = 0
     if (acc_on_device(acc_device_host)) errors = errors + 1
@@ -53,6 +64,6 @@ program acc_ecckd_tables
     if (errors /= 0) error stop 'ecCKD device table mismatch'
     call model%delete_device()
     !$acc wait(1)
-    !$acc exit data delete(model,temperature,device_planck)
+    !$acc exit data delete(model,temperature,device_planck,device_solar)
   end do
 end program acc_ecckd_tables

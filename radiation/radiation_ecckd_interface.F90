@@ -317,6 +317,14 @@ contains
 #endif
 
       if (present(incoming_sw)) then
+#ifdef _OPENACC
+        !$acc data create(incoming_sw)
+        call config%gas_optics_sw%calc_incoming_sw_acc(single_level%solar_irradiance, &
+             & incoming_sw,single_level%spectral_solar_cycle_multiplier)
+        !$acc update host(incoming_sw) async(1)
+        !$acc wait(1)
+        !$acc end data
+#else
         if (single_level%spectral_solar_cycle_multiplier == 0.0_jprb) then
           call config%gas_optics_sw%calc_incoming_sw(single_level%solar_irradiance, &
                &        incoming_sw)
@@ -324,6 +332,7 @@ contains
           call config%gas_optics_sw%calc_incoming_sw(single_level%solar_irradiance, &
                &        incoming_sw, single_level%spectral_solar_cycle_multiplier)
         end if
+#endif
       end if
 
     end if
