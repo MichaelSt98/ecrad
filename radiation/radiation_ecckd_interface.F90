@@ -258,20 +258,43 @@ contains
     else
       concentration_scaling = 1.0_jprb
     end if
+
+    ! Temporary bridge: the ecCKD optical-depth kernel runs on device, while
+    ! temperature preparation, source terms and downstream host consumers
+    ! still use the established host implementation.
+    !$ACC DATA COPYIN(temperature_fl, concentration_scaling)
     
     if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) then
 
       if (is_volume_mixing_ratio) then
+#if defined(_OPENACC)
+        call config%gas_optics_sw%calc_optical_depth_acc(ncol,nlev,istartcol,iendcol, &
+             &  NMaxGases, thermodynamics%pressure_hl, &
+             &  temperature_fl, gas%mixing_ratio, &
+             &  od_sw, rayleigh_od_fl=ssa_sw)
+#else
         call config%gas_optics_sw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
              &  temperature_fl, gas%mixing_ratio, &
              &  od_sw, rayleigh_od_fl=ssa_sw)
+#endif
       else
+#if defined(_OPENACC)
+        call config%gas_optics_sw%calc_optical_depth_acc(ncol,nlev,istartcol,iendcol, &
+             &  NMaxGases, thermodynamics%pressure_hl, &
+             &  temperature_fl, gas%mixing_ratio, &
+             &  od_sw, rayleigh_od_fl=ssa_sw, concentration_scaling=concentration_scaling)
+#else
         call config%gas_optics_sw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
              &  temperature_fl, gas%mixing_ratio, &
              &  od_sw, rayleigh_od_fl=ssa_sw, concentration_scaling=concentration_scaling)
+#endif
       end if
+#if defined(_OPENACC)
+      !$ACC UPDATE HOST(od_sw, ssa_sw) ASYNC(1)
+      !$ACC WAIT(1)
+#endif
       
       ! At this point od_sw = absorption optical depth and ssa_sw =
       ! rayleigh optical depth: convert to total optical depth and
@@ -300,16 +323,33 @@ contains
     if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
 
       if (is_volume_mixing_ratio) then
+#if defined(_OPENACC)
+        call config%gas_optics_lw%calc_optical_depth_acc(ncol,nlev,istartcol,iendcol, &
+             &  NMaxGases, thermodynamics%pressure_hl, &
+             &  temperature_fl, gas%mixing_ratio, od_lw)
+#else
         call config%gas_optics_lw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
              &  temperature_fl, gas%mixing_ratio, &
              &  od_lw)
+#endif
       else
+#if defined(_OPENACC)
+        call config%gas_optics_lw%calc_optical_depth_acc(ncol,nlev,istartcol,iendcol, &
+             &  NMaxGases, thermodynamics%pressure_hl, &
+             &  temperature_fl, gas%mixing_ratio, &
+             &  od_lw, concentration_scaling=concentration_scaling)
+#else
         call config%gas_optics_lw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
              &  temperature_fl, gas%mixing_ratio, &
              &  od_lw, concentration_scaling=concentration_scaling)
+#endif
       end if
+#if defined(_OPENACC)
+      !$ACC UPDATE HOST(od_lw) ASYNC(1)
+      !$ACC WAIT(1)
+#endif
 
       ! Calculate the Planck function for each g point
       do jcol = istartcol,iendcol
@@ -323,6 +363,8 @@ contains
       lw_emission = lw_emission * (1.0_jprb - lw_albedo)
 
     end if
+
+    !$ACC END DATA
 
     if (lhook) call dr_hook('radiation_ecckd_interface:gas_optics',1,hook_handle)
     

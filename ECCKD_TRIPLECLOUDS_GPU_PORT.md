@@ -3,9 +3,10 @@
 ## Status
 
 The current implementation is a **hybrid baseline**, not a full GPU port.
-ecCKD gas optics, general cloud optics and both Tripleclouds solvers execute
-on the host. The accelerator pipeline explicitly transfers their inputs and
-outputs. These transfers are a correctness bridge, not a performance solution.
+The OpenACC interface routes ecCKD absorption through the GPU but retains
+host preparation and source terms. General cloud optics and both Tripleclouds
+solvers still execute on the host.
+The explicit transfers are a correctness bridge, not a performance solution.
 
 Completed milestones:
 
@@ -37,8 +38,15 @@ Completed milestones:
 - An experimental OpenACC absorption/Rayleigh kernel passes synthetic
   comparisons against the host routine in both precisions for all four
   concentration-dependence modes, varied lookup tables, optional scaling,
-  zero concentration and non-unit starting columns. It is not yet integrated
-  into the production interface or validated against real model tables.
+  zero concentration and non-unit starting columns. A real-table test passes
+  for the default SW and LW ecCKD models in both precisions. On the A100,
+  maximum absolute optical-depth errors in the double-precision test were
+  1.14e-13 (SW) and 1.42e-13 (LW); both single-precision maxima were zero.
+- The OpenACC production interface with the new absorption kernel passed
+  98 selected A100 tests, including ecCKD/Tripleclouds and ecCKD/McICA
+  reference and driver comparisons. It currently stages results back to
+  the host for remaining optics work and then back to the device; it is not
+  a performance endpoint.
 - OpenMP offload, multiple simultaneous host threads, reversed vertical input,
   additional compiler families and performance have not been validated.
 
