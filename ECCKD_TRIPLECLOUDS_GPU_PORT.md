@@ -34,6 +34,11 @@ Completed milestones:
 - A separate OpenACC Planck interpolation kernel passes a synthetic exact
   comparison with the host routine in both precisions, including interpolation
   and low/high-temperature extrapolation. It is not yet used in production.
+- An experimental OpenACC absorption/Rayleigh kernel passes synthetic
+  comparisons against the host routine in both precisions for all four
+  concentration-dependence modes, varied lookup tables, optional scaling,
+  zero concentration and non-unit starting columns. It is not yet integrated
+  into the production interface or validated against real model tables.
 - OpenMP offload, multiple simultaneous host threads, reversed vertical input,
   additional compiler families and performance have not been validated.
 
