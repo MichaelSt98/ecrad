@@ -180,7 +180,7 @@
     real(jprb), intent(in) :: scale(2:3,nlev,first:last),frac(3,nlev,first:last),v(3,3,nlev+1,first:last)
     real(jprb), intent(in) :: ad_surface(config%n_g_sw,first:last),a_surface(config%n_g_sw,first:last)
     real(jprb), intent(in) :: incoming(config%n_g_sw,first:last)
-    integer, parameter :: NBatch=128
+    integer, parameter :: NBatch=1024
     integer :: jb,je,jcol,jlev,jg,jreg,jspec,ng,nspec
     integer :: band(config%n_g_sw),spec(config%n_g_sw)
     logical, allocatable :: clear(:,:)
@@ -219,7 +219,10 @@
 
       ! Preserve the CPU's region-major/g-point-major broadband summation and
       ! its direct-then-diffuse spectral accumulation. Avoid parallel reductions.
-      !$acc parallel loop collapse(2) default(present) private(jreg,jg,jspec,sum_up,sum_dn,sum_dir,value)
+      ! As in McICA, map each independent column/level to a vector lane.
+      ! Without explicit GANG VECTOR, array assignments can make NVHPC use a
+      ! whole gang for each serial g-point sum, wasting most lanes.
+      !$acc parallel loop gang vector collapse(2) default(present) private(jreg,jg,jspec,sum_up,sum_dn,sum_dir,value)
       do jcol=jb,je
         do jlev=1,nlev+1
           sum_up=0.0_jprb
