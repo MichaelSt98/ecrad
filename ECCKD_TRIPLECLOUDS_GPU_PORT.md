@@ -12,6 +12,11 @@ into 128-column solver dispatches. Resident Planck batches are also capped at
 
 ### Next performance target: SP, with coupled-model constraints
 
+**Work stopped after vector-length experiment 34355798 at the user's request.**
+The adopted solver mapping remains unchanged. Prioritized continuation ideas,
+measured bottlenecks and unsuccessful approaches are collected in
+[`ECCKD_TRIPLECLOUDS_GPU_NEXT_STEPS.md`](ECCKD_TRIPLECLOUDS_GPU_NEXT_STEPS.md).
+
 Latest adopted GPU configuration: logical NPROMA **32**, internal solver
 bound **2048**, device cloud flags, four A100s. Fresh CPU/GPU milestone
 **34350429** gives **1.707x SP** and **1.799x DP** at full-shard execution
@@ -578,6 +583,26 @@ to distinguish the directive change from length tuning; preserve the
 sequential vertical traversal and arithmetic order. Each built executable
 is frozen separately before the GPU-only matrix starts.
 Source: `/perm/nams/opt/opencode-v2/ecckd-tc-sw-vector-source/`.
+
+Final vector trial **34355798**, preprocessed 64/128/256 directives verified,
+executables frozen separately; all saved SP fields identical and fingerprints
+stable:
+
+| SW recurrence mapping | Logical 32 / tile 1536 ms | Logical 32 / full-shard ms |
+| --- | ---: | ---: |
+| Adopted baseline | 45.338 | 45.305 |
+| Explicit 64 | 45.258 | 43.580 |
+| Explicit 128 | 47.522 | 43.863 |
+| Explicit 256 | 46.840 | 45.214 |
+| Adopted baseline repeat | 48.630 | 45.049 |
+
+64 is promising for paired follow-up, not adopted: explicit 128 is close in
+the full-shard case, tile-1536 controls drift, and DP/SP acceptance validation
+was not run for these experimental variants. PTXAS recurrence register counts
+64/128/256 lanes: 126/106/106, no reported spills. Thus fewer lanes did not
+simply reduce register use. No new CPU/GPU speedup claim; the confirmed
+milestone remains 34350429. No further experiments are launched.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-sw-vector-34355798-*/`.
 
 ### Current confirmed DP result: full-node parity reached
 
