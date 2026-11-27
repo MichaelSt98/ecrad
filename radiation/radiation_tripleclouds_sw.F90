@@ -366,7 +366,7 @@ contains
        &  config, single_level, cloud, & 
        &  od, ssa, g, od_cloud, ssa_cloud, g_cloud, &
        &  albedo_direct, albedo_diffuse, incoming_sw, &
-       &  flux)
+       &  flux, do_device_flux)
 
     use parkind1, only           : jprb
     use yomhook,  only           : lhook, dr_hook, jphook
@@ -418,6 +418,11 @@ contains
 
     ! Output
     type(flux_type), intent(inout):: flux
+    ! OpenACC block path only: flux and all associated output fields must
+    ! already be mapped. Opt-in makes only device outputs current; default
+    ! callers retain host outputs.
+    logical, optional, intent(in) :: do_device_flux
+    logical :: use_device_flux
 
     ! Local variables
     
@@ -528,9 +533,11 @@ contains
     !$ACC UPDATE HOST(flux%cloud_cover_sw) ASYNC(1)
     !$ACC WAIT(1)
     ECRAD_PROFILE_END
+    use_device_flux=.false.
+    if (present(do_device_flux)) use_device_flux=do_device_flux
     call solver_tripleclouds_sw_block_acc(nlev,istartcol,iendcol,config,single_level%cos_sza,cloud%fraction, &
          & od,ssa,g,od_cloud,ssa_cloud,g_cloud,od_scaling,region_fracs,v_matrix, &
-         & albedo_direct,albedo_diffuse,incoming_sw,flux)
+         & albedo_direct,albedo_diffuse,incoming_sw,flux,use_device_flux)
     !$ACC END DATA
     if (lhook) call dr_hook('radiation_tripleclouds_sw:solver_tripleclouds_sw',1,hook_handle)
     return

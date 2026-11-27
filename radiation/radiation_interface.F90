@@ -627,12 +627,12 @@ contains
             !$ACC UPDATE HOST(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
             !$ACC             planck_hl, lw_emission, lw_albedo) ASYNC(1)
             call cloud%update_host()
+            call flux%update_host()
           else
             ! The block solver needs only the host cloud mask; optics and
             ! sources are already current on device and must not round-trip.
             !$ACC UPDATE HOST(cloud%fraction) ASYNC(1)
           end if
-          call flux%update_host()
           !$ACC WAIT(1)
 #elif defined(OMPGPU)
           !$OMP TARGET UPDATE FROM(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
@@ -646,9 +646,16 @@ contains
           call solver_tripleclouds_lw(nlev,istartcol,iendcol, &
                &  config, cloud, &
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
+#if defined(_OPENACC)
+               &  planck_hl, lw_emission, lw_albedo, flux, do_device_flux=.not. config%do_lw_aerosol_scattering)
+#else
                &  planck_hl, lw_emission, lw_albedo, flux)
+#endif
           ECRAD_PROFILE_START("tc/lw/output_bridge")
-#if defined(_OPENACC) || defined(OMPGPU)
+#if defined(_OPENACC)
+          if (config%do_lw_aerosol_scattering) call flux%update_device()
+          !$ACC WAIT(1)
+#elif defined(OMPGPU)
           call flux%update_device()
           !$ACC WAIT(1)
 #endif
@@ -725,7 +732,6 @@ contains
           ! The block solver consumes device optics. Only the mask and solar
           ! angle are still inspected by its host dispatch/packing code.
           !$ACC UPDATE HOST(cloud%fraction,single_level%cos_sza) ASYNC(1)
-          call flux%update_host()
           !$ACC WAIT(1)
 #elif defined(OMPGPU)
           !$OMP TARGET UPDATE FROM(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
@@ -740,9 +746,13 @@ contains
                &  config, single_level, cloud, &
                &  od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, &
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
+#if defined(_OPENACC)
+               &  incoming_sw, flux, do_device_flux=.true.)
+#else
                &  incoming_sw, flux)
+#endif
           ECRAD_PROFILE_START("tc/sw/output_bridge")
-#if defined(_OPENACC) || defined(OMPGPU)
+#if defined(OMPGPU)
           call flux%update_device()
           !$ACC WAIT(1)
 #endif

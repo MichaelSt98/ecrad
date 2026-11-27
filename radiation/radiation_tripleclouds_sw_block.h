@@ -168,7 +168,7 @@
   ! Bounded block dispatch and diagnostics. Only final diagnostics cross back
   ! to the host; optics, adding and g-point flux profiles remain on device.
   subroutine solver_tripleclouds_sw_block_acc(nlev,first,last,config,mu,fraction, &
-       & od,ssa,g,oc,sc,gc,scale,frac,v,ad_surface,a_surface,incoming,flux)
+       & od,ssa,g,oc,sc,gc,scale,frac,v,ad_surface,a_surface,incoming,flux,do_device_flux)
     use parkind1, only : jprb
     use radiation_config, only : config_type
     use radiation_flux, only : flux_type
@@ -189,6 +189,7 @@
     integer :: band(config%n_g_sw),spec(config%n_g_sw)
     logical, allocatable :: clear(:,:)
     logical :: do_delta,do_spectral
+    logical, intent(in) :: do_device_flux
     real(jprb), allocatable :: r(:,:,:,:),t(:,:,:,:),rd(:,:,:,:),td(:,:,:,:),tt(:,:,:,:)
     real(jprb), allocatable :: a(:,:,:,:),ad(:,:,:,:),up(:,:,:,:),dn(:,:,:,:),direct(:,:,:,:)
     real(jprb), allocatable :: broad(:,:,:),spectral(:,:,:,:),surf(:,:,:),toa(:,:,:),sun_mu(:)
@@ -216,7 +217,7 @@
       !$acc data copyin(band,spec,clear,sun_mu,od(:,:,jb:je),ssa(:,:,jb:je),g(:,:,jb:je), &
       !$acc oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je),scale(:,:,jb:je),frac(:,:,jb:je),v(:,:,:,jb:je), &
       !$acc ad_surface(:,jb:je),a_surface(:,jb:je),incoming(:,jb:je)) &
-      !$acc create(r,t,rd,td,tt,a,ad,up,dn,direct) copyout(broad,spectral,surf,toa)
+      !$acc create(r,t,rd,td,tt,a,ad,up,dn,direct,broad,spectral,surf,toa)
       ECRAD_PROFILE_END
       call tripleclouds_block_sw_acc(ng,config%n_bands_sw,nlev,jb,je,band,sun_mu,clear, &
            & od(:,:,jb:je),ssa(:,:,jb:je),g(:,:,jb:je),oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je), &
@@ -303,9 +304,13 @@
       !$acc end parallel loop
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("tc/sw/download")
-      !$acc end data
+      if (.not. do_device_flux) then
+        !$acc update host(broad,spectral,surf,toa)
+      end if
       ECRAD_PROFILE_END
-      ECRAD_PROFILE_START("tc/sw/host_pack")
+      ECRAD_PROFILE_START("tc/sw/output_pack")
+      ! The opt-in caller owns mapped flux fields; otherwise pack on the host.
+      !$acc parallel loop gang default(present) if(do_device_flux)
       do jcol=jb,je
         flux%sw_up(jcol,:)=broad(1,:,jcol)
         flux%sw_dn(jcol,:)=broad(2,:,jcol)
@@ -333,7 +338,9 @@
           end if
         end if
       end do
+      !$acc end parallel loop
       ECRAD_PROFILE_END
+      !$acc end data
       ECRAD_PROFILE_START("tc/sw/release")
       deallocate(clear,sun_mu,r,t,rd,td,tt,a,ad,up,dn,direct,broad,spectral,surf,toa)
       ECRAD_PROFILE_END

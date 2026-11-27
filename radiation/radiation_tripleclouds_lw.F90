@@ -297,7 +297,7 @@ contains
        &  config, cloud, & 
        &  od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, &
        &  emission, albedo, &
-       &  flux)
+       &  flux, do_device_flux)
 
     use parkind1, only           : jprb
     use yomhook,  only           : lhook, dr_hook, jphook
@@ -359,6 +359,11 @@ contains
 
     ! Output
     type(flux_type), intent(inout):: flux
+    ! OpenACC non-aerosol-scattering block path only: flux and all associated
+    ! output fields must already be mapped. Opt-in makes only device outputs
+    ! current; default callers and the aerosol fallback retain host outputs.
+    logical, optional, intent(in) :: do_device_flux
+    logical :: use_device_flux
 
     ! Local constants
     integer, parameter :: nregions = 3
@@ -478,8 +483,10 @@ contains
       !$ACC UPDATE HOST(flux%cloud_cover_lw) ASYNC(1)
       !$ACC WAIT(1)
       ECRAD_PROFILE_END
+      use_device_flux=.false.
+      if (present(do_device_flux)) use_device_flux=do_device_flux
       call solver_tripleclouds_lw_block_acc(nlev,istartcol,iendcol,config,cloud%fraction,od,od_cloud, &
-           & ssa_cloud,g_cloud,planck_hl,emission,albedo,region_fracs,od_scaling,u_matrix,v_matrix,flux)
+           & ssa_cloud,g_cloud,planck_hl,emission,albedo,region_fracs,od_scaling,u_matrix,v_matrix,flux,use_device_flux)
     else
       !$ACC UPDATE HOST(region_fracs, od_scaling, u_matrix, v_matrix, flux%cloud_cover_lw) ASYNC(1)
       !$ACC WAIT(1)

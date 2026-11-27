@@ -99,6 +99,58 @@ Direct DP/SP baseline comparison and the resident blocking matrix must be rerun
 for that change; the bridge-removal integrated regression remains 76/78 with
 the same two accepted SP failures (job 34201906).
 
+After this packing milestone, focus on SW Tripleclouds as a component-level
+parity demonstrator, rather than spreading kernel work across the scheme.
+Measure the full-node CPU SW contribution at NPROMA 8/32 and four-GPU SW
+cost at logical NPROMA 32/1024, retaining the same input and diagnostics.
+Compare complete component paths, including preparation, allocation, packing
+and transfers, not just GPU kernels. The initial attributed SW kernel work is
+about 21 ms per rank/iteration versus 243 ms inclusive host elapsed time.
+This gap motivates removing the remaining host detours first; it is not proof
+of component parity. Establish a CPU component budget and optimize SW until
+its complete cost is comparable, then use the remaining component shares to
+assess whether similar improvements could realistically give overall parity.
+
+### Device diagnostic packing (jobs 34209651 / 34209862 / 34210159)
+
+The OpenACC interface now explicitly opts into device flux outputs in the
+block-wide LW (without aerosol scattering) and SW solvers. Packing occurs on
+device before scratch release; final diagnostics no longer download for host
+transposition and subsequent upload. Existing direct callers default to host
+outputs; CPU/OpenMP-target and LW aerosol-scattering behavior is retained.
+The optional `do_device_flux` argument requires the flux object and associated
+fields to be mapped, and leaves their host copies stale until explicitly updated.
+
+NVHPC 24.5 / A100 validation:
+
+- The established 78-test GPU selection passes 76/78, retaining only the two
+  accepted SP SW failures at 0.0020752 W m-2 (34209651).
+- An accidentally unfiltered broader CTest run passes 204/228; its additional
+  failures are SPARTACUS execution failures and cloudless comparisons outside
+  this selection. They have not been investigated or claimed fixed.
+- Resident blocking DP/SP matrix passes all 42 cases (34210159).
+- DP and SP saved baseline outputs are identical to those from the earlier
+  resident validation job 34197024. All 16 first-group full-node GPU shard
+  outputs are identical to bridge-removal job 34206367.
+- CPU benchmark target rebuilds successfully.
+
+Full-node medians, same methodology and unchanged saved-error gates:
+
+| Configuration | Seconds |
+| --- | ---: |
+| CPU NPROMA 8 | 0.107846 |
+| CPU NPROMA 32 | 0.143763 |
+| GPU NPROMA 32 | 0.906789 |
+| GPU NPROMA 1024 | 0.480217 |
+| GPU NPROMA 32, resident tile 1024 | 0.471449 |
+| GPU NPROMA 1024, resident tile 1024 | 0.475201 |
+
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-node-34209862/results.json`.
+Best GPU improves 39.2% versus bridge removal, and 50.6% versus the original
+valid full-node baseline, but remains 4.37 times slower than CPU NPROMA 8.
+Maximum saved CPU/GPU difference remains 3.72187e-7 W m-2. A refreshed
+NVTX profile is pending; focus next on complete SW component parity.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic

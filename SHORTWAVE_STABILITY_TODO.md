@@ -29,6 +29,12 @@ CPU/GPU clear-net-SW differences reached 0.0107421875 W m-2 in SP across
 ecCKD/Tripleclouds and RRTMG/Tripleclouds tests, consistent with the preceding
 hybrid path. Thresholds and reference files remain unchanged.
 
+The subsequent device diagnostic-packing change also leaves arithmetic
+unchanged. A100 job 34209651 passes 76/78 of the established GPU selection,
+with the same two 0.0020752 W m-2 SP failures. Full-node DP saved outputs are
+identical to the preceding GPU milestone in all 16 first-group shard files
+(ordinary/resident NPROMA 32/1024; job 34209862). This is not a stability fix.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

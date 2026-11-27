@@ -70,7 +70,7 @@
   ! No aerosol scattering here: its existing path is retained by the caller.
   ! Cloud scattering uses the ORIGINAL array routine and its thin-layer branch.
   subroutine solver_tripleclouds_lw_block_acc(nlev,first,last,config,fraction,od,oc,sc,gc,pl, &
-       & emission,albedo,frac,scale,u,v,flux)
+       & emission,albedo,frac,scale,u,v,flux,do_device_flux)
     use parkind1, only : jprb
     use radiation_config, only : config_type
     use radiation_flux, only : flux_type
@@ -93,6 +93,7 @@
     integer, allocatable :: top(:)
     logical, allocatable :: clear(:,:)
     logical :: do_scatter,do_deriv,do_spectral
+    logical, intent(in) :: do_device_flux
     real(jprb), allocatable :: ot(:,:,:,:),st(:,:,:,:),gt(:,:,:,:)
     real(jprb), allocatable :: r(:,:,:,:),t(:,:,:,:),su(:,:,:,:),sd(:,:,:,:),a(:,:,:,:),s(:,:,:,:)
     real(jprb), allocatable :: tc(:,:,:),suc(:,:,:),sdc(:,:,:),uc(:,:,:),dc(:,:,:)
@@ -326,11 +327,14 @@
       !$acc end parallel loop
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("tc/lw/download")
-      !$acc update host(broad,spectral,edge,deriv) async(1)
+      if (.not. do_device_flux) then
+        !$acc update host(broad,spectral,edge,deriv) async(1)
+      end if
       !$acc wait(1)
-      !$acc end data
       ECRAD_PROFILE_END
-      ECRAD_PROFILE_START("tc/lw/host_pack")
+      ECRAD_PROFILE_START("tc/lw/output_pack")
+      ! The opt-in caller owns mapped flux fields; otherwise pack on the host.
+      !$acc parallel loop gang default(present) if(do_device_flux)
       do jcol=jb,je
         flux%lw_up(jcol,:)=broad(1,:,jcol)
         flux%lw_dn(jcol,:)=broad(2,:,jcol)
@@ -352,7 +356,9 @@
           end if
         end if
       end do
+      !$acc end parallel loop
       ECRAD_PROFILE_END
+      !$acc end data
       ECRAD_PROFILE_START("tc/lw/release")
       deallocate(clear,top,ot,st,gt,r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization,broad,spectral,edge,deriv)
       ECRAD_PROFILE_END
