@@ -228,10 +228,25 @@ def timing(logs, iterations):
     return result
 
 
+def benchmark_cases(gpu_only=False, tiles=None):
+    if tiles and (len(set(tiles)) != len(tiles) or
+                  any(tile < 32 or tile % 32 for tile in tiles)):
+        raise ValueError("Execution tiles must be distinct positive multiples of logical NPROMA 32")
+    cases = [] if gpu_only else [("cpu", [(8, 0), (32, 0)])]
+    cases.append(("gpu", [(32, tile // 32) for tile in tiles] if tiles else
+                  [(32, 0), (1024, 0), (32, 32), (1024, 1)]))
+    return cases
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ["cpu", "gpu", "config", "input", "output"]:
+    for name in ["gpu", "config", "input", "output"]:
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--cpu", type=Path)
+    parser.add_argument("--gpu-only", action="store_true",
+                        help="Reuse frozen reference outputs; do not rerun CPU cases")
+    parser.add_argument("--tiles", type=int, nargs="+",
+                        help="Run only logical NPROMA 32 with these resident execution tile sizes")
     parser.add_argument("--process-repeats", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=10)
     parser.add_argument("--cores", type=int, default=128)
@@ -242,6 +257,11 @@ def main():
     parser.add_argument("--gpu-reference", type=Path,
                         help="Frozen SP matrix directory; candidates must also reproduce its GPU outputs")
     args = parser.parse_args()
+    if not args.gpu_only and args.cpu is None:
+        raise ValueError("--cpu is required unless --gpu-only")
+    if args.gpu_only and not args.gpu_reference:
+        raise ValueError("--gpu-only requires frozen --gpu-reference")
+    cases = benchmark_cases(args.gpu_only, args.tiles)
     if args.precision == "dp" and (args.record_sp_baseline or args.gpu_reference):
         raise ValueError("SP reference options must not change DP benchmark validation")
     if args.precision == "sp" and args.record_sp_baseline == bool(args.gpu_reference):
@@ -259,7 +279,8 @@ def main():
     report = {
         "precision": args.precision,
         "input_sha256": sha256(args.input), "columns": ncol, "physical_cores": cores,
-        "gpu_host_cores": gpu_cores, "cpu_sha256": sha256(args.cpu), "gpu_sha256": sha256(args.gpu),
+        "gpu_host_cores": gpu_cores, "cpu_sha256": sha256(args.cpu) if args.cpu else None,
+        "gpu_sha256": sha256(args.gpu), "gpu_only": args.gpu_only,
         "gpu_device_order": device_order, "gpu_topology": topology,
         "shard_sha256": [sha256(p) for p in shards], "cases": {},
         "source_revision": subprocess.check_output(
@@ -270,8 +291,10 @@ def main():
         ),
     }
     report["executable_and_library_sha256"] = {
-        "cpu": executable_fingerprints(args.cpu), "gpu": executable_fingerprints(args.gpu),
+        "gpu": executable_fingerprints(args.gpu),
     }
+    if args.cpu and not args.gpu_only:
+        report["executable_and_library_sha256"]["cpu"] = executable_fingerprints(args.cpu)
     if args.precision == "sp":
         report["validation_note"] = (
             "SP CPU/GPU flux differences are reported, not judged against DP limits. "
@@ -284,9 +307,8 @@ def main():
                 raise ValueError("SP GPU reference precision/input mismatch")
             report["gpu_reference"] = str(args.gpu_reference.resolve())
     (root / "results.json").write_text(json.dumps(report, indent=2))
-    reference = None
-    for kind, blocks in [("cpu", [(8, 0), (32, 0)]),
-                         ("gpu", [(32, 0), (1024, 0), (32, 32), (1024, 1)])]:
+    reference = args.gpu_reference / "cpu-nproma-8-p0-r0.nc" if args.gpu_only else None
+    for kind, blocks in cases:
         for block, batch_blocks in blocks:
             label = f"{kind}-nproma-{block}"
             if batch_blocks:
@@ -318,8 +340,9 @@ def main():
                 group = {"iterations": timing(logs, args.iterations), "end_to_end_seconds": elapsed,
                          "max_abs_errors": errors}
                 if args.precision == "sp" and kind == "gpu" and args.gpu_reference:
+                    frozen_label = "gpu-nproma-32-tile-1024-resident" if args.tiles else label
                     group["frozen_gpu_errors"] = [
-                        compare(args.gpu_reference / f"{label}-p0-r{rank}.nc", [output])
+                        compare(args.gpu_reference / f"{frozen_label}-p0-r{rank}.nc", [output])
                         for rank, output in enumerate(outputs)]
                 groups.append(group)
             samples = [it["seconds"] for group in groups for it in group["iterations"]]
@@ -330,13 +353,15 @@ def main():
                                       "columns_per_second": ncol / statistics.median(samples)}
             (root / "results.json").write_text(json.dumps(report, indent=2))
             print(label, report["cases"][label]["median_seconds"], flush=True)
-    report["cpu_sha256_after"] = sha256(args.cpu)
+    report["cpu_sha256_after"] = sha256(args.cpu) if args.cpu else None
     report["gpu_sha256_after"] = sha256(args.gpu)
     if report["cpu_sha256_after"] != report["cpu_sha256"] or report["gpu_sha256_after"] != report["gpu_sha256"]:
         raise ValueError("Executable changed during benchmark")
     report["executable_and_library_sha256_after"] = {
-        "cpu": executable_fingerprints(args.cpu), "gpu": executable_fingerprints(args.gpu),
+        "gpu": executable_fingerprints(args.gpu),
     }
+    if args.cpu and not args.gpu_only:
+        report["executable_and_library_sha256_after"]["cpu"] = executable_fingerprints(args.cpu)
     if report["executable_and_library_sha256_after"] != report["executable_and_library_sha256"]:
         raise ValueError("Executable or radiation/profiling library changed during benchmark")
     (root / "results.json").write_text(json.dumps(report, indent=2))

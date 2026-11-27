@@ -16,6 +16,16 @@ spec.loader.exec_module(benchmark)
 
 
 class BenchmarkNodeTest(unittest.TestCase):
+    def test_gpu_only_tile_sweep_keeps_logical_32(self):
+        self.assertEqual(benchmark.benchmark_cases(True, [256, 512, 1024, 2048]),
+                         [("gpu", [(32, 8), (32, 16), (32, 32), (32, 64)])])
+        self.assertEqual(benchmark.benchmark_cases()[0], ("cpu", [(8, 0), (32, 0)]))
+
+    def test_invalid_execution_tiles_rejected(self):
+        for tiles in ([0], [-32], [33], [1024, 1024]):
+            with self.assertRaises(ValueError):
+                benchmark.benchmark_cases(True, tiles)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)

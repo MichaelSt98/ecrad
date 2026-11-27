@@ -112,6 +112,25 @@ claim that SP has passed DP tolerances or that its known instability is fixed.
 
 ## Original/current CPU comparison
 
+For routine SP optimization experiments, reuse the immutable baseline rather
+than rerunning the CPU in every allocation:
+
+```sh
+python test/benchmark_tripleclouds_node.py \
+  --gpu GPU_BUILD/bin/ecrad_ifs_blocked_sp \
+  --config CONFIG --input INPUT --output NEW_RESULTS \
+  --precision sp --gpu-reference FROZEN_SP_MATRIX \
+  --gpu-only --tiles 256 512 1024 2048
+```
+
+This keeps logical NPROMA **32**, varies resident execution columns only,
+and compares every GPU shard against frozen logical-32/tile-1024 outputs.
+CPU/GPU error reports use the frozen CPU output; this does not supply a
+contemporaneous CPU timing or establish a new CPU/GPU speedup. Keep the same
+four-GPU topology, synchronized makespan, warm-up/sample counts and executable
+and library integrity checks. Rerun CPU measurements at important milestones.
+The default matrix remains unchanged when these options are omitted.
+
 `test/benchmark_tripleclouds_cpu_ab.py` alternates baseline/current process
 order within paired full-node runs, covering CPU NPROMA 8/32 and DP/SP.
 Both builds must use identical driver instrumentation; only these two files

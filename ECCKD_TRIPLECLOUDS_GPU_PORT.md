@@ -115,6 +115,26 @@ hardware evidence. Filter-check 34303923 captured region preparation, not
 SW diagnostics. Nsight Compute's demangled kernel names omit the `_gpu`
 suffix shown by Nsight Systems; filter without that suffix.
 
+### Logical NPROMA 32 execution-tile sweep (34319018)
+
+GPU-only SP matrix, unchanged validated LW-cell binary, four A100s,
+five groups of one warm-up plus nine measurements per case. CPU is not
+rerun for routine experiments; frozen CPU outputs remain available for error
+reporting, not a new contemporaneous speedup claim.
+
+| Logical NPROMA | Resident execution tile | Median ms |
+| --- | ---: | ---: |
+| 32 | 256 | 120.971 |
+| 32 | 512 | 85.336 |
+| 32 | 1024 | 68.433 |
+| 32 | 2048 | 74.853 |
+
+Every saved GPU field matches the original frozen SP baseline exactly;
+executable/library fingerprints remained stable. Retain 1024 as the primary
+tile for logical NPROMA 32. The solver's internal 1024-column batching also
+means a larger driver tile need not yield larger recurrence kernels.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-tile-sweep-34319018/`.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four
