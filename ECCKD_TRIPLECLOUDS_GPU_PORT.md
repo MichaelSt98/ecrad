@@ -333,6 +333,14 @@ packing version. Original executable retained as
 `ecckd-tc-sw-optics-fusion-build/bin/ecrad_ifs_blocked_sp-uninlined`.
 Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-optics-fusion-34333627-*/`.
 
+Explicit-inlining follow-up **34334979**: NVHPC confirms the layer helper
+was inlined at both call sites in DP/SP. Combined-kernel register use remains
+234 (DP) / 224 (SP). Tile 1024 baseline/candidate/repeat:
+66.086/66.704/66.581 ms; tile 1536: 58.635/58.860/58.697 ms.
+Extended unit tests pass; frozen SP saved outputs remain identical.
+Still no gain: close this fusion approach without adopting it.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-optics-fusion-34334979-*/`.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four
