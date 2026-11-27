@@ -316,29 +316,48 @@
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("tc/lw/output_pack")
       ! The opt-in caller owns mapped flux fields; otherwise pack on the host.
-      !$acc parallel loop gang default(present) if(do_device_flux)
-      do jcol=jb,je
-        flux%lw_up(jcol,:)=broad(1,:,jcol)
-        flux%lw_dn(jcol,:)=broad(2,:,jcol)
-        flux%lw_dn_surf_g(:,jcol)=edge(1,:,jcol)
-        flux%lw_up_toa_g(:,jcol)=edge(2,:,jcol)
-        if (do_deriv) flux%lw_derivatives(jcol,:)=deriv(:,jcol)
-        if (config%do_clear) then
-          flux%lw_up_clear(jcol,:)=broad(3,:,jcol)
-          flux%lw_dn_clear(jcol,:)=broad(4,:,jcol)
-          flux%lw_dn_surf_clear_g(:,jcol)=edge(3,:,jcol)
-          flux%lw_up_toa_clear_g(:,jcol)=edge(4,:,jcol)
-        end if
-        if (do_spectral) then
-          flux%lw_up_band(:,jcol,:)=spectral(1,:,:,jcol)
-          flux%lw_dn_band(:,jcol,:)=spectral(2,:,:,jcol)
+      ! Vectorize along each destination's contiguous dimension, as in SW.
+      !$acc parallel loop gang vector collapse(2) default(present) if(do_device_flux)
+      do jlev=1,nlev+1
+        do jcol=jb,je
+          flux%lw_up(jcol,jlev)=broad(1,jlev,jcol)
+          flux%lw_dn(jcol,jlev)=broad(2,jlev,jcol)
+          if (do_deriv) flux%lw_derivatives(jcol,jlev)=deriv(jlev,jcol)
           if (config%do_clear) then
-            flux%lw_up_clear_band(:,jcol,:)=spectral(3,:,:,jcol)
-            flux%lw_dn_clear_band(:,jcol,:)=spectral(4,:,:,jcol)
+            flux%lw_up_clear(jcol,jlev)=broad(3,jlev,jcol)
+            flux%lw_dn_clear(jcol,jlev)=broad(4,jlev,jcol)
           end if
-        end if
+        end do
       end do
       !$acc end parallel loop
+      !$acc parallel loop gang vector collapse(2) default(present) if(do_device_flux)
+      do jcol=jb,je
+        do jg=1,ng
+          flux%lw_dn_surf_g(jg,jcol)=edge(1,jg,jcol)
+          flux%lw_up_toa_g(jg,jcol)=edge(2,jg,jcol)
+          if (config%do_clear) then
+            flux%lw_dn_surf_clear_g(jg,jcol)=edge(3,jg,jcol)
+            flux%lw_up_toa_clear_g(jg,jcol)=edge(4,jg,jcol)
+          end if
+        end do
+      end do
+      !$acc end parallel loop
+      if (do_spectral) then
+        !$acc parallel loop gang vector collapse(3) default(present) if(do_device_flux)
+        do jlev=1,nlev+1
+          do jcol=jb,je
+            do jspec=1,nspec
+              flux%lw_up_band(jspec,jcol,jlev)=spectral(1,jspec,jlev,jcol)
+              flux%lw_dn_band(jspec,jcol,jlev)=spectral(2,jspec,jlev,jcol)
+              if (config%do_clear) then
+                flux%lw_up_clear_band(jspec,jcol,jlev)=spectral(3,jspec,jlev,jcol)
+                flux%lw_dn_clear_band(jspec,jcol,jlev)=spectral(4,jspec,jlev,jcol)
+              end if
+            end do
+          end do
+        end do
+        !$acc end parallel loop
+      end if
       ECRAD_PROFILE_END
       !$acc end data
       ECRAD_PROFILE_START("tc/lw/release")

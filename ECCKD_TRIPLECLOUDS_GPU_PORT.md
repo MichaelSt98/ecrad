@@ -12,10 +12,10 @@ into 128-column solver dispatches. Resident Planck batches are also capped at
 
 ### Next performance target: SP, with coupled-model constraints
 
-Latest adopted SP GPU result: **55.823 ms**, logical NPROMA **32**,
-resident execution tile **1536**, four A100s (packing trial 34327801).
+Latest adopted SP GPU result: **54.282 ms**, logical NPROMA **32**,
+resident execution tile **1536**, four A100s (LW packing trial 34337651).
 Scientific DP/SP validation uses the established regression configuration:
-80/82 with unchanged SP exceptions, resident blocking 42/42 (34329678).
+80/82 with unchanged SP exceptions, resident blocking 42/42 (34337652).
 Saved SP benchmark outputs and DP/SP Meridian outputs are unchanged.
 No fresh CPU timing accompanies this GPU-only trial; the ~38.5 ms 2x target
 from the earlier ~77 ms CPU baseline has not been reached.
@@ -340,6 +340,38 @@ was inlined at both call sites in DP/SP. Combined-kernel register use remains
 Extended unit tests pass; frozen SP saved outputs remain identical.
 Still no gain: close this fusion approach without adopting it.
 Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-optics-fusion-34334979-*/`.
+
+### LW output-packing remap candidate (34337651)
+
+Based on adopted SW packing `d78e13d`, change only LW output packing to
+explicit collapsed level/column, column/g-point and level/column/bin loops,
+matching the destination-contiguous dimensions. No arithmetic or diagnostic
+summation changes; no added scratch, persistent state or input caching.
+
+GPU-only full-node SP, unchanged adopted-SW-packing controls before/after:
+
+| Logical NPROMA 32 tile | Baseline ms | LW packing ms | Baseline repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1024 | 62.743 | 61.557 | 63.315 |
+| 1536 | 55.857 | 54.282 | 55.697 |
+
+Frozen SP saved fields are identical; fingerprints stable. About 2.7% lower
+elapsed at tile 1536 relative to bracketed controls. No fresh CPU measurement.
+DP/SP scientific validation 34337652 passed 80/82 with the same accepted
+SP exceptions, plus 42/42 resident blocking checks. Saved Meridian DP/SP
+fields are identical to the adopted SW-packing milestone (34329678).
+Adopted after validation; main-tree LW header is byte-identical to the
+isolated validated candidate.
+Source: `/perm/nams/opt/opencode-v2/ecckd-tc-lw-pack-source/`.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-lw-pack-34337651-*/`.
+
+An independent candidate based on `d78e13d` increases both internal solver
+batch bounds from 1024 to 2048, keeping logical NPROMA 32 and varying driver
+execution tiles. This can reduce scratch-allocation cycles for driver tiles
+larger than 1024, at the cost of larger peak scratch. It introduces no
+cross-call state and does not assume unchanged inputs. The experiment does
+not yet include the LW packing candidate; do not combine claimed gains.
+Source: `/perm/nams/opt/opencode-v2/ecckd-tc-solver-batch-source/`.
 
 ### Current confirmed DP result: full-node parity reached
 
