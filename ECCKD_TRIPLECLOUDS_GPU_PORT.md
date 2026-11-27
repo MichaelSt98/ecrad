@@ -542,6 +542,43 @@ Main source matches the isolated validated candidate; device flags are adopted.
 Results: `/perm/nams/opt/opencode-v2/ecckd-tc-device-flags-milestone-34350429-sp/`
 and `ecckd-tc-device-flags-milestone-34350429-dp/`.
 
+### Post-milestone LW diagnostics and register experiments
+
+Isolated LW scalar-bin split **34353640**, based on `8900d4a`, preserves
+every frozen SP field but does not improve production timing:
+
+| Logical NPROMA 32 driver tile | Baseline ms | LW scalar bins ms | Baseline repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1536 | 47.558 | 48.169 | 47.721 |
+| 8192 requested (4240 active) | 45.004 | 45.486 | 43.959 |
+
+Do not adopt. The successful SW split is not a general proof that splitting
+all diagnostics helps; additional passes/launches must pay for themselves.
+Source: `/perm/nams/opt/opencode-v2/ecckd-tc-lw-diagnostics-source/`;
+results: `ecckd-tc-sp-lw-followup-34353640-*/`.
+
+Verified LW-only cap-128 trial **34353642**, same uncapped baseline:
+
+| Logical NPROMA 32 driver tile | Baseline ms | LW cap 128 ms | Baseline repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1536 | 45.886 | 45.429 | 44.986 |
+| 8192 requested (4240 active) | 43.472 | 42.323 | 41.574 |
+
+All saved outputs are identical and fingerprints stable, but the candidate
+lies between drifting controls at both tiles. No convincing gain is
+established; retain uncapped defaults. Final compiler command contains the
+cap; SM80 clear solver uses 128 registers with 16 bytes each of spill stores
+and loads (static compiler counts, not measured runtime traffic).
+Do not promote the fastest individual control to a new CPU/GPU milestone.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-lw-followup-34353642-*/`.
+
+Next isolated experiment changes only SW recurrence lane mapping:
+explicit gang/vector with vector lengths 64/128/256. Include explicit 128
+to distinguish the directive change from length tuning; preserve the
+sequential vertical traversal and arithmetic order. Each built executable
+is frozen separately before the GPU-only matrix starts.
+Source: `/perm/nams/opt/opencode-v2/ecckd-tc-sw-vector-source/`.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four
