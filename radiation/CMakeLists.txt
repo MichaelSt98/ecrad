@@ -87,6 +87,22 @@ if( HAVE_ACC )
         radiation_mcica_acc_gpoint_sw.F90 )
 endif()
 
+# Opt-in per-translation-unit tuning. Leave defaults uncapped: occupancy alone
+# does not establish a speedup, and forcing fewer registers can cause spills.
+foreach( solver IN ITEMS SW LW )
+    set( ECRAD_TRIPLECLOUDS_${solver}_MAXREGCOUNT "" CACHE STRING
+         "Optional NVHPC register cap for Tripleclouds ${solver} (32..255; empty is compiler default)" )
+    set( cap "${ECRAD_TRIPLECLOUDS_${solver}_MAXREGCOUNT}" )
+    if( NOT "${cap}" STREQUAL "" )
+        if( NOT "${cap}" MATCHES "^[0-9]+$" OR cap LESS 32 OR cap GREATER 255 )
+            message( FATAL_ERROR "ECRAD_TRIPLECLOUDS_${solver}_MAXREGCOUNT must be empty or 32..255" )
+        endif()
+        if( NOT HAVE_GPU OR NOT CMAKE_Fortran_COMPILER_ID MATCHES "PGI|NVHPC" )
+            message( FATAL_ERROR "Tripleclouds register caps require an NVHPC GPU build" )
+        endif()
+    endif()
+endforeach()
+
 if( BUILD_SHARED_LIBS )
     if( HAVE_GPU )
         ecbuild_warn( "GPU support enabled: Forcing static linking for ecrad.${PREC}" )
@@ -259,3 +275,14 @@ elseif( CMAKE_FORTRAN_COMPILER_ID MATCHES "PGI|NVHPC" )
         )
     endif()
 endif()
+
+# Append after the inline-library consumer options above: that setup assigns
+# COMPILE_OPTIONS and would discard caps installed earlier in this directory.
+foreach( solver IN ITEMS SW LW )
+    set( cap "${ECRAD_TRIPLECLOUDS_${solver}_MAXREGCOUNT}" )
+    if( NOT "${cap}" STREQUAL "" )
+        string( TOLOWER "${solver}" solver_lower )
+        set_property( SOURCE radiation_tripleclouds_${solver_lower}.F90 APPEND PROPERTY
+                      COMPILE_OPTIONS "-gpu=maxregcount:${cap}" )
+    endif()
+endforeach()

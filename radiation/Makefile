@@ -58,6 +58,15 @@ inlib_name := ecrad.il
 
 ifdef GPU
 
+# Opt-in, file-specific NVHPC tuning; measure spills and end-to-end time before
+# adopting a cap. Empty values retain the compiler's register allocation.
+ifneq ($(strip $(ECRAD_TRIPLECLOUDS_SW_MAXREGCOUNT)),)
+radiation_tripleclouds_sw.o: FCFLAGS += -gpu=maxregcount:$(ECRAD_TRIPLECLOUDS_SW_MAXREGCOUNT)
+endif
+ifneq ($(strip $(ECRAD_TRIPLECLOUDS_LW_MAXREGCOUNT)),)
+radiation_tripleclouds_lw.o: FCFLAGS += -gpu=maxregcount:$(ECRAD_TRIPLECLOUDS_LW_MAXREGCOUNT)
+endif
+
 # Additional compiler flags enabling the inline library usage:
 
 # List of source files and functions that should be inlined

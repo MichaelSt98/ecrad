@@ -156,6 +156,105 @@ All saved GPU fields match the frozen SP baseline exactly; binary/library
 fingerprints stable. No CPU rerun or new contemporaneous speedup claim.
 Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-sw-sweep-34320177/`.
 
+### Refined SP tiles and updated attribution (34320956 / 34321483)
+
+After the scalar-bin change, repeat logical NPROMA 32 at intermediate driver
+tile sizes, same five-group GPU-only method:
+
+| Resident execution tile | Median ms |
+| ---: | ---: |
+| 768 | 65.306 |
+| 1024 | 65.537 |
+| 1280 | 62.269 |
+| 1536 | 58.549 |
+
+All saved GPU fields match frozen SP outputs exactly. Thus the coarse-sweep
+1024 choice is not universal: 1536 is faster in this refined post-change
+matrix. Retain both 1024 and 1536 in register-cap comparisons. This is driver
+execution tiling; internal solver batches remain bounded to 1024 columns.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-sw-sweep-34320956/`.
+
+Updated profiling 34321483, separate from production samples, reproduces
+frozen SP outputs exactly. Per-rank kernel times: SW diagnostics ~3.676 ms
+(previous ~6.895), LW cloud optics ~1.900 ms (previous ~10.6),
+SW adding/sweep ~6.349 ms, SW output packing ~3.360 ms and LW diagnostics
+~3.250 ms. The split broadband/spectral kernels use 93/80 registers per
+thread; SW output packing uses 96. File-specific register caps warrant
+measurement, but increased occupancy alone is not a performance result:
+inspect spills/local-memory traffic and end-to-end time, preserve exact
+frozen-SP agreement, and leave defaults unchanged until a gain is validated.
+Report: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-sw-components-34321483/`.
+
+### Solver loop-fusion / temporary-lifetime audit
+
+Register experiment 34324190 is **not a valid cap comparison**: later
+inline-library setup overwrote the initially installed source compile
+options. Final Ninja commands contained no requested cap. Its ~58.44--58.50 ms
+logical-32/tile-1536 results are controls, not evidence that register caps
+are ineffective. Append caps after inline setup and verify actual compile
+commands and emitted register/spill counts before accepting a rerun.
+
+With the corrected options, a 64-register SW translation unit fails device
+link: its optics kernels call the out-of-line
+`radiation_two_stream_calc_ref_trans_sw_scalar_omp_`, compiled with 84
+registers. An 80-register caller has the same incompatibility. Test caps
+88/96/128 first; lower caps require an independently controlled callee-cap
+or inlining experiment, not a global unmeasured flag change.
+
+The SW adding and downward sweep already execute in one column/g-point
+kernel, with `below`, `below_direct`, `diff`, `beam` and overlap mapping
+vectors private to the recurrence. Fusion does not by itself remove every
+array: the bottom-up pass produces complete `a/ad` profiles consumed in
+reverse order by the top-down pass.
+
+| Intermediate | Consumers / lifetime | Opportunity and constraint |
+| --- | --- | --- |
+| SW `rd` | Optics -> upward adding only | Fuse per-layer optics into adding and demote direct reflectance to a scalar; trades level parallelism for lower storage/traffic. Keep arithmetic shared with the reference path. |
+| SW `r/t/td/tt` | Adding and reverse-direction sweep | Full profiles survive even if optics joins adding, unless optics is recomputed on the downward pass. Measure recomputation cost rather than assuming a saving. |
+| SW `a/ad`, LW `a/s` | Opposite-direction vertical traversals | Not simple scalar-demotion candidates; retain profiles absent a different algorithm/recomputation. |
+| SW `up/dn/direct`, LW `up/dn` | Recurrences -> broadband/spectral/edge diagnostics; LW also derivative normalization | Different g-point ownership and exact serial diagnostic sums prevent straightforward fusion/demotion. Cooperative staging or changed ownership needs separate validation. |
+| LW `su/sd` | Cloud optics -> adding; `sd` also downward sweep | Fuse region-fraction weighting into optics immediately, removing one kernel and a second array pass; arrays themselves remain needed. Fusing optics with adding could demote `su`, but again loses level parallelism. |
+| LW `tc/suc/sdc` | Clear recurrences, cloudy-region preparation and above-cloud propagation | Not dead after the clear solver. Demotion needs changes to consumer ownership, not simply adjacent-loop fusion. |
+| LW `part` / normalization | Independent g-point derivative propagation -> ordered g-point sums | A reduction dependency; avoid repeated normalization or reordered sums merely to remove storage. |
+
+Prioritize the independent LW weighting loop fusion, then benchmark the
+SW optics/adding fusion with scalar `rd` as a separate candidate. Keep
+register-cap build sources fixed during their A/B comparison: fusion changes
+register live ranges and would otherwise confound those results. Count full
+allocation, traffic, launch and spill effects in logical-NPROMA-32 GPU timings.
+
+### SW output-packing loop mapping candidate (34327801)
+
+Isolated candidate based on `b3531ce`: explicit collapsed level/column loops
+for column-contiguous broadband destinations, column/g-point loops for
+surface/TOA fields, and level/column/bin loops for spectral destinations.
+This replaces the gang-per-column array-section pack. No arithmetic or
+diagnostic accumulation order changes; extra kernel launches are included.
+
+GPU-only full-node SP, unchanged baseline before/after candidate:
+
+| Logical NPROMA 32 tile | Baseline ms | Packing candidate ms | Baseline repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1024 | 65.227 | 62.162 | 64.812 |
+| 1536 | 58.478 | 55.823 | 58.518 |
+
+All saved GPU fields match frozen SP outputs exactly and fingerprints are
+stable. About 4.6% lower elapsed at tile 1536; no fresh CPU measurement.
+DP/SP scientific regression validation is pending before adoption.
+Source: `/perm/nams/opt/opencode-v2/ecckd-tc-sw-pack-source/`.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-pack-34327801-*/`.
+
+The separate LW source-weighting fusion has not yet passed its full
+validation gate. Its production-flags build failed the exact-equality
+resident-optics tests in both precisions (34324224/34326730), in addition
+to the two known SP science exceptions. Diagnostic maxima LW/SW/SSA:
+DP 4.97e-14/2.84e-14/2.22e-16; SP 2.67e-5/1.53e-5/1.79e-7; solar zero.
+The failing gas-only test does not link the modified LW solver, and compares
+host-prepared versus device-prepared temperatures. Investigate the build
+configuration rather than accepting new failures or relaxing thresholds.
+Standard regression-flags validation is being run separately; a pass there
+would not erase the additional production-flags test result.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four

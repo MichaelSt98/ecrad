@@ -141,6 +141,25 @@ and `--blocks` allow targeted repeats. Ratios are current time / baseline time.
 
 ## Device-allocation audit
 
+### File-specific register-cap experiments
+
+NVHPC GPU builds accept opt-in CMake cache strings
+`ECRAD_TRIPLECLOUDS_SW_MAXREGCOUNT` and
+`ECRAD_TRIPLECLOUDS_LW_MAXREGCOUNT` (32..255, empty by default).
+They append `-gpu=maxregcount:N` only to the corresponding Tripleclouds
+translation unit, affecting its kernels and device routines, not every file.
+Makefile builds accept the same variable names. Keep uncapped immutable
+controls, use separate candidate builds, and inspect compiler register/spill
+reports as well as measured timing. Caps can increase local-memory traffic;
+occupancy improvements alone do not justify adopting them.
+The cap options must be appended **after** inline-library consumer setup,
+which assigns source `COMPILE_OPTIONS`. Verify the final commands (for
+example `ninja -t commands ecrad_ifs_blocked_sp`) contain the requested cap
+on the actual Tripleclouds compilation, then inspect emitted register/spill
+counts. A cache entry alone does not prove the compiler received the flag.
+
+### Retained PTX
+
 Use a separate diagnostic build with NVHPC
 `-gpu=cc80,keep,lineinfo,ptxinfo`; retain one precision per audit build to avoid
 retained-PTX filename collisions. Run:
