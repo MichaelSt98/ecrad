@@ -310,8 +310,19 @@ In progress after the staging profile:
   still supplies relatively few independent recurrence threads on an A100.
 - The focused block test compares against the preceding column kernels in both
   delta-scaling modes with non-unit first column, clear/cloudy transitions,
-  low sun and nighttime. CPU regression passed 64/64; GPU gates and a new
-  three-process timing/Nsight run are submitted, not yet accepted.
+  low sun and nighttime. CPU regression passed 64/64. GPU job 34182332
+  passed 76/78, including the new block test in both precisions; the only
+  failures remain the two accepted SP driver comparisons at 0.0020752
+  W m-2. Executable hashes match before/after the suite. The new
+  three-process timing/Nsight run is submitted, not yet assessed.
+- Direct saved CPU/GPU net-flux comparisons after block SW dispatch over
+  `ecckd_tc`, `ecckd_tc_bands` and RRTMG `tripleclouds` give maxima of
+  7.66e-9 W m-2 LW and 1.03e-8 W m-2 SW in DP; SP maxima are 4.58e-4
+  W m-2 LW and 0.010743 W m-2 SW (clear sky). These are consistent with the
+  previous maxima; no tolerances or reference files were changed. Saved
+  standalone broadband, spectral and canopy fields were also checked for
+  finite values; some standalone fields use float32 NetCDF storage even in
+  the DP build, so the double-stored net fields are the more sensitive check.
 - `test/ifs/compare_tripleclouds_outputs.py` reports all numeric saved-field
   absolute differences and rejects non-finite outputs. It complements, not
   replaces, the existing numerical CTest comparisons and their tolerances.

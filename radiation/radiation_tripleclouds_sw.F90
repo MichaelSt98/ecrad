@@ -26,6 +26,7 @@ module radiation_tripleclouds_sw
   public
 
 contains
+#include "radiation_tripleclouds_sw_block.h"
   ! Provides elemental function "delta_eddington"
 #include "radiation_delta_eddington.h"
 
@@ -533,6 +534,13 @@ contains
          &  cloud_cover=flux%cloud_cover_sw)
 #endif
 
+#ifdef _OPENACC
+    call solver_tripleclouds_sw_block_acc(nlev,istartcol,iendcol,config,single_level%cos_sza,cloud%fraction, &
+         & od,ssa,g,od_cloud,ssa_cloud,g_cloud,od_scaling,region_fracs,v_matrix, &
+         & albedo_direct,albedo_diffuse,incoming_sw,flux)
+    if (lhook) call dr_hook('radiation_tripleclouds_sw:solver_tripleclouds_sw',1,hook_handle)
+    return
+#endif
     ! Main loop over columns
     do jcol = istartcol, iendcol
       ! --------------------------------------------------------

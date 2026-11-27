@@ -71,6 +71,7 @@ set( radiation_SOURCES
         radiation_thermodynamics.F90
         radiation_tripleclouds_lw.F90
         radiation_tripleclouds_sw.F90
+        radiation_tripleclouds_sw_block.h
         radiation_two_stream.F90
 )
 
