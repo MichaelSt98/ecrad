@@ -44,6 +44,9 @@ Resident Planck packing/scattering retains the same two SP exceptions
 (34227961: 78/80 selected tests and 42/42 blocking cases). Saved DP/SP
 blocking baselines remain identical to the preceding ecCKD residency milestone.
 
+The LW adding lane-mapping change retains these same SP exceptions
+(34230025); all 42 blocking cases and saved DP/SP baselines are unchanged.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

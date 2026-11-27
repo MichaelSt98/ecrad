@@ -186,25 +186,35 @@ contains
     real(jprb) :: below_albedo(3),below_source(3),inv_denom
     integer :: jcol,jg,jlev,jreg,jreg2,nreg
 
-    !$acc parallel loop collapse(2) default(present) private(below_albedo,below_source,inv_denom,nreg) async(1)
+    ! A lane owns one column/g-point recurrence. Otherwise the small array
+    ! assignments make NVHPC reserve a whole gang for each independent pair.
+    !$acc parallel loop gang vector collapse(2) default(present) &
+    !$acc private(below_albedo,below_source,inv_denom,nreg,jlev,jreg,jreg2) async(1)
     do jcol=istartcol,iendcol
       do jg=1,ng
+        !$acc loop seq
         do jlev=1,nlev
+          !$acc loop seq
           do jreg=1,3
             total_albedo(jg,jreg,jlev,jcol)=0.0_jprb
             total_source(jg,jreg,jlev,jcol)=0.0_jprb
           end do
         end do
+        !$acc loop seq
         do jreg=1,3
           total_albedo(jg,jreg,nlev+1,jcol)=albedo(jg,jcol)
           total_source(jg,jreg,nlev+1,jcol)=region_fracs(jreg,nlev,jcol)*emission(jg,jcol)
         end do
         !$acc loop seq
         do jlev=nlev,cloud_top(jcol),-1
-          below_albedo=0.0_jprb
-          below_source=0.0_jprb
+          !$acc loop seq
+          do jreg=1,3
+            below_albedo(jreg)=0.0_jprb
+            below_source(jreg)=0.0_jprb
+          end do
           nreg=3
           if (clear_layer(jlev,jcol)) nreg=1
+          !$acc loop seq
           do jreg=1,nreg
             inv_denom=1.0_jprb/(1.0_jprb-total_albedo(jg,jreg,jlev+1,jcol)*reflectance(jg,jreg,jlev,jcol))
             below_albedo(jreg)=reflectance(jg,jreg,jlev,jcol) &
@@ -214,6 +224,7 @@ contains
                  & +transmittance(jg,jreg,jlev,jcol)*(total_source(jg,jreg,jlev+1,jcol) &
                  & +total_albedo(jg,jreg,jlev+1,jcol)*source_dn(jg,jreg,jlev,jcol))*inv_denom
           end do
+          !$acc loop seq
           do jreg=1,3
             total_albedo(jg,jreg,jlev,jcol)=0.0_jprb
             total_source(jg,jreg,jlev,jcol)=0.0_jprb
@@ -221,6 +232,7 @@ contains
               total_albedo(jg,jreg,jlev,jcol)=below_albedo(jreg)
               total_source(jg,jreg,jlev,jcol)=below_source(jreg)
             else
+              !$acc loop seq
               do jreg2=1,3
                 total_source(jg,jreg,jlev,jcol)=total_source(jg,jreg,jlev,jcol) &
                      & +u_matrix(jreg,jreg2,jlev,jcol)*below_source(jreg2)

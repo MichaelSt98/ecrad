@@ -305,6 +305,27 @@ GPU LW adding costs 17.42 ms and cloud-layer optics 12.03 ms. Host range times
 include waits; GPU operation durations remain separate, non-additive columns.
 Next inspect LW adding's gang/vector mapping and general-cloud host staging.
 
+### LW adding lane mapping (34230025 / 34230208)
+
+Explicit gang/vector mapping now assigns one column/g-point recurrence per
+lane, with sequential inner loops and unchanged arithmetic/summation order.
+Nsight's rank-0 resident capture changes full-batch launch geometry from
+32768 gangs x 128 threads to 256 gangs x 128 threads. Across ten iterations,
+adding kernel time falls from 193.105 to 22.822 ms (8.46 times faster).
+These captures are separate from production timing samples.
+
+Full-node medians: CPU NPROMA 8/32 = 0.107533 / 0.142874 s; GPU ordinary
+NPROMA 32/1024 = 0.773821 / 0.157305 s; GPU logical 32/1024 with resident
+1024-column tiles = 0.156475 / 0.163493 s. Best GPU improves 6.7% from
+0.167664 s, and remains 1.46 times slower than CPU NPROMA 8.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-node-34230208/results.json`.
+
+A100 validation: 78/80 selected tests with the unchanged two SP exceptions,
+42/42 resident blocking cases, identical saved DP/SP blocking baselines and
+all 16 first-group full-node GPU shard outputs. Maximum saved CPU/GPU error
+remains 3.72187e-7 W m-2. Next target: general-cloud water-path preparation,
+normalization and their redundant host transfers.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic
