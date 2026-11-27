@@ -124,3 +124,32 @@ Re-analyze existing exports with:
 python test/nvtx_component_report.py PROFILE_DIRECTORY
 python -m unittest discover -s test -p test_nvtx_component_report.py -v
 ```
+
+## Focused SW component experiment
+
+Dedicated CPU/GPU benchmark builds may additionally define
+`ECRAD_SW_COMPONENT_REPLAY` (with NVTX OFF). These binaries require
+`ECRAD_SW_COMPONENT_REPLAYS=1..100` and must not replace the ordinary performance
+binaries. The macro repeats the complete `tc/sw/total` boundary using fixed,
+real gas/cloud optics. No code is added to ordinary builds.
+
+```sh
+python test/benchmark_tripleclouds_sw_replay.py \
+  --cpu REPLAY_CPU_BUILD/bin/ecrad_ifs_blocked_dp \
+  --gpu REPLAY_GPU_BUILD/bin/ecrad_ifs_blocked_dp \
+  --config BASE_NAMELIST --input FULL_NODE_INPUT --output NEW_DIRECTORY
+```
+
+The helper runs the full six-case matrix at replay counts 1, 3 and 5 with the
+usual five process groups and one warm-up plus nine measurements. It verifies
+outputs within and across replay counts and fits node makespan versus count.
+`sw-component-costs.json` records the incremental SW seconds per extra solve,
+adjacent slopes and fit residuals.
+
+This measures **warmed incremental cost**, including solver-boundary transfers,
+regions/overlap, allocations, diagnostics and packing. It excludes gas/cloud
+optics and final surface/TOA band postprocessing. Replays reuse input caches;
+the slope is not the first-call component latency or a production runtime.
+Treat disagreement between adjacent slopes, negative estimates or large
+residuals as evidence that the estimate is unreliable. Use both this controlled
+comparison and ordinary whole-scheme timings before claiming component parity.

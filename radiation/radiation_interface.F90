@@ -268,6 +268,11 @@ contains
 
 
     ! Local variables
+#ifdef ECRAD_SW_COMPONENT_REPLAY
+    ! Dedicated component experiment only, never enabled in performance builds.
+    integer :: n_sw_replays, jreplay, i_replay_status
+    character(len=32) :: sw_replays_str
+#endif
 
     ! Layer optical depth, single scattering albedo and asymmetry factor of
     ! gases and aerosols at each longwave g-point, where the latter
@@ -726,6 +731,17 @@ contains
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
                &  incoming_sw, flux)
         else if (config%i_solver_sw == ISolverTripleclouds) then
+#ifdef ECRAD_SW_COMPONENT_REPLAY
+          ! Repeat the complete solver boundary with fixed real optics. The
+          ! node-time slope measures warmed SW cost without redoing gas/cloud
+          ! optics. It is not the first-call, cold-cache component latency.
+          call get_environment_variable('ECRAD_SW_COMPONENT_REPLAYS',sw_replays_str,status=i_replay_status)
+          if (i_replay_status /= 0) error stop 'SW component replay build requires ECRAD_SW_COMPONENT_REPLAYS'
+          read(sw_replays_str,*,iostat=i_replay_status) n_sw_replays
+          if (i_replay_status /= 0) error stop 'Invalid ECRAD_SW_COMPONENT_REPLAYS'
+          if (n_sw_replays < 1 .or. n_sw_replays > 100) error stop 'SW component replays must be in 1:100'
+          do jreplay=1,n_sw_replays
+#endif
           ECRAD_PROFILE_START("tc/sw/total")
           ECRAD_PROFILE_START("tc/sw/input_bridge")
 #if defined(_OPENACC)
@@ -758,6 +774,9 @@ contains
 #endif
           ECRAD_PROFILE_END
           ECRAD_PROFILE_END
+#ifdef ECRAD_SW_COMPONENT_REPLAY
+          end do
+#endif
         elseif (config%i_solver_sw == ISolverHomogeneous) then
           ! Compute fluxes using the homogeneous solver
           call solver_homogeneous_sw(nlev,istartcol,iendcol, &

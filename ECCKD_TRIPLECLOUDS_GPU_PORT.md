@@ -149,7 +149,23 @@ Results: `/perm/nams/opt/opencode-v2/ecckd-tc-node-34209862/results.json`.
 Best GPU improves 39.2% versus bridge removal, and 50.6% versus the original
 valid full-node baseline, but remains 4.37 times slower than CPU NPROMA 8.
 Maximum saved CPU/GPU difference remains 3.72187e-7 W m-2. A refreshed
-NVTX profile is pending; focus next on complete SW component parity.
+NVTX profile is recorded below; focus next on complete SW component parity.
+
+Refreshed separate NVTX capture (34211603) is in
+`/perm/nams/opt/opencode-v2/ecckd-tc-components-34211603/`.
+SW inclusive elapsed time is now 45.25 ms per rank/iteration (previously
+243.09 ms); output packing is 7.02 ms host elapsed / 4.20 ms GPU kernel time.
+LW is 64.63 ms, while gas-optics host elapsed is 334.36 ms in this capture.
+Profiled end-to-end timing and transfer waits vary and remain distinct from
+production samples. The complete SW path is now well below the total CPU
+scheme time, but its CPU component budget has not yet been established.
+
+A separate compile-time-gated SW replay experiment is being prepared to
+compare CPU/GPU warmed incremental complete solver-boundary costs. It repeats
+only the SW boundary with fixed real optics, fits synchronized full-node time
+versus replay count, and reports adjacent slopes and residuals rather than
+mistaking kernel duration for full component cost. Replay builds and timings
+are explicitly separate from the production benchmark builds/results.
 
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
