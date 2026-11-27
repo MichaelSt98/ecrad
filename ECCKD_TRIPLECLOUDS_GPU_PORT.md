@@ -6,8 +6,91 @@ The target is **all four A100s versus all 128 physical EPYC cores** on a node,
 not one GPU versus one CPU thread. All earlier ratios below are single-device/
 single-thread development measurements and do not establish full-node parity.
 Use CPU NPROMA **8 and 32**, and GPU NPROMA **32 and 1024**, as requested.
-The new device batch limit is 1024, so the latter case is not silently split
-into 128-column solver dispatches. Planck staging still uses 32-column batches.
+The device batch limit is 1024, so the latter case is not silently split
+into 128-column solver dispatches. Resident Planck batches are also capped at
+1024; default host-output callers retain 32-column staging.
+
+### Current confirmed result: full-node parity reached
+
+Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four
+A100-SXM4-40GB GPUs, same 16,960 columns. Both benchmark binaries were rebuilt
+from this revision: Release `-O3 -Mrecursive`, CPU OpenMP ON (128 threads),
+GPU OpenACC `-gpu=cc80` with host OpenMP OFF. Timing is double precision;
+numerical validation covers both precisions.
+Two separate allocations on **ac6-301.bullx** reproduce
+the result; this is not a cross-node or multi-workload generalization.
+Each case uses five process groups, one warm-up and nine measurements per
+group. Shared monotonic timing reports four-rank node makespan, not average
+rank time. NVTX is OFF in these performance builds.
+
+| Configuration | 34241134 median s | 34245180 median s |
+| --- | ---: | ---: |
+| CPU NPROMA 8 | 0.105988 | 0.105879 |
+| CPU NPROMA 32 | 0.142313 | 0.142778 |
+| GPU ordinary NPROMA 32 | 0.713593 | 0.716279 |
+| GPU ordinary NPROMA 1024 | 0.101374 | 0.101388 |
+| GPU logical 32, resident tile 1024 | 0.099342 | 0.099544 |
+| GPU logical 1024, resident tile 1024 | 0.104929 | 0.105304 |
+
+Best GPU elapsed time is **6.0–6.3% lower** than best CPU time (about
+**1.06–1.07 times throughput**). Ordinary GPU NPROMA 1024 is also faster than
+CPU NPROMA 8; ordinary GPU NPROMA 32 is still slow and requires execution
+tiling to reach parity. This is a modest workload-specific advantage, not a
+general claim that every GPU configuration is faster.
+
+Both manifests record clean source and identical executable/shared-library
+fingerprints before, after and across the two allocations. Maximum GPU start
+skew is 0.160 ms. All reconstructed saved outputs are finite; maximum saved
+CPU/GPU error remains **3.72187e-7 W m-2**. Temperature preparation changes
+the 16 first-group GPU shard outputs by at most 2.27374e-13 W m-2 relative
+to the preceding milestone; saved Meridian DP/SP baselines remain identical.
+
+Results and full logs:
+`/perm/nams/opt/opencode-v2/ecckd-tc-node-34241134/` and
+`/perm/nams/opt/opencode-v2/ecckd-tc-node-34245180/`.
+The full-node GPU time improved from the original valid 0.954463 s baseline
+to approximately 0.0994 s (about 9.6 times faster).
+
+Validation of the tested implementation:
+
+- CPU OpenMP, four threads, DP/SP selected regression: **64/64**.
+- A100 DP/SP selected regression: **80/82**, only the two unchanged accepted
+  SP comparisons at 0.0020752 versus 0.002 W m-2 (34239959).
+- Resident DP/SP partial/odd/oversized/repeated blocking matrix: **42/42**.
+- Integrated non-unit-start Planck/absorption tests include stale host
+  pressure/temperature/mixing ratios/albedo and partial 32/1024 batches.
+- General-cloud DP/SP tests cover eight mode combinations, strided/non-unit
+  columns and zero-extent LW scattering outputs.
+- Benchmark/replay helper tests: 11/11; NVTX attribution helper tests: 3/3.
+- The broader GPU suite was not declared clean: earlier SPARTACUS/cloudless
+  failures outside the selected suite remain documented and uninvestigated.
+- Shared-object GPU concurrency from host threads remains unvalidated.
+  Current measurements use four independent processes, one GPU each; the
+  agreed future four-Slurm-task launcher migration is deferred.
+
+### Final separate component attribution (34241254)
+
+Same source, separate `ENABLE_NVTX=ON` build, four ranks, one warm-up plus
+three attribution iterations, 4,240 columns per rank. These are **not**
+production samples; existing coarse profiling waits can perturb overlap.
+
+| Component | Host inclusive ms/rank/iteration | Attributed GPU kernels ms |
+| --- | ---: | ---: |
+| ecCKD gas optics | 6.413 | 5.681 |
+| General cloud optics | 1.110 | 0.487 |
+| Aerosol optics | 2.877 | 1.958 |
+| LW Tripleclouds | 34.113 | 26.178 |
+| SW Tripleclouds | 30.337 | 23.333 |
+
+Host elapsed includes waits, not just CPU busy work. GPU kernel durations
+are separately attributed through CUDA API correlation; do not add them to
+host times or sum inclusive nested ranges. LW's historical `download` range
+is now a 23.27 ms wait with zero GPU copy time. Remaining costs include
+LW cloud-layer optics (12.56 ms GPU kernels), SW diagnostics (8.35 ms GPU),
+driver model upload (13.25 ms host / 8.15 ms GPU copies), and 19.97 ms
+exclusive host elapsed in the driver radiation-tile range.
+Full JSON/Markdown, per-rank Nsight reports, SQLite exports and summaries:
+`/perm/nams/opt/opencode-v2/ecckd-tc-components-34241254/`.
 
 ### First valid full-node matrix
 
@@ -25,8 +108,8 @@ iterations after one warm-up: 45 samples per case.
 | Four GPUs / 32 / resident 1024-column tiles | 0.954463 |
 | Four GPUs / 1024 / resident 1024-column tiles | 0.962185 |
 
-The best GPU case is still **8.86 times slower than the best CPU case**;
-full-node parity has not been reached. All reconstructed saved numeric outputs
+At this initial milestone the best GPU case was **8.86 times slower than the
+best CPU case**; parity had not yet been reached. All reconstructed saved numeric outputs
 were finite, with maximum CPU/GPU saved-field difference 3.72e-7 W m-2;
 CPU outputs were identical across both block sizes. Maximum GPU rank start
 skew was 0.241 ms. See
@@ -421,8 +504,8 @@ preceding milestone. Integrated non-unit-start tests additionally poison
 host pressure, temperature, skin temperature and albedo; resident absorption
 and Planck outputs still reproduce their default references.
 
-Performance is pending a clean-revision confirmation matrix, rebuilding both
-CPU and GPU benchmark targets from the same committed source.
+The clean-revision confirmation matrix, rebuilding both CPU and GPU benchmark
+targets from the same committed source, is recorded at the top of this document.
 
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping

@@ -59,6 +59,11 @@ Device temperature preparation retains the same two exceptions and identical
 saved DP/SP baselines (34239959: 80/82 selected tests, 42/42 blocking).
 Stale-host thermodynamics/albedo tests pass without relaxing comparisons.
 
+The clean-source full-node confirmation and repeat (34241134 / 34245180,
+source `061bb53`) retain maximum saved DP CPU/GPU error 3.72187e-7 W m-2.
+Achieving performance parity does not resolve the accepted SP instability;
+its opt-in numerical investigation remains separate.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit
