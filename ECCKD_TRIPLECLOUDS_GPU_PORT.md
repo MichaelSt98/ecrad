@@ -191,6 +191,42 @@ For current testing retain the single Slurm launcher with four bound GPU
 worker processes; a future switch to four Slurm tasks with one GPU each is
 deferred, as agreed with the user.
 
+### Direct SW boundary timing (34219886)
+
+Results:
+`/perm/nams/opt/opencode-v2/ecckd-tc-sw-replay-34219886/sw-component-costs.json`.
+NVTX is OFF. Same four-GPU/128-core allocation, six-case blocking matrix,
+five process groups and nine post-warm-up iterations; all saved output gates
+within and across replay counts passed.
+
+| Configuration | First SW solve, replay count 1 (ms) | Additional SW solves, replay count 5 (ms) |
+| --- | ---: | ---: |
+| GPU ordinary NPROMA 32 | 187.57 | 186.89 |
+| GPU ordinary NPROMA 1024 | 33.59 | 30.45 |
+| GPU logical 32, resident tile 1024 | 33.32 | 30.72 |
+| GPU logical 1024, resident tile 1024 | 32.69 | 31.25 |
+
+These values are medians of maximum per-rank SW work per iteration, summed
+over that rank's execution tiles. The first solve excludes preceding LW work;
+additional solves reuse optics and input caches. CPU warmed incremental
+full-node estimates reproduce at 46.81 ms NPROMA 8 and 58.56 ms NPROMA 32,
+with adjacent slopes 45.25/48.37 and 59.13/58.00 ms respectively.
+The 1024-column GPU results are below that CPU SW budget, an encouraging
+component-level feasibility result. They are not identical timing metrics,
+so do not claim certified synchronized standalone component parity.
+Ordinary GPU NPROMA 32 remains much slower: retain execution tiling.
+
+The earlier like-for-like NVTX captures show full SW inclusive host elapsed
+time reduced from 243.09 to 45.25 ms (5.37 times), while these new unsynchronized
+per-rank work timers give about 33 ms. Do not mix those measurements to invent
+a larger speedup. Whole-scheme production GPU time remains 0.471449 s versus
+CPU 0.107846 s; component feasibility is not overall parity.
+
+Next decisions should use this SW result to assess the larger remaining
+ecCKD preparation/staging cost. Also investigate why replay-induced
+allocation/host-staging changes make some whole-scheme GPU subtraction fits
+nonmonotonic; the direct SW costs are stable despite that variation.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic
