@@ -223,6 +223,31 @@ register-cap build sources fixed during their A/B comparison: fusion changes
 register live ranges and would otherwise confound those results. Count full
 allocation, traffic, launch and spill effects in logical-NPROMA-32 GPU timings.
 
+### Verified SW register-cap trial (34328128)
+
+Verified register-cap trial **34328128**, same uncapped `b3531ce` physics,
+logical NPROMA 32, full-node SP GPU-only controls before/after:
+
+| SW cap | Tile 1024 ms | Tile 1536 ms |
+| --- | ---: | ---: |
+| Uncapped | 64.984 | 58.484 |
+| 88 | 65.379 | 58.724 |
+| 96 | 65.705 | 58.692 |
+| 128 | 65.027 | 58.526 |
+| Uncapped repeat | 65.348 | 58.594 |
+
+No useful improvement; retain uncapped defaults. All frozen GPU saved
+outputs are identical and fingerprints stable. Actual compile commands
+were verified to contain each cap. PTXAS SM80 reports for cap 88/96:
+adding/sweep uses 88/96 registers with 200/168 bytes spill stores and
+192/160 bytes spill loads; spectral diagnostics uses 88/96 registers with
+68/36 bytes spill stores and loads. These are compiler static reports,
+not measured runtime traffic. Cap 128 still reports recurrence spills
+(36 bytes stores/loads). Register allocation heuristics change with the
+cap; do not assume a cap above a previous register count is a no-op.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-maxreg-34328128-*/`;
+verified commands/compiler reports in `ecckd-tc-benchmark-5eb7eba/`.
+
 ### SW output-packing loop mapping candidate (34327801)
 
 Isolated candidate based on `b3531ce`: explicit collapsed level/column loops
