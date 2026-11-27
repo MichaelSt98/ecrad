@@ -757,9 +757,10 @@ contains
            & region_fracs(:,:,jcol),u_matrix(:,:,:,jcol),v_matrix(:,:,:,jcol), &
            & reflectance,transmittance,source_up,source_dn,emission(:,jcol),albedo(:,jcol), &
            & total_albedo,total_source)
-      !$ACC UPDATE HOST(total_albedo,total_source) ASYNC(1)
+      ! Only the cloud-top values are needed by the host above-cloud sweep.
+      ! Retain the full adding result and layer optics for the device sweep.
+      !$ACC UPDATE HOST(total_albedo(:,:,i_cloud_top),total_source(:,:,i_cloud_top)) ASYNC(1)
       !$ACC WAIT(1)
-      !$ACC END DATA
 #else
       ! Calculate the upwelling radiation emitted by the surface, and
       ! copy the surface albedo into total_albedo 
@@ -916,6 +917,7 @@ contains
         !$ACC WAIT(1)
         !$ACC END DATA
       end if
+      !$ACC END DATA
 #endif
       ! Final loop back down through the atmosphere to compute fluxes
       do jlev = i_cloud_top,nlev

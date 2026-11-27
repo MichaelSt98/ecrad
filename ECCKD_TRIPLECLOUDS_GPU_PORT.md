@@ -327,6 +327,12 @@ full-node CPU scaling remains a separate benchmark requirement.
 
 In progress after the staging profile:
 
+- LW adding now retains its layer optics and complete adding result on device
+  through the downward sweep. Only the cloud-top slice is downloaded for the
+  host above-cloud calculation; the full result is no longer downloaded and
+  reuploaded between the two kernels. A100 regression passed 76/78 (job
+  34185358), with the same two SP SW failures at 0.0020752 W m-2. This changes
+  no arithmetic or CPU code. Repeated full-input timing is pending.
 - A block-wide SW path dispatches optics over columns/layers/g-points and
   fused adding/downward recurrences over columns/g-points. It retains scratch
   on device, including overlap conversion, broadband and spectral diagnostics;
