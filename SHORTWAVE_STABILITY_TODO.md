@@ -22,6 +22,13 @@ GPU returned 2.544719e-4 for direct-to-diffuse transmittance. Evaluating
 the same equations at high precision gives approximately 7.61086819e-5.
 See `test/ifs/two_stream_reference.py` for the reference calculation.
 
+The 2026-11-27 block-wide SW dispatch/diagnostics change retains the same
+two-stream expressions; it is not a stability fix. Its A100 DP/SP regression
+(job 34182332) retained the two 0.0020752 W m-2 driver failures. Direct saved
+CPU/GPU clear-net-SW differences reached 0.0107421875 W m-2 in SP across
+ecCKD/Tripleclouds and RRTMG/Tripleclouds tests, consistent with the preceding
+hybrid path. Thresholds and reference files remain unchanged.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

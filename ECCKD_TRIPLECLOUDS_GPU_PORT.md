@@ -258,6 +258,32 @@ LW derivative difference is 2.96e-10. Logs and results are
 These measurements predate the block-wide SW candidate and do not establish
 its correctness or performance.
 
+The block-wide SW implementation (`83ce1dd`, job 34183367, `ac6-309`,
+same workload and NPROMA) measured **14.9393, 14.9274, 14.9361 s** after
+one warm-up in each of three processes: median **14.9361 s**, 2.53 times
+faster than the 37.7432 s column-staged median and about 31 times faster
+than the old single 465.799 s sample. It is still 1.38 times slower than
+the preceding same-node one-thread CPU measurement of 10.8363 s; the CPU
+was not rerun in this job. All saved outputs were finite in all three
+processes. LW outputs/derivative are identical to the preceding GPU run;
+the maximum SW change is 7.82e-14 W m-2. The executable SHA-256 before
+and after the job was
+`0091f0b048cfb13c8608ebf03de10b67a5996ed89dbef8777ed4862f4b9cdbf7`.
+The binary was preserved as `ecrad_ifs_blocked_dp-sw-block-baseline` in the
+benchmark directory before further benchmark builds.
+
+This job also generated a full two-iteration Nsight capture:
+`nsys-sw-block.nsys-rep`, `nsys-sw-block.sqlite` and
+`nsys-sw-block-stats.csv` in the benchmark directory. Profiling timings
+are not used as benchmark samples. Unlike the earlier 10-second window,
+this profile covers setup and both full iterations, so raw call totals
+must not be compared directly. LW adding and downward-sweep kernels now
+account for 45.2% and 29.1% of GPU kernel time (33,920 and 32,476 launches);
+the fused SW recurrence has only 340 launches. LW per-column dispatch and
+staging are the next targets. Total CUDA API host-copy times are 6.203 s
+HtoD and 4.102 s DtoH over the full capture, and stream synchronization is
+7.201 s. These are overlapping/inclusive timings, not exclusive wall costs.
+
 ### Nsight Systems staging profile (2026-11-27)
 
 Job 34177063 profiled `6d7ea5a` with Nsight Systems 2024.1.1 on
@@ -314,7 +340,7 @@ In progress after the staging profile:
   passed 76/78, including the new block test in both precisions; the only
   failures remain the two accepted SP driver comparisons at 0.0020752
   W m-2. Executable hashes match before/after the suite. The new
-  three-process timing/Nsight run is submitted, not yet assessed.
+  three-process timing/Nsight results are recorded above.
 - Direct saved CPU/GPU net-flux comparisons after block SW dispatch over
   `ecckd_tc`, `ecckd_tc_bands` and RRTMG `tripleclouds` give maxima of
   7.66e-9 W m-2 LW and 1.03e-8 W m-2 SW in DP; SP maxima are 4.58e-4
