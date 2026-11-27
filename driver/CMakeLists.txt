@@ -74,6 +74,7 @@ ecbuild_add_executable(
     TARGET ecrad_ifs_blocked_${PREC}
     SOURCES
         ${driver_blocked}
+        ecrad_benchmark.h
     LIBS
         $<${HAVE_GPU}:driver_blocking.${PREC}>
         ifs.${PREC}

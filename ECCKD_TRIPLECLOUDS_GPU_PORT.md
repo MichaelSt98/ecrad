@@ -34,6 +34,26 @@ The GPU partition rejects `--exclusive`; the full-node job instead requests
 128 physical cores, all four GPUs and all memory (`--mem=0`) on the
 non-oversubscribing `gpu_debug` partition. The `par` partition has no GPUs.
 
+Job 34192174 (`ac6-300`) verified allocation of all 256 logical CPUs/128
+physical cores, four GPUs and 480,000 MB memory. The CPU cases completed
+45 measured iterations each: NPROMA=8 median **0.107835 s** (range
+0.106148-0.110560), NPROMA=32 **0.143320 s** (0.141843-0.145424).
+All saved CPU numeric outputs were identical across both cases/process groups.
+Its GPU result is **rejected**: CMake selects a separate `_gpu` driver that
+did not yet contain the new barrier, device probe or shared-clock bounds.
+The fail-closed harness detected this; no full-node GPU/CPU ratio is reported.
+Artifacts are `/perm/nams/opt/opencode-v2/ecckd-tc-node-34192174/`.
+
+Both driver variants now share `driver/ecrad_benchmark.h`. The next matrix
+also tests the existing full-pipeline gather/run/scatter path, adapted from the
+McICA tiled drivers: logical GPU NPROMA remains 32/1024, while execution tiles
+are 1024 columns and model fields stay resident. Inputs are still refreshed and
+outputs published inside each timed iteration. The benchmark has six cases
+(two CPU, two ordinary GPU and two tiled/resident GPU), all with five process
+groups and nine post-warm-up samples. GPU host binding follows topology:
+on `ac6-300`, GPU0/1/2/3 are local to physical cores 32/0/96/64, not 0/32/64/96.
+The Python harness has six passing tests including this nontrivial ordering.
+
 ## Status
 
 The current implementation is a **hybrid baseline**, not a full GPU port.

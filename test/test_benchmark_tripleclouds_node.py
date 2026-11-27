@@ -64,6 +64,16 @@ class BenchmarkNodeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing synchronized benchmark"):
             benchmark.timing([path], 2)
 
+    def test_gpu_binding_uses_topology_not_rank_order(self):
+        topo = ("GPU0 X NV4 NV4 NV4 32-63,160-191 1 N/A\n"
+                "GPU1 NV4 X NV4 NV4 0-31,128-159 0 N/A\n"
+                "GPU2 NV4 NV4 X NV4 96-127,224-255 3 N/A\n"
+                "GPU3 NV4 NV4 NV4 X 64-95,192-223 2 N/A\n")
+        self.assertEqual(benchmark.select_gpu_cores(list(range(128)), topo, [0, 1, 2, 3]),
+                         [32, 0, 96, 64])
+        self.assertEqual(benchmark.select_gpu_cores(list(range(128)), topo, [1, 0, 3, 2]),
+                         [0, 32, 64, 96])
+
 
 if __name__ == "__main__":
     unittest.main()

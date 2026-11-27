@@ -3,6 +3,10 @@
 This is a **full-node** comparison: 128 physical CPU cores versus four A100s,
 processing the same 16,960-column DP input. CPU NPROMA is **8/32**, GPU NPROMA
 is **32/1024**. Both solver device batches are capped at 1024 columns.
+GPU cases include both the ordinary blocked path and the existing tiled/resident
+path: `ECRAD_FULL_BATCH_SIZE=32` at logical NPROMA=32, or `=1` at NPROMA=1024,
+with `ECRAD_ACC_RESIDENT_FIELDS=1`. Both tiled cases execute 1024-column tiles.
+Logical blocking, execution tile size and residency are reported separately.
 
 Build the blocked driver with NVHPC 24.5 Release and
 `ECRAD_Fortran_FLAGS="-O3 -Mrecursive -DECRAD_BENCHMARK"`:
@@ -45,8 +49,8 @@ Verify `scontrol show job`/node allocation metadata. Record `lscpu`,
   `OMP_PROC_BIND=spread`, and dynamic threading disabled.
 - Four independent GPU processes use disjoint contiguous input quarters and
   separate GPUs. Each has one host thread, pinned to a distinct physical core.
-  The manifest records the actual core IDs. Inspect the topology log before
-  assuming the automatic spread is GPU/NUMA-optimal.
+  GPU-local physical cores are selected from `nvidia-smi topo -m`, respecting
+  `CUDA_VISIBLE_DEVICES` order; the manifest records actual IDs and topology.
 - Input sharding is verified by reconstruction. This avoids relying on the
   blocked driver's column-subset options, which do not restrict its main loop.
 - GPU processes synchronize before **every** iteration, outside its timer.
@@ -59,6 +63,9 @@ Verify `scontrol show job`/node allocation metadata. Record `lscpu`,
   this metric but included in the separate process-group end-to-end time.
 - The driver reports actual CPU team size and device-execution/device-ID probes.
   The runner rejects missing cores, incorrect CPU team size or GPU assignment.
+  Instrumentation must exist in the selected `_gpu` driver as well as the CPU
+  source; a run missing probes or monotonic bounds is rejected, not interpreted
+  using unsynchronized per-process times.
 - Reconstructed GPU outputs and CPU NPROMA=32 outputs are compared with the first
   CPU NPROMA=8 output. Additional DP benchmark gates reject non-finite values,
   flux errors above `1e-5 W/m²` and derivative errors above `1e-7`. These

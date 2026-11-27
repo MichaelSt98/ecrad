@@ -41,6 +41,26 @@ def physical_cores():
     return list(cores.values())
 
 
+def select_gpu_cores(cores, topology, device_order):
+    """Choose a distinct allowed physical core local to each selected GPU."""
+    affinity = {}
+    for line in topology.splitlines():
+        fields = line.split()
+        if fields and re.fullmatch(r"GPU\d+", fields[0]):
+            cpus = set()
+            for item in fields[-3].split(","):
+                ends = list(map(int, item.split("-")))
+                cpus.update(range(ends[0], ends[-1] + 1))
+            affinity[int(fields[0][3:])] = cpus
+    chosen = []
+    for gpu in device_order:
+        matches = [cpu for cpu in cores if cpu in affinity.get(gpu, set()) and cpu not in chosen]
+        if not matches:
+            raise ValueError(f"No allowed physical host core local to GPU {gpu}")
+        chosen.append(matches[0])
+    return chosen
+
+
 def shard_input(source, root, count):
     paths = []
     with netCDF4.Dataset(source) as src:
@@ -112,7 +132,7 @@ def compare(reference, candidates):
     return reports
 
 
-def run_group(binary, config, inputs, outputs, logs, barrier, gpu_cores, threads):
+def run_group(binary, config, inputs, outputs, logs, barrier, gpu_cores, threads, batch_blocks=0):
     processes, streams = [], []
     started = time.monotonic()
     try:
@@ -121,13 +141,17 @@ def run_group(binary, config, inputs, outputs, logs, barrier, gpu_cores, threads
                        OMP_PLACES="cores", OMP_PROC_BIND="spread")
             for key in ["ECRAD_BENCHMARK_BARRIER_DIR", "ECRAD_BENCHMARK_RANK", "ECRAD_BENCHMARK_SIZE"]:
                 env.pop(key, None)
+            for key in ["ECRAD_FULL_BATCH_SIZE", "ECRAD_ACC_RESIDENT_FIELDS"]:
+                env.pop(key, None)
             affinity = None
             if gpu_cores:
-                env.update(ACC_DEVICE_TYPE="nvidia", ACC_DEVICE_NUM=str(rank),
+                env.update(ACC_DEVICE_TYPE="nvidia", ACC_DEVICE_NUM=str(rank), CUDA_DEVICE_ORDER="PCI_BUS_ID",
                            ECRAD_BENCHMARK_BARRIER_DIR=str(barrier),
                            ECRAD_BENCHMARK_RANK=str(rank), ECRAD_BENCHMARK_SIZE=str(len(inputs)))
                 cpu = gpu_cores[rank]
                 affinity = lambda cpu=cpu: os.sched_setaffinity(0, {cpu})
+                if batch_blocks:
+                    env.update(ECRAD_FULL_BATCH_SIZE=str(batch_blocks), ECRAD_ACC_RESIDENT_FIELDS="1")
             stream = open(log, "w")
             streams.append(stream)
             processes.append(subprocess.Popen([str(binary), str(config), str(input_path), str(output)],
@@ -190,12 +214,28 @@ def main():
         raise ValueError(f"Expected full-node visibility of {args.cores} physical cores, got {len(cores)}")
     if args.iterations < 2 or args.process_repeats < 1:
         raise ValueError("Need warm-up plus measurements and at least one process group")
-    gpu_cores = [cores[i * len(cores) // args.gpus] for i in range(args.gpus)]
+    topology = subprocess.check_output(["nvidia-smi", "topo", "-m"], text=True)
+    devices = subprocess.check_output(
+        ["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader,nounits"], text=True
+    )
+    uuids = {int(row.split(",")[0]): row.split(",")[1].strip() for row in devices.splitlines() if row.strip()}
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    device_order = sorted(uuids)
+    if visible:
+        device_order = []
+        for item in visible.split(","):
+            item = item.strip()
+            matches = [i for i, uuid in uuids.items() if uuid.startswith(item)]
+            device_order.append(int(item) if item.isdigit() else matches[0] if len(matches) == 1 else -1)
+    if len(device_order) != args.gpus or len(set(device_order)) != args.gpus:
+        raise ValueError("Allocation does not expose the requested distinct GPUs")
+    gpu_cores = select_gpu_cores(cores, topology, device_order)
     shards, ncol = shard_input(args.input, root, args.gpus)
     compare(args.input, shards)
     report = {
         "input_sha256": sha256(args.input), "columns": ncol, "physical_cores": cores,
         "gpu_host_cores": gpu_cores, "cpu_sha256": sha256(args.cpu), "gpu_sha256": sha256(args.gpu),
+        "gpu_device_order": device_order, "gpu_topology": topology,
         "shard_sha256": [sha256(p) for p in shards], "cases": {},
         "source_revision": subprocess.check_output(
             ["git", "-C", str(Path(__file__).resolve().parents[1]), "rev-parse", "HEAD"], text=True
@@ -206,9 +246,12 @@ def main():
     }
     (root / "results.json").write_text(json.dumps(report, indent=2))
     reference = None
-    for kind, blocks in [("cpu", [8, 32]), ("gpu", [32, 1024])]:
-        for block in blocks:
+    for kind, blocks in [("cpu", [(8, 0), (32, 0)]),
+                         ("gpu", [(32, 0), (1024, 0), (32, 32), (1024, 1)])]:
+        for block, batch_blocks in blocks:
             label = f"{kind}-nproma-{block}"
+            if batch_blocks:
+                label += f"-tile-{block * batch_blocks}-resident"
             config = root / f"{label}.nam"
             configure(args.config, config, block, args.iterations)
             groups = []
@@ -220,13 +263,15 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="ecrad-barrier-", dir=os.environ.get("TMPDIR")) as barrier:
                     elapsed = run_group(args.cpu if kind == "cpu" else args.gpu, config, inputs,
                                         outputs, logs, barrier, gpu_cores if kind == "gpu" else None,
-                                        args.cores if kind == "cpu" else 1)
+                                        args.cores if kind == "cpu" else 1, batch_blocks)
                 for rank, log in enumerate(logs):
                     marker = "PERF_CPU_THREADS" if kind == "cpu" else "PERF_GPU_DEVICE"
                     expected = args.cores if kind == "cpu" else rank
                     actual = re.findall(rf"{marker}\s+(\d+)", log.read_text())
                     if actual != [str(expected)]:
                         raise ValueError(f"{log}: expected {marker} {expected}, got {actual}")
+                    if batch_blocks and "ACC_SOURCE_RESIDENT enabled" not in log.read_text():
+                        raise ValueError(f"{log}: requested resident execution tiles were not enabled")
                 if reference is None:
                     reference = outputs[0]
                 groups.append({"iterations": timing(logs, args.iterations), "end_to_end_seconds": elapsed,
@@ -234,6 +279,8 @@ def main():
             samples = [it["seconds"] for group in groups for it in group["iterations"]]
             report["cases"][label] = {"groups": groups, "median_seconds": statistics.median(samples),
                                       "min_seconds": min(samples), "max_seconds": max(samples),
+                                      "logical_nproma": block, "execution_columns": block * batch_blocks if batch_blocks else block,
+                                      "resident_model": bool(batch_blocks),
                                       "columns_per_second": ncol / statistics.median(samples)}
             (root / "results.json").write_text(json.dumps(report, indent=2))
             print(label, report["cases"][label]["median_seconds"], flush=True)
