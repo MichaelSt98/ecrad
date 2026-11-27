@@ -41,6 +41,23 @@ downloads. GPU kernel time totals roughly 0.8 s over ten rank-0 iterations;
 GPU copies roughly 2.5 s, with additional host preparation/runtime overhead.
 Event durations overlap and are not additive exclusive wall-time attribution.
 
+The next staging reduction removes bulk optics downloads at the OpenACC
+Tripleclouds solver boundary and retains region/overlap scratch through the
+block solve. Only cloud masks/solar angles and the host flux bridge remain;
+the LW aerosol-scattering and OpenMP-target fallbacks retain full staging.
+A100 regression passed 76/78 (34201906), with the two unchanged SP SW failures.
+Full-node timing for this change is pending.
+
+A separate CPU-stack sampling capture of the frozen matrix executable is
+`nsys-host-sampling-valid.nsys-rep`/`.sqlite` in the matrix directory (34201826).
+The copied executable needs `LD_LIBRARY_PATH` pointing to the original
+`ecckd-tc-bench-node-gpu/lib` for its unchanged dummy profiling library.
+Leaf samples are dominated by host memory copies (3,636 samples in
+`__c_mcopy8_nt_avx2`) and SW/LW block solver host output packing
+(1,424/679 leaf samples). These sample counts are not exclusive wall times;
+they identify GPU-to-host diagnostic downloads and strided host packing as
+additional important targets. Nested NVTX component attribution is being added.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic

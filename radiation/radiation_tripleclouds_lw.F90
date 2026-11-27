@@ -464,8 +464,17 @@ contains
     call calc_tripleclouds_overlap_acc(nlev,istartcol,iendcol,region_fracs,cloud%overlap_param, &
          &  u_matrix,v_matrix,config%cloud_inhom_decorr_scaling,config%cloud_fraction_threshold, &
          &  config%use_beta_overlap,flux%cloud_cover_lw)
-    !$ACC UPDATE HOST(region_fracs, od_scaling, u_matrix, v_matrix, flux%cloud_cover_lw) ASYNC(1)
-    !$ACC WAIT(1)
+    if (.not. config%do_lw_aerosol_scattering) then
+      ! Retain region/overlap scratch through the complete block solve.
+      ! The host flux bridge still needs the updated scalar cloud cover.
+      !$ACC UPDATE HOST(flux%cloud_cover_lw) ASYNC(1)
+      !$ACC WAIT(1)
+      call solver_tripleclouds_lw_block_acc(nlev,istartcol,iendcol,config,cloud%fraction,od,od_cloud, &
+           & ssa_cloud,g_cloud,planck_hl,emission,albedo,region_fracs,od_scaling,u_matrix,v_matrix,flux)
+    else
+      !$ACC UPDATE HOST(region_fracs, od_scaling, u_matrix, v_matrix, flux%cloud_cover_lw) ASYNC(1)
+      !$ACC WAIT(1)
+    end if
     !$ACC END DATA
 #else
     call calc_region_properties(nlev,nregions,istartcol,iendcol, &
@@ -483,8 +492,6 @@ contains
 
 #if defined(_OPENACC)
     if (.not. config%do_lw_aerosol_scattering) then
-      call solver_tripleclouds_lw_block_acc(nlev,istartcol,iendcol,config,cloud%fraction,od,od_cloud, &
-           & ssa_cloud,g_cloud,planck_hl,emission,albedo,region_fracs,od_scaling,u_matrix,v_matrix,flux)
       if (lhook) call dr_hook('radiation_tripleclouds_lw:solver_tripleclouds_lw',1,hook_handle)
       return
     end if

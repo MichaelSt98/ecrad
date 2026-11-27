@@ -517,9 +517,14 @@ contains
     call calc_tripleclouds_overlap_acc(nlev,istartcol,iendcol,region_fracs,cloud%overlap_param, &
          &  u_matrix,v_matrix,config%cloud_inhom_decorr_scaling,config%cloud_fraction_threshold, &
          &  config%use_beta_overlap,flux%cloud_cover_sw)
-    !$ACC UPDATE HOST(region_fracs, od_scaling, u_matrix, v_matrix, flux%cloud_cover_sw) ASYNC(1)
+    !$ACC UPDATE HOST(flux%cloud_cover_sw) ASYNC(1)
     !$ACC WAIT(1)
+    call solver_tripleclouds_sw_block_acc(nlev,istartcol,iendcol,config,single_level%cos_sza,cloud%fraction, &
+         & od,ssa,g,od_cloud,ssa_cloud,g_cloud,od_scaling,region_fracs,v_matrix, &
+         & albedo_direct,albedo_diffuse,incoming_sw,flux)
     !$ACC END DATA
+    if (lhook) call dr_hook('radiation_tripleclouds_sw:solver_tripleclouds_sw',1,hook_handle)
+    return
 #else
     call calc_region_properties(nlev,nregions,istartcol,iendcol, &
          &  config%i_cloud_pdf_shape == IPdfShapeGamma, &
@@ -534,13 +539,6 @@ contains
          &  cloud_cover=flux%cloud_cover_sw)
 #endif
 
-#ifdef _OPENACC
-    call solver_tripleclouds_sw_block_acc(nlev,istartcol,iendcol,config,single_level%cos_sza,cloud%fraction, &
-         & od,ssa,g,od_cloud,ssa_cloud,g_cloud,od_scaling,region_fracs,v_matrix, &
-         & albedo_direct,albedo_diffuse,incoming_sw,flux)
-    if (lhook) call dr_hook('radiation_tripleclouds_sw:solver_tripleclouds_sw',1,hook_handle)
-    return
-#endif
     ! Main loop over columns
     do jcol = istartcol, iendcol
       ! --------------------------------------------------------

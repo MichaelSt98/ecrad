@@ -618,11 +618,20 @@ contains
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  planck_hl, lw_emission, lw_albedo, flux)
         else if (config%i_solver_lw == ISolverTripleclouds) then
-#if defined(_OPENACC) || defined(OMPGPU)
-          ! Until Tripleclouds is offloaded, explicitly stage its inputs and
-          ! preserve flux fields already computed by other solver stages.
-          !$ACC UPDATE HOST(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
-          !$ACC             planck_hl, lw_emission, lw_albedo) ASYNC(1)
+#if defined(_OPENACC)
+          if (config%do_lw_aerosol_scattering) then
+            ! This fallback still computes clear-region scattering on the host.
+            !$ACC UPDATE HOST(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
+            !$ACC             planck_hl, lw_emission, lw_albedo) ASYNC(1)
+            call cloud%update_host()
+          else
+            ! The block solver needs only the host cloud mask; optics and
+            ! sources are already current on device and must not round-trip.
+            !$ACC UPDATE HOST(cloud%fraction) ASYNC(1)
+          end if
+          call flux%update_host()
+          !$ACC WAIT(1)
+#elif defined(OMPGPU)
           !$OMP TARGET UPDATE FROM(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
           !$OMP                    planck_hl, lw_emission, lw_albedo)
           call cloud%update_host()
@@ -703,9 +712,13 @@ contains
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
                &  incoming_sw, flux)
         else if (config%i_solver_sw == ISolverTripleclouds) then
-#if defined(_OPENACC) || defined(OMPGPU)
-          !$ACC UPDATE HOST(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
-          !$ACC             sw_albedo_direct, sw_albedo_diffuse, incoming_sw, single_level%cos_sza) ASYNC(1)
+#if defined(_OPENACC)
+          ! The block solver consumes device optics. Only the mask and solar
+          ! angle are still inspected by its host dispatch/packing code.
+          !$ACC UPDATE HOST(cloud%fraction,single_level%cos_sza) ASYNC(1)
+          call flux%update_host()
+          !$ACC WAIT(1)
+#elif defined(OMPGPU)
           !$OMP TARGET UPDATE FROM(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
           !$OMP                    sw_albedo_direct, sw_albedo_diffuse, incoming_sw, single_level%cos_sza)
           call cloud%update_host()
