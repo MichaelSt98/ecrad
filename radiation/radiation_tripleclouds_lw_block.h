@@ -88,7 +88,7 @@
     real(jprb), intent(in) :: emission(config%n_g_lw,first:last),albedo(config%n_g_lw,first:last)
     real(jprb), intent(in) :: frac(3,nlev,first:last),scale(2:3,nlev,first:last)
     real(jprb), intent(in) :: u(3,3,nlev+1,first:last),v(3,3,nlev+1,first:last)
-    integer, parameter :: NBatch=1024
+    integer, parameter :: NBatch=2048
     integer :: jb,je,jcol,jlev,jg,jreg,iband,jspec,ng,nspec,i_source_level
     integer :: band(config%n_g_lw),spec(config%n_g_lw)
     integer, allocatable :: top(:)

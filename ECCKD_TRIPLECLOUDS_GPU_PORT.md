@@ -12,10 +12,13 @@ into 128-column solver dispatches. Resident Planck batches are also capped at
 
 ### Next performance target: SP, with coupled-model constraints
 
-Latest adopted SP GPU result: **54.282 ms**, logical NPROMA **32**,
-resident execution tile **1536**, four A100s (LW packing trial 34337651).
+Latest adopted SP GPU configuration: logical NPROMA **32**, internal solver
+bound **2048**, four A100s. Driver tile **1536** gives **49.306 ms**
+(34341603); full-shard execution (requested 8192, **4240 active** columns per
+GPU) gives **45.907 ms** in a ten-pair repeat (34343108).
 Scientific DP/SP validation uses the established regression configuration:
-80/82 with unchanged SP exceptions, resident blocking 42/42 (34337652).
+80/82 with unchanged SP exceptions, resident blocking 42/42 (34341622),
+plus 8 explicit large DP/SP batch-edge runs with zero differences (34343360).
 Saved SP benchmark outputs and DP/SP Meridian outputs are unchanged.
 No fresh CPU timing accompanies this GPU-only trial; the ~38.5 ms 2x target
 from the earlier ~77 ms CPU baseline has not been reached.
@@ -402,6 +405,71 @@ builds on a >4096-column input, including full-shard, exact-2048 and
 2080-column execution tiles, repeated calls and strict saved-output checks.
 Do not treat the small-domain 42-case blocking suite alone as coverage of
 the new internal boundary.
+
+Combined LW packing + internal-2048 trial **34341603**:
+
+| Driver tile, logical NPROMA 32 | Internal 1024 baseline ms | Combined internal 2048 ms | Internal 1024 repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1536 | 54.218 | 49.306 | 54.221 |
+| 2048 | — | 63.319 | — |
+| 3072 | — | 52.194 | — |
+| 4096 | — | 142.686 | — |
+| 8192 requested (4240 active) | 48.105 | 45.075 | 45.515 |
+
+All saved SP fields are identical; fingerprints stable. Tile 1536 establishes
+~9.1% lower elapsed in this bracketed comparison. Full-shard control drift
+precludes claiming the entire early-control/candidate difference as a batch
+speedup; an alternating ten-pair GPU-only repeat is required. Scientific
+standard-flags validation 34341622 passes 80/82 with unchanged SP exceptions
+and blocking 42/42; the explicit large DP/SP batch-edge gate subsequently
+passes in 34343360 (below).
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-combined-batch-34341603-*/`.
+
+Attribution **34341613** (older SW-packing/internal-2048 diagnostic build,
+not a production sample) reproduces frozen SP outputs exactly at all tiles.
+Tile 4096 spends per-rank host-inclusive 45.341 ms LW and 53.256 ms SW in
+`allocate_stage`; tile 8192/active4240 spends 1.603/1.142 ms, and tile 1536
+2.340/1.807 ms. Representative rank-0 CUDA APIs inside these staging ranges
+total only about 0.5 ms at tile 4096. The dominant excess is outside those
+traced CUDA calls, not an observed increase in device kernel duration.
+Do not label the entire range as CUDA allocation time or CPU busy time.
+Reports: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-batch-components-34341613-*/`.
+
+Follow-up attribution separates host cloud-mask construction from the rest
+of staging. An isolated candidate replaces the host logical transpose with
+explicit level/column loops, reading column-contiguous cloud fraction;
+LW topmost-cloud classification is fused into the same pass. The transpose
+is a suspect, not yet a proven cause of the slow power-of-two tiles.
+Source: `/perm/nams/opt/opencode-v2/ecckd-tc-clear-layout-source/`.
+
+Ten-pair alternating full-shard repeat **34343108**, one process group of
+one warm-up plus nine measured iterations per variant/pair:
+baseline/candidate medians **47.529/45.907 ms**; median paired
+candidate/baseline ratio **0.95490**. Candidate is faster in 7/10 pairs;
+substantial variability remains (paired ratios 0.863--1.056). This supports
+a modest benefit here, not the full difference from the earlier 48.105 ms
+control or a universal speedup. Every strict frozen-output check passes.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-full-shard-paired-34343108/`.
+
+Explicit large-batch validation **34343360** completes 8 DP/SP GPU runs
+against immutable same-precision internal-1024 builds, zero differences.
+Input has 4240 columns; tiles 2048/2080/full-shard exercise exact and partial
+tails and non-unit internal starts 2049/4097. Fingerprints are stable.
+Together with 34341622 (80/82, unchanged exceptions; blocking 42/42;
+Meridian saved fields identical), this validates adoption of internal 2048.
+Main solver headers are byte-identical to the validated combined candidate.
+Solver scratch may grow up to 2x; input freshness and per-call ownership
+are unchanged. No new contemporaneous CPU measurement is claimed.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-solver-batch-edges-34343360/`.
+
+Refined host-cloud-flag attribution **34344213** reproduces frozen SP
+outputs exactly. At tile 4096, per-rank LW/SW host-cloud-flag times are
+45.180/50.319 ms; remaining exclusive staging is just 0.597/0.563 ms.
+At full-shard execution the flag phases are 0.990/0.608 ms. The excess
+is therefore in host mask/top construction, not the remaining staging.
+This still does not identify which compiler/CPU memory mechanism causes it;
+the explicit-loop layout candidate remains a separate experiment.
+Reports: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-batch-components-34344213-*/`.
 
 ### Current confirmed DP result: full-node parity reached
 

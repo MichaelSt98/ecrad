@@ -184,7 +184,7 @@
     real(jprb), intent(in) :: scale(2:3,nlev,first:last),frac(3,nlev,first:last),v(3,3,nlev+1,first:last)
     real(jprb), intent(in) :: ad_surface(config%n_g_sw,first:last),a_surface(config%n_g_sw,first:last)
     real(jprb), intent(in) :: incoming(config%n_g_sw,first:last)
-    integer, parameter :: NBatch=1024
+    integer, parameter :: NBatch=2048
     integer :: jb,je,jcol,jlev,jg,jreg,jspec,ng,nspec
     integer :: band(config%n_g_sw),spec(config%n_g_sw)
     logical, allocatable :: clear(:,:)
