@@ -12,6 +12,14 @@ into 128-column solver dispatches. Resident Planck batches are also capped at
 
 ### Next performance target: SP, with coupled-model constraints
 
+Latest adopted SP GPU result: **55.823 ms**, logical NPROMA **32**,
+resident execution tile **1536**, four A100s (packing trial 34327801).
+Scientific DP/SP validation uses the established regression configuration:
+80/82 with unchanged SP exceptions, resident blocking 42/42 (34329678).
+Saved SP benchmark outputs and DP/SP Meridian outputs are unchanged.
+No fresh CPU timing accompanies this GPU-only trial; the ~38.5 ms 2x target
+from the earlier ~77 ms CPU baseline has not been reached.
+
 The parity timings below are **DP**, not SP. SP is the primary target for
 the next optimization phase; DP remains a secondary performance/numerical
 check. A dedicated SP baseline from frozen source `7a21499` is recorded below.
@@ -265,20 +273,48 @@ GPU-only full-node SP, unchanged baseline before/after candidate:
 
 All saved GPU fields match frozen SP outputs exactly and fingerprints are
 stable. About 4.6% lower elapsed at tile 1536; no fresh CPU measurement.
-DP/SP scientific regression validation is pending before adoption.
+DP/SP scientific regression validation 34329678 passed 80/82 with the same
+two accepted SP exceptions, plus 42/42 resident blocking comparisons.
+Saved Meridian DP/SP baseline fields are identical to the scalar-bin
+milestone (34319456). Adopted after this validation; the main-tree block
+header is byte-identical to the isolated validated candidate.
 Source: `/perm/nams/opt/opencode-v2/ecckd-tc-sw-pack-source/`.
 Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-pack-34327801-*/`.
 
-The separate LW source-weighting fusion has not yet passed its full
-validation gate. Its production-flags build failed the exact-equality
+The separate LW source-weighting fusion passed standard regression-flags
+validation 34330301 (80/82 with unchanged SP exceptions, blocking 42/42,
+Meridian saved DP/SP fields identical). Its production-flags build failed the exact-equality
 resident-optics tests in both precisions (34324224/34326730), in addition
 to the two known SP science exceptions. Diagnostic maxima LW/SW/SSA:
 DP 4.97e-14/2.84e-14/2.22e-16; SP 2.67e-5/1.53e-5/1.79e-7; solar zero.
 The failing gas-only test does not link the modified LW solver, and compares
 host-prepared versus device-prepared temperatures. Investigate the build
 configuration rather than accepting new failures or relaxing thresholds.
-Standard regression-flags validation is being run separately; a pass there
-would not erase the additional production-flags test result.
+The standard regression-flags pass does not erase the additional
+production-flags test result. The fusion remains unadopted.
+
+LW fusion performance trial **34329206**, unchanged SP GPU controls bracket
+the isolated candidate:
+
+| Logical NPROMA 32 tile | Baseline ms | LW fusion ms | Baseline repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1024 | 65.826 | 65.761 | 65.771 |
+| 1536 | 58.608 | 58.440 | 58.743 |
+
+Frozen saved GPU outputs are identical and fingerprints stable. The
+sub-percent difference does not establish a robust material speedup.
+Do not mix it into the independently faster packing candidate yet.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-lw-fusion-34329206-*/`.
+
+Next isolated experiment, source
+`/perm/nams/opt/opencode-v2/ecckd-tc-sw-optics-fusion-source/`: share SW layer
+optics arithmetic in a sequential device helper, optionally evaluate it
+within upward adding, and omit the full `rd` scratch array in production.
+The original intermediate-output interface remains available when `rd`
+is supplied. `rd` becomes lane-local; `r/t/td/tt` remain full profiles for
+the reverse sweep. Extended independent-reference unit tests cover both
+paths, delta scaling on/off, nighttime and non-unit/partial columns.
+This is an unvalidated experiment, not an adopted performance result.
 
 ### Current confirmed DP result: full-node parity reached
 

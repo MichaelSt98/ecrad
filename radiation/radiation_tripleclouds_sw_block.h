@@ -334,35 +334,57 @@
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("tc/sw/output_pack")
       ! The opt-in caller owns mapped flux fields; otherwise pack on the host.
-      !$acc parallel loop gang default(present) if(do_device_flux)
-      do jcol=jb,je
-        flux%sw_up(jcol,:)=broad(1,:,jcol)
-        flux%sw_dn(jcol,:)=broad(2,:,jcol)
-        if (associated(flux%sw_dn_direct)) flux%sw_dn_direct(jcol,:)=broad(3,:,jcol)
-        flux%sw_up_toa_g(:,jcol)=toa(1,:,jcol)
-        flux%sw_dn_toa_g(:,jcol)=toa(2,:,jcol)
-        flux%sw_dn_diffuse_surf_g(:,jcol)=surf(1,:,jcol)
-        flux%sw_dn_direct_surf_g(:,jcol)=surf(2,:,jcol)
-        if (config%do_clear) then
-          flux%sw_up_clear(jcol,:)=broad(4,:,jcol)
-          flux%sw_dn_clear(jcol,:)=broad(5,:,jcol)
-          if (associated(flux%sw_dn_direct_clear)) flux%sw_dn_direct_clear(jcol,:)=broad(6,:,jcol)
-          flux%sw_up_toa_clear_g(:,jcol)=toa(3,:,jcol)
-          flux%sw_dn_diffuse_surf_clear_g(:,jcol)=surf(3,:,jcol)
-          flux%sw_dn_direct_surf_clear_g(:,jcol)=surf(4,:,jcol)
-        end if
-        if (do_spectral) then
-          flux%sw_up_band(:,jcol,:)=spectral(1,:,:,jcol)
-          flux%sw_dn_band(:,jcol,:)=spectral(2,:,:,jcol)
-          if (associated(flux%sw_dn_direct_band)) flux%sw_dn_direct_band(:,jcol,:)=spectral(3,:,:,jcol)
+      ! Match each destination's contiguous dimensions, rather than assigning
+      ! a gang to a column and vectorizing sections with strided output stores.
+      !$acc parallel loop gang vector collapse(2) default(present) if(do_device_flux)
+      do jlev=1,nlev+1
+        do jcol=jb,je
+          flux%sw_up(jcol,jlev)=broad(1,jlev,jcol)
+          flux%sw_dn(jcol,jlev)=broad(2,jlev,jcol)
+          if (associated(flux%sw_dn_direct)) flux%sw_dn_direct(jcol,jlev)=broad(3,jlev,jcol)
           if (config%do_clear) then
-            flux%sw_up_clear_band(:,jcol,:)=spectral(4,:,:,jcol)
-            flux%sw_dn_clear_band(:,jcol,:)=spectral(5,:,:,jcol)
-            if (associated(flux%sw_dn_direct_clear_band)) flux%sw_dn_direct_clear_band(:,jcol,:)=spectral(6,:,:,jcol)
+            flux%sw_up_clear(jcol,jlev)=broad(4,jlev,jcol)
+            flux%sw_dn_clear(jcol,jlev)=broad(5,jlev,jcol)
+            if (associated(flux%sw_dn_direct_clear)) flux%sw_dn_direct_clear(jcol,jlev)=broad(6,jlev,jcol)
           end if
-        end if
+        end do
       end do
       !$acc end parallel loop
+      !$acc parallel loop gang vector collapse(2) default(present) if(do_device_flux)
+      do jcol=jb,je
+        do jg=1,ng
+          flux%sw_up_toa_g(jg,jcol)=toa(1,jg,jcol)
+          flux%sw_dn_toa_g(jg,jcol)=toa(2,jg,jcol)
+          flux%sw_dn_diffuse_surf_g(jg,jcol)=surf(1,jg,jcol)
+          flux%sw_dn_direct_surf_g(jg,jcol)=surf(2,jg,jcol)
+          if (config%do_clear) then
+            flux%sw_up_toa_clear_g(jg,jcol)=toa(3,jg,jcol)
+            flux%sw_dn_diffuse_surf_clear_g(jg,jcol)=surf(3,jg,jcol)
+            flux%sw_dn_direct_surf_clear_g(jg,jcol)=surf(4,jg,jcol)
+          end if
+        end do
+      end do
+      !$acc end parallel loop
+      if (do_spectral) then
+        !$acc parallel loop gang vector collapse(3) default(present) if(do_device_flux)
+        do jlev=1,nlev+1
+          do jcol=jb,je
+            do jspec=1,nspec
+              flux%sw_up_band(jspec,jcol,jlev)=spectral(1,jspec,jlev,jcol)
+              flux%sw_dn_band(jspec,jcol,jlev)=spectral(2,jspec,jlev,jcol)
+              if (associated(flux%sw_dn_direct_band)) &
+                   & flux%sw_dn_direct_band(jspec,jcol,jlev)=spectral(3,jspec,jlev,jcol)
+              if (config%do_clear) then
+                flux%sw_up_clear_band(jspec,jcol,jlev)=spectral(4,jspec,jlev,jcol)
+                flux%sw_dn_clear_band(jspec,jcol,jlev)=spectral(5,jspec,jlev,jcol)
+                if (associated(flux%sw_dn_direct_clear_band)) &
+                     & flux%sw_dn_direct_clear_band(jspec,jcol,jlev)=spectral(6,jspec,jlev,jcol)
+              end if
+            end do
+          end do
+        end do
+        !$acc end parallel loop
+      end if
       ECRAD_PROFILE_END
       !$acc end data
       ECRAD_PROFILE_START("tc/sw/release")
