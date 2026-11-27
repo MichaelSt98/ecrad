@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Full-node DP ecCKD/Tripleclouds benchmark; independent processes per GPU.
+
+Run inside an exclusive allocation exposing every physical core and four GPUs.
+The benchmark-instrumented driver synchronizes GPU processes before each
+iteration. NPROMA is 8/32 for CPU and 32/1024 for GPU. Input sharding avoids
+the blocked driver's ignored column-subset settings.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import tempfile
+import time
+
+import netCDF4
+import numpy as np
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def physical_cores():
+    cores = {}
+    for cpu in sorted(os.sched_getaffinity(0)):
+        root = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
+        key = (
+            (root / "physical_package_id").read_text().strip(),
+            (root / "core_id").read_text().strip(),
+        )
+        cores.setdefault(key, cpu)
+    return list(cores.values())
+
+
+def shard_input(source, root, count):
+    paths = []
+    with netCDF4.Dataset(source) as src:
+        ncol = len(src.dimensions["column"])
+        boundaries = np.linspace(0, ncol, count + 1, dtype=int)
+        for rank, (start, stop) in enumerate(zip(boundaries[:-1], boundaries[1:])):
+            path = root / f"input-gpu-{rank}.nc"
+            with netCDF4.Dataset(path, "w") as dst:
+                dst.setncatts(src.__dict__)
+                for name, dim in src.dimensions.items():
+                    dst.createDimension(name, int(stop - start) if name == "column" else len(dim))
+                for name, var in src.variables.items():
+                    attrs = dict(var.__dict__)
+                    kwargs = {}
+                    if "_FillValue" in attrs:
+                        kwargs["fill_value"] = attrs.pop("_FillValue")
+                    target = dst.createVariable(name, var.dtype, var.dimensions, **kwargs)
+                    target.setncatts(attrs)
+                    selection = tuple(slice(int(start), int(stop)) if d == "column" else slice(None)
+                                      for d in var.dimensions)
+                    target[...] = var[selection] if var.dimensions else var[...]
+            paths.append(path)
+    return paths, ncol
+
+
+def configure(template, output, block, iterations):
+    text = Path(template).read_text()
+    for name, value in [("nblocksize", block), ("nrepeat", iterations), ("nwarmup", 1)]:
+        text, count = re.subn(rf"(?mi)^(\s*{name}\s*=\s*)[^,\n]+", rf"\g<1>{value}", text)
+        if count != 1:
+            raise ValueError(f"Expected exactly one {name} setting")
+    output.write_text(text)
+
+
+def compare(reference, candidates):
+    reports = {}
+    with netCDF4.Dataset(reference) as ref:
+        datasets = [netCDF4.Dataset(p) for p in candidates]
+        try:
+            if any(set(d.variables) != set(ref.variables) for d in datasets):
+                raise ValueError("Output variable names differ")
+            for name, var in ref.variables.items():
+                if not np.issubdtype(var.dtype, np.number):
+                    continue
+                expected = np.ma.asarray(var[:])
+                values = [np.ma.asarray(d[name][:]) for d in datasets]
+                if "column" in var.dimensions:
+                    actual = np.ma.concatenate(values, axis=var.dimensions.index("column"))
+                else:
+                    actual = values[0]
+                    if any(not np.ma.allequal(actual, value) for value in values[1:]):
+                        raise ValueError(f"{name}: replicated output differs between ranks")
+                if expected.shape != actual.shape or not np.array_equal(
+                    np.ma.getmaskarray(expected), np.ma.getmaskarray(actual)
+                ):
+                    raise ValueError(f"{name}: shape or mask differs")
+                if not np.all(np.isfinite(actual.compressed())):
+                    raise ValueError(f"{name}: non-finite output")
+                error = np.ma.asarray(np.ma.abs(expected.astype("f8") - actual.astype("f8")))
+                maximum = float(error.max()) if error.count() else 0.0
+                # Additional DP benchmark gates, not changes to CTest thresholds.
+                limit = 1.0e-7 if "derivative" in name else 1.0e-5 if "flux" in name else 0.0
+                reports[name] = maximum
+                if maximum > limit:
+                    raise ValueError(f"{name}: {maximum} exceeds benchmark limit {limit}")
+        finally:
+            for dataset in datasets:
+                dataset.close()
+    return reports
+
+
+def run_group(binary, config, inputs, outputs, logs, barrier, gpu_cores, threads):
+    processes, streams = [], []
+    started = time.monotonic()
+    try:
+        for rank, (input_path, output, log) in enumerate(zip(inputs, outputs, logs)):
+            env = dict(os.environ, OMP_NUM_THREADS=str(threads), OMP_DYNAMIC="FALSE",
+                       OMP_PLACES="cores", OMP_PROC_BIND="spread")
+            for key in ["ECRAD_BENCHMARK_BARRIER_DIR", "ECRAD_BENCHMARK_RANK", "ECRAD_BENCHMARK_SIZE"]:
+                env.pop(key, None)
+            affinity = None
+            if gpu_cores:
+                env.update(ACC_DEVICE_TYPE="nvidia", ACC_DEVICE_NUM=str(rank),
+                           ECRAD_BENCHMARK_BARRIER_DIR=str(barrier),
+                           ECRAD_BENCHMARK_RANK=str(rank), ECRAD_BENCHMARK_SIZE=str(len(inputs)))
+                cpu = gpu_cores[rank]
+                affinity = lambda cpu=cpu: os.sched_setaffinity(0, {cpu})
+            stream = open(log, "w")
+            streams.append(stream)
+            processes.append(subprocess.Popen([str(binary), str(config), str(input_path), str(output)],
+                                              env=env, stdout=stream, stderr=subprocess.STDOUT,
+                                              preexec_fn=affinity))
+        results = [p.wait(timeout=1800) for p in processes]
+        if any(results):
+            raise RuntimeError(f"Driver failed: {results}; inspect {logs}")
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        for stream in streams:
+            stream.close()
+    return time.monotonic() - started
+
+
+def timing(logs, iterations):
+    ranks = []
+    for log in logs:
+        rows = {}
+        for it, start, end, rate in re.findall(
+            r"PERF_BOUNDS\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", log.read_text()
+        ):
+            rows[int(it)] = tuple(map(int, (start, end, rate)))
+        if set(rows) != set(range(1, iterations + 1)):
+            raise ValueError(f"{log}: missing synchronized benchmark bounds")
+        ranks.append(rows)
+    result = []
+    for it in range(2, iterations + 1):  # First iteration is warm-up.
+        rates = {rank[it][2] for rank in ranks}
+        if len(rates) != 1:
+            raise ValueError("Incompatible benchmark clock rates")
+        rate = rates.pop()
+        result.append({
+            "seconds": (max(rank[it][1] for rank in ranks) - min(rank[it][0] for rank in ranks)) / rate,
+            "start_skew_seconds": (max(rank[it][0] for rank in ranks) - min(rank[it][0] for rank in ranks)) / rate,
+        })
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ["cpu", "gpu", "config", "input", "output"]:
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--process-repeats", type=int, default=5)
+    parser.add_argument("--iterations", type=int, default=10)
+    parser.add_argument("--cores", type=int, default=128)
+    parser.add_argument("--gpus", type=int, default=4)
+    args = parser.parse_args()
+    root = args.output.resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    cores = physical_cores()
+    if len(cores) != args.cores:
+        raise ValueError(f"Expected full-node visibility of {args.cores} physical cores, got {len(cores)}")
+    if args.iterations < 2 or args.process_repeats < 1:
+        raise ValueError("Need warm-up plus measurements and at least one process group")
+    gpu_cores = [cores[i * len(cores) // args.gpus] for i in range(args.gpus)]
+    shards, ncol = shard_input(args.input, root, args.gpus)
+    compare(args.input, shards)
+    report = {
+        "input_sha256": sha256(args.input), "columns": ncol, "physical_cores": cores,
+        "gpu_host_cores": gpu_cores, "cpu_sha256": sha256(args.cpu), "gpu_sha256": sha256(args.gpu),
+        "shard_sha256": [sha256(p) for p in shards], "cases": {},
+        "source_revision": subprocess.check_output(
+            ["git", "-C", str(Path(__file__).resolve().parents[1]), "rev-parse", "HEAD"], text=True
+        ).strip(),
+        "source_status": subprocess.check_output(
+            ["git", "-C", str(Path(__file__).resolve().parents[1]), "status", "--short"], text=True
+        ),
+    }
+    (root / "results.json").write_text(json.dumps(report, indent=2))
+    reference = None
+    for kind, blocks in [("cpu", [8, 32]), ("gpu", [32, 1024])]:
+        for block in blocks:
+            label = f"{kind}-nproma-{block}"
+            config = root / f"{label}.nam"
+            configure(args.config, config, block, args.iterations)
+            groups = []
+            for rep in range(args.process_repeats):
+                inputs = [args.input] if kind == "cpu" else shards
+                outputs = [root / f"{label}-p{rep}-r{r}.nc" for r in range(len(inputs))]
+                logs = [root / f"{label}-p{rep}-r{r}.log" for r in range(len(inputs))]
+                # Node-local files avoid shared-filesystem barrier cache delays.
+                with tempfile.TemporaryDirectory(prefix="ecrad-barrier-", dir=os.environ.get("TMPDIR")) as barrier:
+                    elapsed = run_group(args.cpu if kind == "cpu" else args.gpu, config, inputs,
+                                        outputs, logs, barrier, gpu_cores if kind == "gpu" else None,
+                                        args.cores if kind == "cpu" else 1)
+                for rank, log in enumerate(logs):
+                    marker = "PERF_CPU_THREADS" if kind == "cpu" else "PERF_GPU_DEVICE"
+                    expected = args.cores if kind == "cpu" else rank
+                    actual = re.findall(rf"{marker}\s+(\d+)", log.read_text())
+                    if actual != [str(expected)]:
+                        raise ValueError(f"{log}: expected {marker} {expected}, got {actual}")
+                if reference is None:
+                    reference = outputs[0]
+                groups.append({"iterations": timing(logs, args.iterations), "end_to_end_seconds": elapsed,
+                               "max_abs_errors": compare(reference, outputs)})
+            samples = [it["seconds"] for group in groups for it in group["iterations"]]
+            report["cases"][label] = {"groups": groups, "median_seconds": statistics.median(samples),
+                                      "min_seconds": min(samples), "max_seconds": max(samples),
+                                      "columns_per_second": ncol / statistics.median(samples)}
+            (root / "results.json").write_text(json.dumps(report, indent=2))
+            print(label, report["cases"][label]["median_seconds"], flush=True)
+    report["cpu_sha256_after"] = sha256(args.cpu)
+    report["gpu_sha256_after"] = sha256(args.gpu)
+    if report["cpu_sha256_after"] != report["cpu_sha256"] or report["gpu_sha256_after"] != report["gpu_sha256"]:
+        raise ValueError("Executable changed during benchmark")
+    (root / "results.json").write_text(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()

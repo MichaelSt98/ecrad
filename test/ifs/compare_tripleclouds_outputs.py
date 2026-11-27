@@ -24,7 +24,7 @@ def compare(reference, candidate):
                 np.ma.getmaskarray(x), np.ma.getmaskarray(y)
             ):
                 raise ValueError(f"{name}: output shapes or masks differ")
-            delta = np.ma.abs(x.astype(np.float64) - y.astype(np.float64))
+            delta = np.ma.asarray(np.ma.abs(x.astype(np.float64) - y.astype(np.float64)))
             finite = bool(np.all(np.isfinite(y.compressed())))
             report[name] = {
                 "max_abs_difference": float(delta.max()) if delta.count() else None,

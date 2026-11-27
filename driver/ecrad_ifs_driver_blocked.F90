@@ -72,11 +72,18 @@ program ecrad_ifs_driver
   use easy_netcdf
 #ifdef ECRAD_BENCHMARK
   use iso_fortran_env, only : int64
+#ifdef _OPENACC
+  use openacc, only : acc_on_device,acc_device_host,acc_get_device_num,acc_get_device_type
+#endif
+#ifndef NO_OPENMP
+  use omp_lib, only : omp_get_num_threads
+#endif
 #endif
 
   implicit none
 #ifdef ECRAD_BENCHMARK
   integer(int64) :: benchmark_count(2), benchmark_rate
+  integer :: benchmark_execution
 #endif
 
 #include "radiation_scheme.intfb.h"
@@ -393,12 +400,34 @@ program ecrad_ifs_driver
 
   ! Option of repeating calculation multiple time for more accurate
   ! profiling
+#ifdef ECRAD_BENCHMARK
+#ifdef _OPENACC
+  !$ACC SERIAL COPYOUT(benchmark_execution)
+  benchmark_execution=0
+  if (acc_on_device(acc_device_host)) benchmark_execution=1
+  !$ACC END SERIAL
+  if (benchmark_execution /= 0) error stop 'GPU benchmark requires device execution'
+  write(nulout,'(a,i0)') 'PERF_GPU_DEVICE ',acc_get_device_num(acc_get_device_type())
+#else
+  benchmark_execution=1
+#ifndef NO_OPENMP
+  !$OMP PARALLEL
+  !$OMP SINGLE
+  benchmark_execution=omp_get_num_threads()
+  !$OMP END SINGLE
+  !$OMP END PARALLEL
+#endif
+  write(nulout,'(a,i0)') 'PERF_CPU_THREADS ',benchmark_execution
+#endif
+#endif
 #ifndef NO_OPENMP
   tstart = omp_get_wtime()
 #endif
   do jrepeat = 1,driver_config%nrepeat
 #ifdef ECRAD_BENCHMARK
-    call system_clock(benchmark_count(1), benchmark_rate)
+    !$ACC WAIT
+    call benchmark_barrier(jrepeat)
+    call benchmark_clock(benchmark_count(1), benchmark_rate)
 #endif
 
 !    if (driver_config%do_parallel) then
@@ -481,9 +510,11 @@ program ecrad_ifs_driver
 !    end if
 
 #ifdef ECRAD_BENCHMARK
-    call system_clock(benchmark_count(2))
+    !$ACC WAIT
+    call benchmark_clock(benchmark_count(2))
     write(nulout,'(a,i0,1x,f16.9)') 'PERF_ITER ', jrepeat, &
          & real(benchmark_count(2)-benchmark_count(1),jprd)/real(benchmark_rate,jprd)
+    write(nulout,'(a,i0,3(1x,i0))') 'PERF_BOUNDS ', jrepeat, benchmark_count, benchmark_rate
 #endif
   end do
 
@@ -561,4 +592,83 @@ program ecrad_ifs_driver
   call mpl_end(ldmeminfo=.false.)
 #endif
 
+#ifdef ECRAD_BENCHMARK
+contains
+  ! A shared node-wide clock is required for cross-process makespans.
+  ! Fortran SYSTEM_CLOCK need not have the same epoch in separate processes.
+  subroutine benchmark_clock(count,rate)
+    use iso_c_binding, only : c_int,c_long
+    implicit none
+    integer(int64), intent(out) :: count
+    integer(int64), optional, intent(out) :: rate
+    type, bind(c) :: timespec_type
+      integer(c_long) :: seconds,nanoseconds
+    end type timespec_type
+    type(timespec_type) :: timestamp
+    integer(c_int) :: status
+    interface
+      function benchmark_clock_gettime(clock_id,timestamp) bind(c,name='clock_gettime') result(status)
+        import c_int,timespec_type
+        integer(c_int), value :: clock_id
+        type(timespec_type), intent(out) :: timestamp
+        integer(c_int) :: status
+      end function benchmark_clock_gettime
+    end interface
+    ! CLOCK_MONOTONIC is 1 on the Linux benchmark platform.
+    status=benchmark_clock_gettime(1_c_int,timestamp)
+    if (status /= 0) error stop 'benchmark monotonic clock failed'
+    count=int(timestamp%seconds,int64)*1000000000_int64+int(timestamp%nanoseconds,int64)
+    if (present(rate)) rate=1000000000_int64
+  end subroutine benchmark_clock
+
+  ! Optional, benchmark-only synchronization of independent GPU processes.
+  ! The launcher creates a fresh node-local directory for every process group.
+  ! File polling and setup are outside the timed radiation interval.
+  subroutine benchmark_barrier(iteration)
+    use iso_c_binding, only : c_int
+    implicit none
+    integer, intent(in) :: iteration
+    character(len=4096) :: directory,path
+    character(len=32) :: rank_str,size_str
+    integer :: status,rank,nrank,jrank,unit
+    integer(int64) :: start,now,rate
+    integer(c_int) :: sleep_status
+    logical :: ready,exists
+    interface
+      function benchmark_usleep(microseconds) bind(c,name='usleep') result(result)
+        import c_int
+        integer(c_int), value :: microseconds
+        integer(c_int) :: result
+      end function benchmark_usleep
+    end interface
+    call get_environment_variable('ECRAD_BENCHMARK_BARRIER_DIR',directory,status=status)
+    if (status /= 0 .or. len_trim(directory) == 0) return
+    call get_environment_variable('ECRAD_BENCHMARK_RANK',rank_str,status=status)
+    if (status /= 0) error stop 'benchmark rank missing'
+    read(rank_str,*,iostat=status) rank
+    if (status /= 0) error stop 'invalid benchmark rank'
+    call get_environment_variable('ECRAD_BENCHMARK_SIZE',size_str,status=status)
+    if (status /= 0) error stop 'benchmark size missing'
+    read(size_str,*,iostat=status) nrank
+    if (status /= 0) error stop 'invalid benchmark size'
+    if (nrank < 1 .or. rank < 0 .or. rank >= nrank) error stop 'invalid benchmark process group'
+    write(path,'(a,a,i0,a,i0)') trim(directory),'/iter-',iteration,'-rank-',rank
+    open(newunit=unit,file=trim(path),status='new',action='write',iostat=status)
+    if (status /= 0) error stop 'benchmark barrier path must be fresh and writable'
+    close(unit)
+    call benchmark_clock(start,rate)
+    do
+      ready=.true.
+      do jrank=0,nrank-1
+        write(path,'(a,a,i0,a,i0)') trim(directory),'/iter-',iteration,'-rank-',jrank
+        inquire(file=trim(path),exist=exists)
+        ready=ready.and.exists
+      end do
+      if (ready) exit
+      call benchmark_clock(now)
+      if (real(now-start,jprd)/real(rate,jprd) > 300.0_jprd) error stop 'benchmark barrier timeout'
+      sleep_status=benchmark_usleep(100_c_int)
+    end do
+  end subroutine benchmark_barrier
+#endif
 end program ecrad_ifs_driver

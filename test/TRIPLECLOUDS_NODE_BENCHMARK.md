@@ -1,0 +1,75 @@
+# Full-node ecCKD/Tripleclouds benchmark
+
+This is a **full-node** comparison: 128 physical CPU cores versus four A100s,
+processing the same 16,960-column DP input. CPU NPROMA is **8/32**, GPU NPROMA
+is **32/1024**. Both solver device batches are capped at 1024 columns.
+
+Build the blocked driver with NVHPC 24.5 Release and
+`ECRAD_Fortran_FLAGS="-O3 -Mrecursive -DECRAD_BENCHMARK"`:
+
+- CPU: `ECRAD_ENABLE_GPU=OFF`, `ECRAD_ENABLE_ACC=OFF`, `ENABLE_OMP=ON`.
+- GPU: `ECRAD_ENABLE_GPU=ON`, `ECRAD_ENABLE_ACC=ON`, `ENABLE_OMP=OFF`,
+  `ECRAD_ENABLE_NVHPC_INLINE_LIBRARY=ON`; add `-gpu=cc80` to the flags.
+- Use compiler-compatible NetCDF Fortran, standalone FIAT replacements
+  (`ENABLE_FIAT=OFF`), and `ENABLE_BITIDENTITY_TESTING=ON`.
+
+Use the benchmark namelist recorded in `ECCKD_TRIPLECLOUDS_GPU_PORT.md`:
+ecCKD/Tripleclouds, general cloud/aerosol optics, spectral diagnostics and LW
+derivatives. The runner only overrides NPROMA, warm-up and repetitions.
+
+Within an **exclusive node** allocation exposing all physical CPU cores and
+four GPUs, load NVHPC/NetCDF and run with Python containing NumPy/netCDF4:
+
+```sh
+ulimit -s unlimited
+export OMP_STACKSIZE=256M MP_STACK_SIZE=256M
+python test/benchmark_tripleclouds_node.py \
+  --cpu CPU_BUILD/bin/ecrad_ifs_blocked_dp \
+  --gpu GPU_BUILD/bin/ecrad_ifs_blocked_dp \
+  --config CONFIG.nam --input INPUT.nc --output NEW_RESULT_DIRECTORY
+```
+
+All paths should be absolute. The output directory must not already exist.
+On this platform the Slurm allocation requests one node, one task, 128 CPUs,
+`--hint=nomultithread`, four GPUs and `--exclusive`. Record `lscpu`,
+`nvidia-smi`, `nvidia-smi topo -m` and the allocation's CPU affinity.
+
+## Method and checks
+
+- Five process groups per case; ten iterations each, excluding iteration one
+  as warm-up: **45 measured node iterations per case**.
+- One OpenMP CPU process uses every physical core with `OMP_PLACES=cores`,
+  `OMP_PROC_BIND=spread`, and dynamic threading disabled.
+- Four independent GPU processes use disjoint contiguous input quarters and
+  separate GPUs. Each has one host thread, pinned to a distinct physical core.
+  The manifest records the actual core IDs. Inspect the topology log before
+  assuming the automatic spread is GPU/NUMA-optimal.
+- Input sharding is verified by reconstruction. This avoids relying on the
+  blocked driver's column-subset options, which do not restrict its main loop.
+- GPU processes synchronize before **every** iteration, outside its timer.
+  Barrier files use the node-local job `TMPDIR`; never reuse a barrier directory.
+- The timer uses POSIX `CLOCK_MONOTONIC`, explicitly waits for OpenACC work,
+  and surrounds the blocked radiation loop including per-block transfers.
+  Fortran `SYSTEM_CLOCK` does not guarantee a common epoch across processes.
+- Node makespan is **latest completion minus earliest start**, not the mean of
+  GPU process times. Start skew is recorded. Setup and I/O are excluded from
+  this metric but included in the separate process-group end-to-end time.
+- The driver reports actual CPU team size and device-execution/device-ID probes.
+  The runner rejects missing cores, incorrect CPU team size or GPU assignment.
+- Reconstructed GPU outputs and CPU NPROMA=32 outputs are compared with the first
+  CPU NPROMA=8 output. Additional DP benchmark gates reject non-finite values,
+  flux errors above `1e-5 W/m²` and derivative errors above `1e-7`. These
+  supplement, rather than replace or relax, the existing CTest thresholds.
+- Executable/input hashes, source revision/status, individual timings, numerical
+  errors and summaries are saved in `results.json`. Keep the executables fixed
+  for the entire job; mismatched before/after hashes invalidate it.
+
+Local harness tests:
+
+```sh
+python -m unittest discover -s test -p test_benchmark_tripleclouds_node.py -v
+```
+
+This separate-process GPU benchmark does **not** validate simultaneous calls
+on shared GPU objects from host threads. CPU OpenMP, GPU numerical regression,
+partial-block checks and the known SP exceptions must still be reported.
