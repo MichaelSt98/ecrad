@@ -22,8 +22,38 @@ module radiation_regions
 
   public :: calc_region_properties
   public :: calc_tripleclouds_regions_acc
+  public :: calc_tripleclouds_cloud_flags_acc
 
 contains
+
+  ! Match the solver's historical fraction <= 0 mask, not the region-PDF
+  ! threshold. Inputs and outputs are already mapped; queue 1 owns the work.
+  ! Top/bottom interfaces are clear sentinels. An all-clear column has its
+  ! cloud top at nlev+1. Optional top is needed only by the LW solver.
+  subroutine calc_tripleclouds_cloud_flags_acc(nlev,first,last,fraction,clear,top)
+    use parkind1, only : jprb
+    implicit none
+    integer, intent(in) :: nlev,first,last
+    real(jprb), intent(in) :: fraction(:,:)
+    logical, intent(out) :: clear(0:nlev+1,first:last)
+    integer, optional, intent(out) :: top(first:last)
+    integer :: jcol,jlev,itop
+    logical :: do_top
+    do_top=present(top)
+    !$acc parallel loop gang vector default(present) private(jlev,itop) async(1)
+    do jcol=first,last
+      clear(0,jcol)=.true.
+      clear(nlev+1,jcol)=.true.
+      itop=nlev+1
+      !$acc loop seq
+      do jlev=nlev,1,-1
+        clear(jlev,jcol)=fraction(jcol,jlev) <= 0.0_jprb
+        if (.not. clear(jlev,jcol)) itop=jlev
+      end do
+      if (do_top) top(jcol)=itop
+    end do
+    !$acc end parallel loop
+  end subroutine calc_tripleclouds_cloud_flags_acc
 
   ! Device variant for the three-region Tripleclouds representation.
   ! Arrays are already present on the accelerator.

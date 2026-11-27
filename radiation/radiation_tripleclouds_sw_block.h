@@ -172,6 +172,7 @@
     use parkind1, only : jprb
     use radiation_config, only : config_type
     use radiation_flux, only : flux_type
+    use radiation_regions, only : calc_tripleclouds_cloud_flags_acc
     implicit none
     integer, intent(in) :: nlev,first,last
     type(config_type), intent(in) :: config
@@ -200,24 +201,29 @@
     spec=config%i_spec_from_reordered_g_sw
     do_delta=config%do_sw_delta_scaling_with_gases
     do_spectral=config%do_save_spectral_flux
+    ! The wrapper normally owns the mapped fraction; plain host callers
+    ! receive an ordinary per-call copy, never a persistent input cache.
+    !$acc data copyin(fraction)
     do jb=first,last,NBatch
       ECRAD_PROFILE_START("tc/sw/allocate_stage")
       je=min(last,jb+NBatch-1)
       allocate(clear(0:nlev+1,jb:je))
       allocate(sun_mu(jb:je))
       sun_mu=mu(jb:je)
-      clear=.true.
-      clear(1:nlev,:)=transpose(fraction(jb:je,1:nlev) <= 0.0_jprb)
       allocate(r(ng,4,nlev,jb:je),t(ng,4,nlev,jb:je),rd(ng,4,nlev,jb:je))
       allocate(td(ng,4,nlev,jb:je),tt(ng,4,nlev,jb:je))
       allocate(a(ng,4,nlev+1,jb:je),ad(ng,4,nlev+1,jb:je))
       allocate(up(ng,4,nlev+1,jb:je),dn(ng,4,nlev+1,jb:je),direct(ng,4,nlev+1,jb:je))
       allocate(broad(6,nlev+1,jb:je),spectral(6,nspec,nlev+1,jb:je))
       allocate(surf(4,ng,jb:je),toa(3,ng,jb:je))
-      !$acc data copyin(band,spec,clear,sun_mu,od(:,:,jb:je),ssa(:,:,jb:je),g(:,:,jb:je), &
+      !$acc data copyin(band,spec,sun_mu,od(:,:,jb:je),ssa(:,:,jb:je),g(:,:,jb:je), &
       !$acc oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je),scale(:,:,jb:je),frac(:,:,jb:je),v(:,:,:,jb:je), &
       !$acc ad_surface(:,jb:je),a_surface(:,jb:je),incoming(:,jb:je)) &
-      !$acc create(r,t,rd,td,tt,a,ad,up,dn,direct,broad,spectral,surf,toa)
+      !$acc create(clear,r,t,rd,td,tt,a,ad,up,dn,direct,broad,spectral,surf,toa)
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/sw/device_cloud_flags")
+      call calc_tripleclouds_cloud_flags_acc(nlev,jb,je,fraction,clear)
+      !$acc wait(1)
       ECRAD_PROFILE_END
       call tripleclouds_block_sw_acc(ng,config%n_bands_sw,nlev,jb,je,band,sun_mu,clear, &
            & od(:,:,jb:je),ssa(:,:,jb:je),g(:,:,jb:je),oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je), &
@@ -391,4 +397,5 @@
       deallocate(clear,sun_mu,r,t,rd,td,tt,a,ad,up,dn,direct,broad,spectral,surf,toa)
       ECRAD_PROFILE_END
     end do
+    !$acc end data
   end subroutine solver_tripleclouds_sw_block_acc

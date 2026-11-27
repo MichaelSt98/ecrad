@@ -12,16 +12,26 @@ into 128-column solver dispatches. Resident Planck batches are also capped at
 
 ### Next performance target: SP, with coupled-model constraints
 
-Latest adopted SP GPU configuration: logical NPROMA **32**, internal solver
-bound **2048**, four A100s. Driver tile **1536** gives **49.306 ms**
-(34341603); full-shard execution (requested 8192, **4240 active** columns per
-GPU) gives **45.907 ms** in a ten-pair repeat (34343108).
+Latest adopted GPU configuration: logical NPROMA **32**, internal solver
+bound **2048**, device cloud flags, four A100s. Fresh CPU/GPU milestone
+**34350429** gives **1.707x SP** and **1.799x DP** at full-shard execution
+(requested tile 8192, **4240 active** columns per GPU):
+
+| Precision | CPU NPROMA 8 ms | CPU NPROMA 32 ms | GPU tile 1536 ms | GPU full-shard ms |
+| --- | ---: | ---: | ---: | ---: |
+| SP | 77.177 | 97.718 | 47.625 | 45.224 |
+| DP | 106.538 | 143.020 | 63.775 | 59.217 |
+
+GPU speedups use the faster CPU NPROMA 8 case, all 128 physical cores versus
+four A100s. SP tile 1536 speedup is 1.621x. **2x is not reached**: the fresh
+SP target is 38.589 ms, about 6.635 ms below the full-shard GPU result.
 Scientific DP/SP validation uses the established regression configuration:
-80/82 with unchanged SP exceptions, resident blocking 42/42 (34341622),
-plus 8 explicit large DP/SP batch-edge runs with zero differences (34343360).
+80/82 with unchanged SP exceptions, resident blocking 42/42 (34348284),
+plus 8 explicit large DP/SP batch-edge runs with zero differences (34348791).
 Saved SP benchmark outputs and DP/SP Meridian outputs are unchanged.
-No fresh CPU timing accompanies this GPU-only trial; the ~38.5 ms 2x target
-from the earlier ~77 ms CPU baseline has not been reached.
+Frozen SP outputs are identical, including the milestone runs; DP benchmark
+CPU/GPU gates pass. Fingerprints remain stable. These results remain specific
+to this workload, compiler and batching arrangement, not a universal speedup.
 
 The parity timings below are **DP**, not SP. SP is the primary target for
 the next optimization phase; DP remains a secondary performance/numerical
@@ -494,8 +504,43 @@ queue-1 ordering explicit. Plain host callers get a per-call fraction mapping;
 there is no cross-call cache or global mutable workspace.
 Extended DP/SP region tests cover non-unit columns, changing fresh mappings,
 all-clear/mixed/tiny-positive fractions, both optional-top forms and stale host
-fraction copies. Performance and full regression validation are pending.
+fraction copies. Initial performance and regression results are recorded below.
 Source: `/perm/nams/opt/opencode-v2/ecckd-tc-device-cloud-flags-source/`.
+
+Device-flag trial **34348485**, before/after controls from adopted internal
+2048 code, same full-node SP method:
+
+| Logical NPROMA 32 driver tile | Baseline ms | Device flags ms | Baseline repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1536 | 49.509 | 47.879 | 50.860 |
+| 4096 | 138.769 | 46.233 | 139.170 |
+| 8192 requested (4240 active) | 46.648 | 44.852 | 46.076 |
+
+Frozen SP fields are identical; fingerprints stable. Standard DP/SP
+validation **34348284**: 80/82 with unchanged SP exceptions, blocking 42/42;
+saved Meridian DP/SP fields identical to internal-2048 baseline. Large
+DP/SP boundary validation **34348791**: 8 runs, zero differences, stable
+fingerprints. Region tests cover both optional-top forms and stale host
+fractions. An additional same-mapping device-input-update assertion
+subsequently passes at the milestone below, with fresh CPU/SP/DP GPU timings.
+Do not infer a new CPU/GPU ratio from these GPU-only A/B results.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-device-cloud-flags-34348485-*/`,
+`ecckd-tc-layout-validation-34348284/`, `ecckd-tc-solver-batch-edges-34348791/`.
+
+Fresh full-node milestone **34350429**, NVHPC 24.5, same Release performance
+flags, five groups of one warm-up plus nine measured iterations per case:
+the table at the top records both CPU blocking choices and logical-NPROMA-32
+GPU tiles, SP first and DP as a secondary check. All SP GPU saved fields
+match frozen source `7a21499` exactly; inherent SP CPU/GPU maximum remains
+0.0009460449 W m-2 in clear-net LW. DP maximum CPU/GPU difference is
+3.72187e-7 W m-2 in clear direct surface SW, passing unchanged benchmark
+gates. Executables and loaded-library hashes are stable.
+The extra DP/SP region assertions updating device fraction while retaining
+the same mapping and a stale host copy both pass. Model state is recomputed
+from current mapped fields on each call, not cached input values.
+Main source matches the isolated validated candidate; device flags are adopted.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-device-flags-milestone-34350429-sp/`
+and `ecckd-tc-device-flags-milestone-34350429-dp/`.
 
 ### Current confirmed DP result: full-node parity reached
 

@@ -3,7 +3,8 @@
 program acc_tripleclouds_regions
   use openacc, only : acc_on_device, acc_device_host
   use parkind1, only : jprb
-  use radiation_regions, only : calc_region_properties, calc_tripleclouds_regions_acc
+  use radiation_regions, only : calc_region_properties, calc_tripleclouds_regions_acc, &
+       & calc_tripleclouds_cloud_flags_acc
   use radiation_cloud, only : cloud_type
   implicit none
   integer, parameter :: ncol=5,nlev=4,first=2,last=4
@@ -13,6 +14,8 @@ program acc_tripleclouds_regions
   real(jprb) :: tol
   integer :: i,j,mode,on_host
   logical :: gamma
+  logical :: clear(0:nlev+1,first:last),expected_clear(0:nlev+1,first:last)
+  integer :: top(first:last),expected_top(first:last)
   type(cloud_type) :: cloud
   do j=1,nlev
     do i=1,ncol
@@ -55,4 +58,63 @@ program acc_tripleclouds_regions
   if (maxval(abs(dev_frac-host_frac)) > tol) error stop 'unmapped region fraction mismatch'
   if (maxval(abs(dev_scale-host_scale)) > tol*maxval(abs(host_scale))) error stop 'unmapped region scaling mismatch'
   deallocate(cloud%fraction, cloud%fractional_std)
+
+  ! All-clear, mixed and tiny-positive fractions; the mask uses zero, not the
+  ! PDF threshold. Non-unit bounds, sentinels and stale host values are checked.
+  do mode=1,3
+    fraction=0.0_jprb
+    if (mode == 2) then
+      fraction(first,2)=0.4_jprb
+      fraction(first+1,1)=0.1_jprb
+      fraction(last,nlev)=0.8_jprb
+    else if (mode == 3) then
+      fraction=0.5_jprb*epsilon(1.0_jprb)
+    end if
+    expected_clear=.true.
+    expected_top=nlev+1
+    do i=first,last
+      do j=nlev,1,-1
+        expected_clear(j,i)=fraction(i,j) <= 0.0_jprb
+        if (.not. expected_clear(j,i)) expected_top(i)=j
+      end do
+    end do
+    !$acc enter data copyin(fraction) create(clear,top)
+    fraction=-777.0_jprb
+    call calc_tripleclouds_cloud_flags_acc(nlev,first,last,fraction,clear,top)
+    !$acc update host(clear,top) async(1)
+    !$acc wait(1)
+    if (any(clear .neqv. expected_clear)) error stop 'device cloud-mask mismatch'
+    if (any(top /= expected_top)) error stop 'device cloud-top mismatch'
+    ! Exercise the SW interface with no cloud-top output, reusing mappings.
+    !$acc serial present(clear) async(1)
+    clear=.false.
+    !$acc end serial
+    call calc_tripleclouds_cloud_flags_acc(nlev,first,last,fraction,clear)
+    !$acc update host(clear) async(1)
+    !$acc wait(1)
+    if (any(clear .neqv. expected_clear)) error stop 'optional-top cloud-mask mismatch'
+    ! Update model values on device while keeping the same mapping and stale
+    ! host copy: the next call must not retain the previous classification.
+    !$acc parallel loop collapse(2) present(fraction) async(1)
+    do j=1,nlev
+      do i=1,ncol
+        fraction(i,j)=0.0_jprb
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc serial present(fraction) async(1)
+    fraction(last,nlev)=0.25_jprb
+    !$acc end serial
+    expected_clear=.true.
+    expected_clear(nlev,last)=.false.
+    expected_top=nlev+1
+    expected_top(last)=nlev
+    call calc_tripleclouds_cloud_flags_acc(nlev,first,last,fraction,clear,top)
+    !$acc update host(clear,top) async(1)
+    !$acc wait(1)
+    if (any(clear .neqv. expected_clear)) error stop 'updated-device cloud-mask mismatch'
+    if (any(top /= expected_top)) error stop 'updated-device cloud-top mismatch'
+    if (any(fraction /= -777.0_jprb)) error stop 'cloud-fraction host copy changed'
+    !$acc exit data delete(fraction,clear,top)
+  end do
 end program acc_tripleclouds_regions

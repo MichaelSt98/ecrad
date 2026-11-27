@@ -75,6 +75,7 @@
     use parkind1, only : jprb
     use radiation_config, only : config_type
     use radiation_flux, only : flux_type
+    use radiation_regions, only : calc_tripleclouds_cloud_flags_acc
     use radiation_two_stream, only : calc_ref_trans_lw_cell_acc,calc_no_scattering_transmittance_lw_single_cell_omp
     implicit none
     integer, intent(in) :: nlev,first,last
@@ -110,20 +111,12 @@
     ! Full input mappings also support host-only callers and avoid partially
     ! present descriptors when a caller's block spans several bounded batches.
     ECRAD_PROFILE_START("tc/lw/input_map")
-    !$acc data copyin(od,oc,sc,gc,pl,emission,albedo,frac,scale,u,v)
+    !$acc data copyin(fraction,od,oc,sc,gc,pl,emission,albedo,frac,scale,u,v)
     ECRAD_PROFILE_END
     do jb=first,last,NBatch
       ECRAD_PROFILE_START("tc/lw/allocate_stage")
       je=min(last,jb+NBatch-1)
       allocate(clear(0:nlev+1,jb:je),top(jb:je))
-      clear=.true.
-      clear(1:nlev,:)=transpose(fraction(jb:je,1:nlev) <= 0.0_jprb)
-      top=nlev+1
-      do jcol=jb,je
-        do jlev=nlev,1,-1
-          if (.not. clear(jlev,jcol)) top(jcol)=jlev
-        end do
-      end do
       allocate(r(ng,3,nlev,jb:je),t(ng,3,nlev,jb:je),su(ng,3,nlev,jb:je),sd(ng,3,nlev,jb:je))
       allocate(a(ng,3,nlev+1,jb:je),s(ng,3,nlev+1,jb:je))
       allocate(tc(ng,nlev,jb:je),suc(ng,nlev,jb:je),sdc(ng,nlev,jb:je))
@@ -131,11 +124,14 @@
       allocate(up(ng,3,nlev+1,jb:je),dn(ng,3,nlev+1,jb:je))
       allocate(part(ng,nlev+1,jb:je),normalization(jb:je))
       allocate(broad(4,nlev+1,jb:je),spectral(4,nspec,nlev+1,jb:je),edge(4,ng,jb:je),deriv(nlev+1,jb:je))
-      !$acc data copyin(band,spec,top,clear,od(:,:,jb:je),oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je), &
+      !$acc data copyin(band,spec,od(:,:,jb:je),oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je), &
       !$acc pl(:,:,jb:je),emission(:,jb:je),albedo(:,jb:je),frac(:,:,jb:je),scale(:,:,jb:je), &
       !$acc u(:,:,:,jb:je),v(:,:,:,jb:je)) &
-      !$acc create(r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization) &
+      !$acc create(clear,top,r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization) &
       !$acc create(broad,spectral,edge,deriv)
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/device_cloud_flags")
+      call calc_tripleclouds_cloud_flags_acc(nlev,jb,je,fraction,clear,top)
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("tc/lw/clear")
       call tripleclouds_clear_lw_acc(ng,nlev,jb,je,od(:,:,jb:je),pl(:,:,jb:je),emission(:,jb:je), &

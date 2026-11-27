@@ -70,6 +70,12 @@ largest saved-field error is 0.0009460449 W m-2 in clear-net LW. Existing
 scientific thresholds/exceptions are unchanged; later performance candidates
 must also reproduce the frozen SP GPU outputs using strict saved-output checks.
 
+The device-cloud-flag milestone (34350429) reaches 1.707x SP CPU/GPU speedup
+on the benchmark, with frozen SP GPU fields identical and the same inherent
+CPU/GPU maximum above. Regression 34348284 retains the two accepted SP
+exceptions; large DP/SP batch-edge checks 34348791 have zero differences.
+These layout/residency changes do not fix the separate shortwave instability.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit
