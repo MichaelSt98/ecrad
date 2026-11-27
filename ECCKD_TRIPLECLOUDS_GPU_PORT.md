@@ -316,6 +316,23 @@ the reverse sweep. Extended independent-reference unit tests cover both
 paths, delta scaling on/off, nighttime and non-unit/partial columns.
 This is an unvalidated experiment, not an adopted performance result.
 
+Initial SW fusion trial **34333627** passed its extended independent
+DP/SP block unit tests and strict frozen-SP saved-output comparisons:
+
+| Logical NPROMA 32 tile | Baseline ms | Optics/adding fusion ms | Baseline repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1024 | 65.584 | 66.749 | 66.495 |
+| 1536 | 58.589 | 58.888 | 58.726 |
+
+No gain; do not adopt. The combined kernel's PTXAS reports exceed 200
+registers/thread (both precisions), and the shared layer helper remains an
+out-of-line device function. A follow-up explicitly inlines that helper
+before deciding whether this is an intrinsic fusion tradeoff or avoidable
+call overhead. This experiment is based on `b3531ce`, not the faster adopted
+packing version. Original executable retained as
+`ecckd-tc-sw-optics-fusion-build/bin/ecrad_ifs_blocked_sp-uninlined`.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-optics-fusion-34333627-*/`.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four
