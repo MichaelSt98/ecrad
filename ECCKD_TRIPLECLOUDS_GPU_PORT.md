@@ -9,6 +9,38 @@ Use CPU NPROMA **8 and 32**, and GPU NPROMA **32 and 1024**, as requested.
 The new device batch limit is 1024, so the latter case is not silently split
 into 128-column solver dispatches. Planck staging still uses 32-column batches.
 
+### First valid full-node matrix
+
+Job **34197959**, source `58af9d1`, uses synchronized per-iteration monotonic
+bounds, topology-local host cores `[32,0,96,64]`, and fixed executable hashes.
+Source status was clean. Each case has five process groups and nine measured
+iterations after one warm-up: 45 samples per case.
+
+| Resources / logical NPROMA / execution mode | Median seconds |
+| --- | ---: |
+| 128 CPU cores / 8 | 0.107761 |
+| 128 CPU cores / 32 | 0.144162 |
+| Four GPUs / 32 / ordinary | 1.310495 |
+| Four GPUs / 1024 / ordinary | 0.959443 |
+| Four GPUs / 32 / resident 1024-column tiles | 0.954463 |
+| Four GPUs / 1024 / resident 1024-column tiles | 0.962185 |
+
+The best GPU case is still **8.86 times slower than the best CPU case**;
+full-node parity has not been reached. All reconstructed saved numeric outputs
+were finite, with maximum CPU/GPU saved-field difference 3.72e-7 W m-2;
+CPU outputs were identical across both block sizes. Maximum GPU rank start
+skew was 0.241 ms. See
+`/perm/nams/opt/opencode-v2/ecckd-tc-node-34197959/results.json`.
+
+That directory also contains complete rank-0 Nsight captures and CSV/SQLite
+exports for ordinary NPROMA=1024 and logical NPROMA=32/resident tile=1024.
+These profiling runs are separate from timing samples. The resident capture
+still shows expensive host handoffs: interface SW optics download, ecCKD
+optical-depth downloads/reuploads, region/overlap downloads and solver-output
+downloads. GPU kernel time totals roughly 0.8 s over ten rank-0 iterations;
+GPU copies roughly 2.5 s, with additional host preparation/runtime overhead.
+Event durations overlap and are not additive exclusive wall-time attribution.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic
