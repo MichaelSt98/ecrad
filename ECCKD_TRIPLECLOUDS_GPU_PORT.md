@@ -239,6 +239,45 @@ The full configuration, logs, outputs and build directories are retained under
 `/perm/nams/opt/opencode-v2/ecckd-tc-benchmark-5eb7eba/`. These results
 describe the hybrid baseline, not a completed GPU port.
 
+### Nsight Systems staging profile (2026-11-27)
+
+Job 34177063 profiled `6d7ea5a` with Nsight Systems 2024.1.1 on
+`ac6-309` (A100-SXM4-40GB), using the existing instrumented Release DP
+benchmark and the same 16,960-column/NPROMA=200 workload. Command:
+
+```sh
+nsys profile --trace=cuda,openacc,osrt --sample=none --cpuctxsw=none \
+  --delay=30 --duration=10 --kill=none --force-overwrite=true \
+  --output=nsys-6d7ea5a ecrad_ifs_blocked_dp config.nam INPUT OUTPUT
+nsys stats --report cuda_api_sum,cuda_gpu_kern_sum,cuda_gpu_mem_time_sum,openacc_sum \
+  --format csv nsys-6d7ea5a.nsys-rep
+```
+
+Artifacts are in `/perm/nams/opt/opencode-v2/ecckd-tc-benchmark-5eb7eba/`:
+`nsys-6d7ea5a.nsys-rep`, `nsys-6d7ea5a.sqlite`,
+`nsys-baseline-stats.csv`, and the job/driver logs. The bounded capture is
+from the first iteration, not an end-to-end timing run. The profiler detaches
+after the capture; the batch job did not retain a complete driver output.
+
+In this window, the CUDA API summary reports 514,232 HtoD copies, 221,662
+DtoH copies, 121,835 stream synchronizations and 40,884 kernel launches.
+HtoD/DtoH API calls account for 2.174/3.492 seconds of host API time.
+GPU kernels total approximately 0.217 seconds; GPU copies total 1.227 seconds.
+These totals can overlap and must not be added to estimate wall time.
+The OpenACC events are nested and likewise must not be summed as exclusive
+times. The dominant call sites are:
+
+- SW per-layer downward staging: about 29,800 calls; 3.678 seconds entering
+  and 3.876 seconds exiting its data region (inclusive event durations).
+- LW per-region scattering staging: 9,762 calls; 0.312/0.789 seconds entering/
+  exiting its data region.
+
+This identifies call granularity and synchronous staging, rather than raw
+two-stream kernel throughput, as the immediate optimization targets. Batch
+both paths across layers before tuning arithmetic or launch configuration.
+The historic CPU number is **one CPU thread**, not a fully occupied CPU node;
+full-node CPU scaling remains a separate benchmark requirement.
+
 ## Next milestones
 
 In progress: a per-layer staged GPU implementation of shortwave cloudy
