@@ -65,7 +65,8 @@ class BenchmarkNodeTest(unittest.TestCase):
             benchmark.timing([path], 2)
 
     def test_gpu_binding_uses_topology_not_rank_order(self):
-        topo = ("GPU0 X NV4 NV4 NV4 32-63,160-191 1 N/A\n"
+        topo = ("GPU0 GPU1 GPU2 GPU3 CPU Affinity NUMA Affinity GPU NUMA ID\n"
+                "GPU0 X NV4 NV4 NV4 32-63,160-191 1 N/A\n"
                 "GPU1 NV4 X NV4 NV4 0-31,128-159 0 N/A\n"
                 "GPU2 NV4 NV4 X NV4 96-127,224-255 3 N/A\n"
                 "GPU3 NV4 NV4 NV4 X 64-95,192-223 2 N/A\n")

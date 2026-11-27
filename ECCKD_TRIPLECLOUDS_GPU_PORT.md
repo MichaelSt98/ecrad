@@ -53,6 +53,13 @@ outputs published inside each timed iteration. The benchmark has six cases
 groups and nine post-warm-up samples. GPU host binding follows topology:
 on `ac6-300`, GPU0/1/2/3 are local to physical cores 32/0/96/64, not 0/32/64/96.
 The Python harness has six passing tests including this nontrivial ordering.
+The corrected selected-GPU-driver preflight (34197024) reports device 0 and
+three shared-clock bounds, with resident execution enabled. The existing
+blocking checker then passed **42 DP/SP cases**, covering singleton, odd,
+partial and oversized blocks, repeated calls, execution batches of 2/32
+logical blocks and resident model fields. All saved within-GPU numeric
+differences were zero. Results are in
+`/perm/nams/opt/opencode-v2/ecckd-tc-meridian-validation-34197024/`.
 
 ## Status
 

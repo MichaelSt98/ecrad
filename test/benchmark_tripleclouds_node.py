@@ -46,7 +46,8 @@ def select_gpu_cores(cores, topology, device_order):
     affinity = {}
     for line in topology.splitlines():
         fields = line.split()
-        if fields and re.fullmatch(r"GPU\d+", fields[0]):
+        if (len(fields) >= 4 and re.fullmatch(r"GPU\d+", fields[0])
+                and re.fullmatch(r"\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*", fields[-3])):
             cpus = set()
             for item in fields[-3].split(","):
                 ends = list(map(int, item.split("-")))
