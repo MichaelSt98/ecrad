@@ -18,7 +18,12 @@ def main():
     parser.add_argument("--baseline", type=Path, required=True, help="Completed full-node matrix directory")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--iterations", type=int, default=4)
+    parser.add_argument("--precision", choices=["dp", "sp"], default="dp")
     args = parser.parse_args()
+    if args.precision == "sp":
+        baseline_manifest = json.loads((args.baseline / "results.json").read_text())
+        if baseline_manifest.get("precision") != "sp":
+            raise ValueError("SP attribution requires a frozen SP baseline")
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     cores = bench.physical_cores()
@@ -40,9 +45,15 @@ def main():
     outputs = [root / f"output-{rank}.nc" for rank in range(4)]
     logs = [root / f"driver-{rank}.log" for rank in range(4)]
     binary_hash = bench.sha256(args.binary)
+    fingerprints = bench.executable_fingerprints(args.binary)
     with tempfile.TemporaryDirectory(prefix="ecrad-profile-barrier-", dir=os.environ.get("TMPDIR")) as barrier:
         elapsed = bench.run_group(wrapper, config, inputs, outputs, logs, barrier, binding, 1, 32)
-    errors = bench.compare(args.baseline / "cpu-nproma-8-p0-r0.nc", outputs)
+    errors = bench.compare(args.baseline / "cpu-nproma-8-p0-r0.nc", outputs,
+                           enforce_flux_tolerances=args.precision == "dp")
+    frozen_errors = None
+    if args.precision == "sp":
+        frozen_errors = [bench.compare(args.baseline / f"gpu-nproma-32-tile-1024-resident-p0-r{rank}.nc",
+                                       [output]) for rank, output in enumerate(outputs)]
     bounds = bench.timing(logs, args.iterations)
     for rank, log in enumerate(logs):
         if f"PERF_GPU_DEVICE {rank}" not in log.read_text():
@@ -54,7 +65,11 @@ def main():
                             "--format", "csv", str(root / f"rank-{rank}.nsys-rep")], stdout=report, check=True)
     if bench.sha256(args.binary) != binary_hash:
         raise ValueError("Profile executable changed during capture")
+    if bench.executable_fingerprints(args.binary) != fingerprints:
+        raise ValueError("Profile executable/library changed during capture")
     (root / "manifest.json").write_text(json.dumps({
+        "precision": args.precision, "executable_and_library_sha256": fingerprints,
+        "frozen_gpu_errors": frozen_errors,
         "binary_sha256": binary_hash, "gpu_host_cores": binding, "gpu_device_order": order,
         "topology": topology, "profile_iterations": bounds, "max_abs_errors": errors,
         "process_group_elapsed_seconds": elapsed,

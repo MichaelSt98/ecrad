@@ -51,6 +51,17 @@ class BenchmarkNodeTest(unittest.TestCase):
         with netCDF4.Dataset(paths[0]) as ds:
             self.assertEqual(len(ds.dimensions["column"]), 2)
 
+    def test_sp_reporting_keeps_nonflux_checks(self):
+        paths, _ = benchmark.shard_input(self.source, self.root, 1)
+        with netCDF4.Dataset(paths[0], "r+") as ds:
+            ds["flux_net_lw"][:] += .01
+        errors = benchmark.compare(self.source, paths, enforce_flux_tolerances=False)
+        self.assertGreater(errors["flux_net_lw"], .009)
+        with netCDF4.Dataset(paths[0], "r+") as ds:
+            ds["levels"][0] = 99
+        with self.assertRaisesRegex(ValueError, "levels"):
+            benchmark.compare(self.source, paths, enforce_flux_tolerances=False)
+
     def test_numerical_gate_rejects_degradation(self):
         paths, _ = benchmark.shard_input(self.source, self.root, 4)
         with netCDF4.Dataset(paths[2], "r+") as ds:

@@ -10,7 +10,44 @@ The device batch limit is 1024, so the latter case is not silently split
 into 128-column solver dispatches. Resident Planck batches are also capped at
 1024; default host-output callers retain 32-column staging.
 
-### Current confirmed result: full-node parity reached
+### Next performance target: SP, with coupled-model constraints
+
+The parity timings below are **DP**, not SP. SP is the primary target for
+the next optimization phase; DP remains a secondary performance/numerical
+check. A dedicated SP baseline from frozen source `7a21499` is recorded below.
+The paired CPU SP NPROMA 8 cost is about 77 ms, so a 2x SP GPU target is
+approximately 38.5 ms, not the approximately 53 ms DP target.
+
+SP matrix **34296645**, GPU source clean at `7a21499`, NVHPC 24.5
+`-O3 -Mrecursive -gpu=cc80`, CPU OpenMP 128 physical cores / four A100s,
+same workload and five groups of one warm-up plus nine measurements:
+
+| SP configuration | Median seconds |
+| --- | ---: |
+| CPU NPROMA 8 | 0.076931 |
+| CPU NPROMA 32 | 0.097881 |
+| GPU ordinary NPROMA 32 | 0.624695 |
+| GPU ordinary NPROMA 1024 | 0.078111 |
+| GPU logical 32, resident tile 1024 | 0.076966 |
+| GPU logical 1024, resident tile 1024 | 0.080850 |
+
+SP is essentially at parity, not the modest GPU advantage observed in DP.
+All saved fields are finite; the largest reported CPU/GPU SP saved-field
+difference is 0.0009460449 W m-2 (`flux_net_lw_clear`). SP CPU/GPU differences
+are not judged using DP's additional benchmark limits: existing scientific
+CTest thresholds/exceptions remain unchanged, and this report does not claim
+the known SP instability is fixed. Freeze these GPU outputs for strict
+candidate comparisons. Executable/library fingerprints are stable.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-node-34296645/results.json`.
+
+No optimization may depend on unchanged atmospheric fields across radiation
+calls. Workspace reuse must have explicit caller/context ownership, bounded
+capacity/resizing, queue lifetime and concurrency semantics; no global mutable
+scratch or benchmark-only input caching. Report ordinary blocking separately
+from driver execution tiling; coupled callers must be able to supply the
+required radiation block size/batching without hidden assumptions.
+
+### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four
 A100-SXM4-40GB GPUs, same 16,960 columns. Both benchmark binaries were rebuilt
@@ -91,6 +128,65 @@ driver model upload (13.25 ms host / 8.15 ms GPU copies), and 19.97 ms
 exclusive host elapsed in the driver radiation-tile range.
 Full JSON/Markdown, per-rank Nsight reports, SQLite exports and summaries:
 `/perm/nams/opt/opencode-v2/ecckd-tc-components-34241254/`.
+
+### Original/current CPU A/B audit (34293056 / 34294965)
+
+Compare pre-port physics `5586411` against `7a21499`, same NVHPC 24.5
+Release/OpenMP flags, 128 physical cores, identical driver instrumentation,
+and alternating process order within five paired groups per precision/block.
+No scientific source was transplanted into the baseline worktree.
+
+| Case | Baseline median ms | Current median ms | Median paired current/baseline |
+| --- | ---: | ---: | ---: |
+| DP NPROMA 8 | 106.058 | 108.186 | 1.0207 |
+| DP NPROMA 32 | 143.185 | 143.053 | 1.0005 |
+| SP NPROMA 8 | 77.029 | 76.956 | 0.9984 |
+| SP NPROMA 32 | 97.615 | 97.896 | 1.0019 |
+
+The initial DP8 ~2.1% slowdown warranted a targeted ten-pair repeat on the
+same ac6-300 node, with unchanged binaries/libraries: baseline/current medians
+106.190/106.360 ms, paired ratio 1.00162. Thus the 2.1% effect did not
+reproduce in the longer repeat. SP differences are around 0.2% in this test;
+do not extrapolate a universal no-regression proof to other workloads.
+All saved outputs in both jobs are identical; all library fingerprints stable.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-cpu-ab-34293056/` and
+`ecckd-tc-cpu-ab-34294965/`.
+
+### Device-allocation audit and fixed beta overlap (34294074 / 34295816)
+
+Separate NVHPC retained-PTX build:
+`/perm/nams/opt/opencode-v2/ecckd-tc-allocation-audit/`.
+`test/audit_cuda_ptx_allocations.py` distinguishes device-heap calls, fixed
+local storage and unresolved calls; host CUDA allocation traces alone cannot
+detect device `malloc`. The generic beta-overlap automatic array
+`op_x_frac_min(nreg)` emits `malloc(24)` inside the Tripleclouds DP overlap
+kernel even for nreg=3. This branch is inactive in the alpha-overlap baseline,
+but matters for supported coupled beta-overlap configurations.
+
+A fixed-three-region wrapper now shares the original arithmetic through
+`radiation_beta_overlap_body.h`. The generic CPU function's preprocessed
+declarations/executable lines are unchanged. No input caching, model ownership
+change or module-global mutable workspace is introduced.
+The Tripleclouds overlap entry point changes from reachable malloc/free and
+1040 bytes of PTX local depot to no reachable heap calls and zero local depot.
+The generic device beta function and legacy ICA derivative routine still
+contain heap allocation; they are not the current block-solver path.
+Retained PTX found no malloc in the current LW/SW block units; array slices
+and external-call/stack behavior still need ongoing inspection, not a blanket
+claim that every coupled code path is allocation-free.
+
+Audit reports: `allocation-audit-before.json` and
+`allocation-audit-fixed-beta.json` in `ecckd-tc-benchmark-5eb7eba/`.
+Candidate PTX/build: `/perm/nams/opt/opencode-v2/ecckd-tc-gpu-next/`.
+A100 selected DP/SP regression: 80/82 with unchanged SP exceptions; blocking
+42/42 (34294074). Extended overlap tests cover random/maximum beta overlap,
+including the zero-denominator branch, and non-unit columns.
+
+One-GPU **DP diagnostic**, same 4240-column shard, one warm-up/five measured
+iterations per binary/mode (34295816): alpha 108.138 -> 105.727 ms;
+beta 643.560 -> 105.419 ms, zero saved within-GPU differences.
+The beta improvement is about 6.1x for this diagnostic, not an SP or full-node
+speedup claim. Results: `ecckd-tc-beta-allocation-ab-34295816/results.json`.
 
 ### First valid full-node matrix
 

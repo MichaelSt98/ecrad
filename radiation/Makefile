@@ -128,3 +128,4 @@ clean:
 	rm -rf $(inlib_name)
 
 include Makefile_deps
+radiation_overlap.o: radiation_beta_overlap_body.h

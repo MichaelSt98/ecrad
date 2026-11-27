@@ -23,6 +23,7 @@ module radiation_overlap
 
   public :: calc_overlap_matrices
   public :: calc_tripleclouds_overlap_acc
+  private :: calc_tripleclouds_beta_overlap_matrix
 
 contains
 
@@ -94,34 +95,22 @@ contains
     ! In computing the random part of the overlap matrix we need
     ! to divide all elements by "denominator", or for efficiency
     ! multiply by "factor"
-    denominator = 1.0_jprb
-    do jreg = 1,nreg
-      op_x_frac_min(jreg) = op(jreg) &
-           &  * min(frac_upper(jreg), frac_lower(jreg))
-      denominator = denominator - op_x_frac_min(jreg)
-    end do
-    ! In principle the denominator can be zero
-    if (denominator >= frac_threshold) then
-      factor = 1.0_jprb / denominator
-      ! Create the random part of the overlap matrix
-      do jupper = 1,nreg
-        do jlower = 1,nreg
-          overlap_matrix(jupper,jlower) = factor &
-               &  * (frac_lower(jlower)-op_x_frac_min(jlower)) &
-               &  * (frac_upper(jupper)-op_x_frac_min(jupper))
-        end do
-      end do
-    else
-      overlap_matrix = 0.0_jprb
-    end if
-
-    ! Add on the maximum part of the overlap matrix
-    do jreg = 1,nreg
-      overlap_matrix(jreg,jreg) = overlap_matrix(jreg,jreg) &
-           &  + op_x_frac_min(jreg)
-    end do
+#include "radiation_beta_overlap_body.h"
 
   end function calc_beta_overlap_matrix
+
+  ! Fixed storage for the three-region device call. The generic automatic
+  ! op_x_frac_min(nreg) becomes a device malloc even after inlining nreg=3
+  ! with NVHPC 24.5. Keep its arithmetic shared and leave CPU callers generic.
+  pure function calc_tripleclouds_beta_overlap_matrix(op,frac_upper,frac_lower,frac_threshold) result(overlap_matrix)
+    use parkind1, only : jprb
+    !$acc routine seq
+    integer, parameter :: NReg=3
+    real(jprb), intent(in) :: op(NReg),frac_upper(NReg),frac_lower(NReg),frac_threshold
+    real(jprb) :: overlap_matrix(NReg,NReg),op_x_frac_min(NReg),denominator,factor
+    integer :: jupper,jlower,jreg
+#include "radiation_beta_overlap_body.h"
+  end function calc_tripleclouds_beta_overlap_matrix
 
 
   !---------------------------------------------------------------------
@@ -498,7 +487,7 @@ contains
           end if
         end if
         if (use_beta_overlap) then
-          matrix = calc_beta_overlap_matrix(3,op,upper,lower,frac_threshold)
+          matrix = calc_tripleclouds_beta_overlap_matrix(op,upper,lower,frac_threshold)
         else
           matrix = calc_alpha_overlap_matrix(3,op(1),op(2),upper,lower)
         end if

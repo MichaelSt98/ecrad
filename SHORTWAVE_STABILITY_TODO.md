@@ -64,6 +64,12 @@ source `061bb53`) retain maximum saved DP CPU/GPU error 3.72187e-7 W m-2.
 Achieving performance parity does not resolve the accepted SP instability;
 its opt-in numerical investigation remains separate.
 
+The first SP full-node baseline (34296645, frozen GPU source `7a21499`)
+reports CPU/GPU flux differences separately from DP benchmark gates. Its
+largest saved-field error is 0.0009460449 W m-2 in clear-net LW. Existing
+scientific thresholds/exceptions are unchanged; later performance candidates
+must also reproduce the frozen SP GPU outputs using strict saved-output checks.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

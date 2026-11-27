@@ -43,5 +43,26 @@ program acc_tripleclouds_overlap
     if (maxval(abs(cd(first:last)-ch(first:last))) > tol) error stop 'cloud cover mismatch'
     if (cd(1) /= -1.0_jprb .or. cd(ncol) /= -1.0_jprb) error stop 'outside columns changed'
   end do
+  ! Exercise both denominator branches of beta overlap: identical fractions
+  ! with maximum overlap (zero denominator), followed by random overlap.
+  fracs(1,:,:)=0.2_jprb
+  fracs(2,:,:)=0.3_jprb
+  fracs(3,:,:)=0.5_jprb
+  do mode=3,4
+    if (mode == 3) then
+      op=1.0_jprb
+    else
+      op=0.0_jprb
+    end if
+    !$acc update device(fracs,op) async(1)
+    call calc_overlap_matrices(nlev,3,first,last,fracs,op,uh,vh,0.5_jprb,0.001_jprb,ch,.true.)
+    call calc_tripleclouds_overlap_acc(nlev,first,last,fracs,op,ud,vd,0.5_jprb,0.001_jprb,.true.,cd)
+    !$acc update host(ud,vd,cd) async(1)
+    !$acc wait(1)
+    if (.not. (maxval(abs(ud-uh)) <= tol)) error stop 'limiting beta upward overlap mismatch'
+    if (.not. (maxval(abs(vd-vh)) <= tol)) error stop 'limiting beta downward overlap mismatch'
+    if (.not. (maxval(abs(cd(first:last)-ch(first:last))) <= tol)) error stop 'limiting beta cover mismatch'
+    if (cd(1) /= -1.0_jprb .or. cd(ncol) /= -1.0_jprb) error stop 'outside columns changed'
+  end do
   !$acc exit data delete(fracs,op,ud,vd,cd)
 end program acc_tripleclouds_overlap

@@ -8,6 +8,10 @@ path: `ECRAD_FULL_BATCH_SIZE=32` at logical NPROMA=32, or `=1` at NPROMA=1024,
 with `ECRAD_ACC_RESIDENT_FIELDS=1`. Both tiled cases execute 1024-column tiles.
 Logical blocking, execution tile size and residency are reported separately.
 
+The original parity results are **DP**. SP is the primary performance target
+for subsequent work; DP remains a validation/performance cross-check. Do not
+infer SP parity from the DP timings.
+
 Build the blocked driver with NVHPC 24.5 Release and
 `ECRAD_Fortran_FLAGS="-O3 -Mrecursive -DECRAD_BENCHMARK"`:
 
@@ -84,12 +88,61 @@ This separate-process GPU benchmark does **not** validate simultaneous calls
 on shared GPU objects from host threads. CPU OpenMP, GPU numerical regression,
 partial-block checks and the known SP exceptions must still be reported.
 
-## Component attribution
+## Binary integrity
 
 The node runner fingerprints both executables and their loaded ecRad/dummy
 profiling shared libraries before and after the matrix. Rebuilding a shared
 library while a run is active invalidates the run even if its executable hash
 does not change. Preserve these files until the runner completes.
+
+## SP baseline and candidate checks
+
+Use actual `ecrad_ifs_blocked_sp` binaries and `--precision sp`. Establish an
+immutable GPU baseline with `--record-sp-baseline`; subsequent optimization
+runs use `--gpu-reference BASELINE_DIRECTORY` instead. Source/build metadata,
+the input and all executable/library hashes must be retained.
+
+SP has known CPU/GPU shortwave differences, so its CPU/GPU flux differences
+are reported rather than judged using DP's additional benchmark limits.
+Shape/mask checks, finite values and non-flux metadata checks still apply.
+The scientific CTest thresholds and accepted exceptions are **not changed**.
+Candidate GPU outputs must additionally reproduce frozen SP GPU shard outputs
+using the existing strict saved-output gates. A baseline report is not a
+claim that SP has passed DP tolerances or that its known instability is fixed.
+
+## Original/current CPU comparison
+
+`test/benchmark_tripleclouds_cpu_ab.py` alternates baseline/current process
+order within paired full-node runs, covering CPU NPROMA 8/32 and DP/SP.
+Both builds must use identical driver instrumentation; only these two files
+are transplanted into the original-source worktree, not scientific code.
+Run with `--baseline-source`, `--baseline-build`, `--current-build`,
+`--config`, `--input` and a new `--output` directory. Optional `--precisions`
+and `--blocks` allow targeted repeats. Ratios are current time / baseline time.
+
+## Device-allocation audit
+
+Use a separate diagnostic build with NVHPC
+`-gpu=cc80,keep,lineinfo,ptxinfo`; retain one precision per audit build to avoid
+retained-PTX filename collisions. Run:
+
+```sh
+python test/audit_cuda_ptx_allocations.py AUDIT_BUILD --output REPORT.json
+```
+
+This statically follows PTX calls to potential device `malloc`/`free`, records
+fixed local storage separately, and lists unresolved calls. A host CUDA API
+trace does not expose device-side heap allocation. Runtime branch selection
+and unknown external calls still need inspection; this is not a universal
+proof of allocation freedom. Inspect array-section contiguity, packing,
+compiler stack/spills and runtime allocation traces together.
+
+All optimizations must support changing model fields between radiation calls.
+Do not retain input values just because an offline timing loop repeats them.
+Any reusable scratch must have explicit caller/context ownership and resizing,
+queue-lifetime and concurrency rules suitable for an IFS-style coupled run.
+
+## Component attribution
 
 Use a **separate** GPU build with `ENABLE_NVTX=ON`; leave it OFF for performance
 samples. Existing coarse NVTX ranges add synchronization, so attribution must

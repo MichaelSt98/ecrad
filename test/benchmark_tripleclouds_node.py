@@ -124,7 +124,7 @@ def configure(template, output, block, iterations):
     output.write_text(text)
 
 
-def compare(reference, candidates):
+def compare(reference, candidates, enforce_flux_tolerances=True):
     reports = {}
     with netCDF4.Dataset(reference) as ref:
         datasets = [netCDF4.Dataset(p) for p in candidates]
@@ -153,7 +153,8 @@ def compare(reference, candidates):
                 # Additional DP benchmark gates, not changes to CTest thresholds.
                 limit = 1.0e-7 if "derivative" in name else 1.0e-5 if "flux" in name else 0.0
                 reports[name] = maximum
-                if maximum > limit:
+                if maximum > limit and (enforce_flux_tolerances or
+                                         not ("derivative" in name or "flux" in name)):
                     raise ValueError(f"{name}: {maximum} exceeds benchmark limit {limit}")
         finally:
             for dataset in datasets:
@@ -235,7 +236,16 @@ def main():
     parser.add_argument("--iterations", type=int, default=10)
     parser.add_argument("--cores", type=int, default=128)
     parser.add_argument("--gpus", type=int, default=4)
+    parser.add_argument("--precision", choices=["dp", "sp"], default="dp")
+    parser.add_argument("--record-sp-baseline", action="store_true",
+                        help="Report SP CPU/GPU flux differences; freeze outputs for later candidate checks")
+    parser.add_argument("--gpu-reference", type=Path,
+                        help="Frozen SP matrix directory; candidates must also reproduce its GPU outputs")
     args = parser.parse_args()
+    if args.precision == "dp" and (args.record_sp_baseline or args.gpu_reference):
+        raise ValueError("SP reference options must not change DP benchmark validation")
+    if args.precision == "sp" and args.record_sp_baseline == bool(args.gpu_reference):
+        raise ValueError("SP needs exactly one of --record-sp-baseline or --gpu-reference")
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     cores = physical_cores()
@@ -247,6 +257,7 @@ def main():
     shards, ncol = shard_input(args.input, root, args.gpus)
     compare(args.input, shards)
     report = {
+        "precision": args.precision,
         "input_sha256": sha256(args.input), "columns": ncol, "physical_cores": cores,
         "gpu_host_cores": gpu_cores, "cpu_sha256": sha256(args.cpu), "gpu_sha256": sha256(args.gpu),
         "gpu_device_order": device_order, "gpu_topology": topology,
@@ -261,6 +272,17 @@ def main():
     report["executable_and_library_sha256"] = {
         "cpu": executable_fingerprints(args.cpu), "gpu": executable_fingerprints(args.gpu),
     }
+    if args.precision == "sp":
+        report["validation_note"] = (
+            "SP CPU/GPU flux differences are reported, not judged against DP limits. "
+            "Existing scientific CTest thresholds/exceptions are unchanged. "
+            "Candidates additionally face strict saved-output checks against the frozen SP GPU baseline."
+        )
+        if args.gpu_reference:
+            frozen = json.loads((args.gpu_reference / "results.json").read_text())
+            if frozen.get("precision") != "sp" or frozen["input_sha256"] != report["input_sha256"]:
+                raise ValueError("SP GPU reference precision/input mismatch")
+            report["gpu_reference"] = str(args.gpu_reference.resolve())
     (root / "results.json").write_text(json.dumps(report, indent=2))
     reference = None
     for kind, blocks in [("cpu", [(8, 0), (32, 0)]),
@@ -291,8 +313,15 @@ def main():
                         raise ValueError(f"{log}: requested resident execution tiles were not enabled")
                 if reference is None:
                     reference = outputs[0]
-                groups.append({"iterations": timing(logs, args.iterations), "end_to_end_seconds": elapsed,
-                               "max_abs_errors": compare(reference, outputs)})
+                errors = compare(reference, outputs, enforce_flux_tolerances=(
+                    args.precision == "dp" or kind == "cpu"))
+                group = {"iterations": timing(logs, args.iterations), "end_to_end_seconds": elapsed,
+                         "max_abs_errors": errors}
+                if args.precision == "sp" and kind == "gpu" and args.gpu_reference:
+                    group["frozen_gpu_errors"] = [
+                        compare(args.gpu_reference / f"{label}-p0-r{rank}.nc", [output])
+                        for rank, output in enumerate(outputs)]
+                groups.append(group)
             samples = [it["seconds"] for group in groups for it in group["iterations"]]
             report["cases"][label] = {"groups": groups, "median_seconds": statistics.median(samples),
                                       "min_seconds": min(samples), "max_seconds": max(samples),

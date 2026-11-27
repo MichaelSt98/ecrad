@@ -61,6 +61,7 @@ set( radiation_SOURCES
         radiation_monochromatic.F90
         radiation_optical_depth_scaling.h
         radiation_overlap.F90
+        radiation_beta_overlap_body.h
         radiation_pdf_sampler.F90
         radiation_random_numbers.F90
         radiation_regions.F90
