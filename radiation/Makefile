@@ -50,6 +50,7 @@ $(LIBRAD): $(OBJECTS)
 	$(FC) $(FCFLAGS) -c $<
 
 radiation_tripleclouds_sw.o: radiation_tripleclouds_sw_block.h
+radiation_tripleclouds_lw.o: radiation_tripleclouds_lw_block.h
 
 # Name of the inline library (a directory):
 inlib_name := ecrad.il

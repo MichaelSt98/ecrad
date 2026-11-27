@@ -25,6 +25,7 @@ module radiation_tripleclouds_lw
   public
 
 contains
+#include "radiation_tripleclouds_lw_block.h"
   ! Small routine for scaling cloud optical depth in the cloudy
   ! regions
 #include "radiation_optical_depth_scaling.h"
@@ -481,6 +482,12 @@ contains
 #endif
 
 #if defined(_OPENACC)
+    if (.not. config%do_lw_aerosol_scattering) then
+      call solver_tripleclouds_lw_block_acc(nlev,istartcol,iendcol,config,cloud%fraction,od,od_cloud, &
+           & ssa_cloud,g_cloud,planck_hl,emission,albedo,region_fracs,od_scaling,u_matrix,v_matrix,flux)
+      if (lhook) call dr_hook('radiation_tripleclouds_lw:solver_tripleclouds_lw',1,hook_handle)
+      return
+    end if
     if (.not. config%use_aerosols .or. .not. config%do_lw_aerosol_scattering) then
       allocate(acc_trans(ng,nlev,istartcol:iendcol),acc_su(ng,nlev,istartcol:iendcol), &
            & acc_sd(ng,nlev,istartcol:iendcol),acc_up(ng,nlev+1,istartcol:iendcol), &

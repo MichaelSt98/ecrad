@@ -1,5 +1,36 @@
 # ecCKD + Tripleclouds accelerator port: working notes
 
+## Full-node performance target (clarified 2026-11-27)
+
+The target is **all four A100s versus all 128 physical EPYC cores** on a node,
+not one GPU versus one CPU thread. All earlier ratios below are single-device/
+single-thread development measurements and do not establish full-node parity.
+Use CPU NPROMA **8 and 32**, and GPU NPROMA **32 and 1024**, as requested.
+The new device batch limit is 1024, so the latter case is not silently split
+into 128-column solver dispatches. Planck staging still uses 32-column batches.
+
+The existing McICA g-point GPU path provides useful patterns: persistent
+block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
+for column/level diagnostics. In the 128-column SW Nsight capture, automatic
+mapping used 17,664 gangs of 128 threads for diagnostics (186 registers/thread),
+versus only 32 gangs for the recurrence (117 registers/thread). The diagnostics
+mapping is now explicit `GANG VECTOR COLLAPSE(2)`, retaining serial g-point
+summation. The combined corrected A100 run (34189436) passed 76/78 tests, with
+only the known SP SW failures; CPU OpenMP regression passed 64/64 with four
+threads. Full-node timings and the new launch layout still need measurement.
+
+`test/benchmark_tripleclouds_node.py` prepares four verified, disjoint input
+shards (4,240 columns each), runs one process per GPU, checks device execution
+and actual CPU thread count, and reconstructs outputs for comparison. It uses
+five process groups, one warm-up plus nine measured iterations per group.
+GPU processes synchronize outside each timed interval; node time is latest
+completion minus earliest start using a shared POSIX monotonic clock.
+Fortran `SYSTEM_CLOCK` epochs differed between processes in the local barrier
+test, so those absolute timestamps must not be used for node makespans.
+The corrected two-process clock/barrier test had 0.135-0.141 ms start skew
+and identical outputs; five Python sharding/timing/numerical-gate tests pass.
+The earlier per-process elapsed durations are unaffected by clock epochs.
+
 ## Status
 
 The current implementation is a **hybrid baseline**, not a full GPU port.
@@ -7,6 +38,18 @@ The OpenACC interface and Tripleclouds solvers offload several calculations,
 but retain host preparation and diagnostics and use extensive staging between
 device kernels and host code. The details and validation are recorded below.
 The explicit transfers are a correctness bridge, not a performance solution.
+
+The new block LW path covers cloud scattering/absorption with no LW aerosol
+scattering, dispatches adding and sweeping over columns/g-points, and computes
+broadband/spectral diagnostics and derivatives on device. The existing aerosol
+scattering path remains as fallback. Corrected A100 regression passed 76/78
+(34189436), with only the known SP SW failures. The first candidate failed DP
+derivative comparisons: in all-clear columns, the host's skipped cloudy sweep
+leaves the TOA spectrum as its derivative weighting input. The optimized path
+now preserves that historical behavior rather than silently fixing the science.
+The array LW scattering formula and its thin-layer branch are unchanged.
+The isolated block sweep passed both precisions (34190834), including non-unit
+starting columns, different cloud tops, clear transitions and all-clear columns.
 
 Known numerical TODO: `SHORTWAVE_STABILITY_TODO.md` tracks the accepted
 single-precision GPU clear-region deviations and the opt-in stable-formula

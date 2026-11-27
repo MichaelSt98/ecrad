@@ -2,8 +2,10 @@
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_tripleclouds_adding_lw
   use parkind1, only : jprb
+  use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_lw, only : tripleclouds_adding_up_lw_acc, tripleclouds_sweep_down_lw_acc
+  use radiation_tripleclouds_lw, only : tripleclouds_adding_up_lw_acc, tripleclouds_sweep_down_lw_acc, &
+       & tripleclouds_block_sweep_lw_acc
   use radiation_matrix, only : singlemat_x_vec
   implicit none
   integer, parameter :: ng=5,nlev=4,first=2,last=4
@@ -18,6 +20,8 @@ program acc_tripleclouds_adding_lw
   real(jprb) :: ba(ng,3),bs(ng,3),inv(ng,3),tol
   real(jprb) :: ftop(ng),fu(ng,3,nlev+1),fd(ng,3,nlev+1)
   real(jprb) :: fuh(ng,3,nlev+1),fdh(ng,3,nlev+1),down(ng,3),up(ng,3)
+  real(jprb) :: tc(ng,nlev,first:last),suc(ng,nlev,first:last),dc(ng,nlev+1,first:last)
+  real(jprb) :: bu(ng,3,nlev+1,first:last),bd(ng,3,nlev+1,first:last)
 
   clear=.false.
   clear(0,:)=.true.
@@ -127,5 +131,44 @@ program acc_tripleclouds_adding_lw
   if (maxval(abs(fd(:,:,top(i)+1:nlev+1)-fdh(:,:,top(i)+1:nlev+1))) > tol) &
        & error stop 'sweep down mismatch'
   !$acc exit data delete(ftop,fu,fd)
+  tc=0.7_jprb
+  suc=0.1_jprb
+  dc=0.25_jprb
+  !$acc enter data copyin(tc,suc,dc) create(bu,bd)
+  call tripleclouds_block_sweep_lw_acc(ng,nlev,first,last,top,clear,v,refl,trans,sd,ta,ts,tc,suc,dc,bu,bd)
+  !$acc update host(bu,bd) async(1)
+  !$acc wait(1)
+  if (.not. all(ieee_is_finite(bu)) .or. .not. all(ieee_is_finite(bd))) error stop 'non-finite block sweep'
+  do i=first,last
+    fuh=0.0_jprb
+    fdh=0.0_jprb
+    fdh(:,1,1:top(i))=dc(:,1:top(i),i)
+    fuh(:,1,top(i))=tsh(:,1,top(i),i)+tah(:,1,top(i),i)*dc(:,top(i),i)
+    do k=top(i)-1,1,-1
+      fuh(:,1,k)=tc(:,k,i)*fuh(:,1,k+1)+suc(:,k,i)
+    end do
+    do r=1,3
+      down(:,r)=v(r,1,top(i),i)*dc(:,top(i),i)
+    end do
+    do k=top(i),nlev
+      if (clear(k,i)) then
+        down(:,1)=(trans(:,1,k,i)*down(:,1)+refl(:,1,k,i)*tsh(:,1,k+1,i)+sd(:,1,k,i)) &
+             & /(1.0_jprb-refl(:,1,k,i)*tah(:,1,k+1,i))
+        up(:,1)=tsh(:,1,k+1,i)+down(:,1)*tah(:,1,k+1,i)
+        down(:,2:3)=0.0_jprb
+        up(:,2:3)=0.0_jprb
+      else
+        down=(trans(:,:,k,i)*down+refl(:,:,k,i)*tsh(:,:,k+1,i)+sd(:,:,k,i)) &
+             & /(1.0_jprb-refl(:,:,k,i)*tah(:,:,k+1,i))
+        up=tsh(:,:,k+1,i)+down*tah(:,:,k+1,i)
+      end if
+      if (.not.(clear(k,i).and.clear(k+1,i))) down=singlemat_x_vec(ng,ng,3,v(:,:,k+1,i),down)
+      fuh(:,:,k+1)=up
+      fdh(:,:,k+1)=down
+    end do
+    if (maxval(abs(bu(:,:,:,i)-fuh)) > tol) error stop 'block sweep up mismatch'
+    if (maxval(abs(bd(:,:,:,i)-fdh)) > tol) error stop 'block sweep down mismatch'
+  end do
+  !$acc exit data delete(tc,suc,dc,bu,bd)
   !$acc exit data delete(top,clear,frac,u,v,refl,trans,su,sd,emission,albedo,ta,ts)
 end program acc_tripleclouds_adding_lw
