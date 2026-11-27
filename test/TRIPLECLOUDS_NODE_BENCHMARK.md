@@ -153,3 +153,13 @@ the slope is not the first-call component latency or a production runtime.
 Treat disagreement between adjacent slopes, negative estimates or large
 residuals as evidence that the estimate is unreliable. Use both this controlled
 comparison and ordinary whole-scheme timings before claiming component parity.
+
+GPU replay builds also record direct SW intervals without NVTX. Preceding LW
+work is drained before timing, and each timed SW boundary completes before its
+timer stops. Reports separate first and additional solve costs, summing tiles
+per rank and taking the maximum rank work per iteration. This avoids subtracting
+variable gas-optics/host-staging costs, but remains a **maximum rank work**
+measurement, not synchronized standalone component makespan. The replay
+linearity screen rejects nonpositive adjacent slopes, adjacent ratios above
+1.25, or fit residuals above 10% of one fitted solve; it is a diagnostic screen,
+not a statistical confidence interval.

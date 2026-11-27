@@ -205,6 +205,9 @@ contains
        &  single_level, thermodynamics, gas, cloud, aerosol, flux)
 
     use parkind1,                 only : jprb
+#if defined(ECRAD_SW_COMPONENT_REPLAY) && defined(_OPENACC)
+    use iso_fortran_env,          only : replay_int64 => int64, replay_real64 => real64
+#endif
     use yomhook,                  only : lhook, dr_hook, jphook
 
     use radiation_io,             only : nulout, nulerr, radiation_abort
@@ -272,6 +275,10 @@ contains
     ! Dedicated component experiment only, never enabled in performance builds.
     integer :: n_sw_replays, jreplay, i_replay_status
     character(len=32) :: sw_replays_str
+#ifdef _OPENACC
+    integer(replay_int64) :: sw_clock_start, sw_clock_end, sw_clock_rate
+    real(replay_real64) :: sw_first_seconds, sw_total_seconds, sw_elapsed_seconds
+#endif
 #endif
 
     ! Layer optical depth, single scattering albedo and asymmetry factor of
@@ -740,7 +747,15 @@ contains
           read(sw_replays_str,*,iostat=i_replay_status) n_sw_replays
           if (i_replay_status /= 0) error stop 'Invalid ECRAD_SW_COMPONENT_REPLAYS'
           if (n_sw_replays < 1 .or. n_sw_replays > 100) error stop 'SW component replays must be in 1:100'
+#ifdef _OPENACC
+          sw_total_seconds=0.0_replay_real64
+          ! Drain preceding LW work outside the isolated SW timing boundary.
+          !$acc wait
+#endif
           do jreplay=1,n_sw_replays
+#ifdef _OPENACC
+          call system_clock(sw_clock_start,sw_clock_rate)
+#endif
 #endif
           ECRAD_PROFILE_START("tc/sw/total")
           ECRAD_PROFILE_START("tc/sw/input_bridge")
@@ -775,7 +790,18 @@ contains
           ECRAD_PROFILE_END
           ECRAD_PROFILE_END
 #ifdef ECRAD_SW_COMPONENT_REPLAY
+#ifdef _OPENACC
+          !$acc wait
+          call system_clock(sw_clock_end)
+          sw_elapsed_seconds=real(sw_clock_end-sw_clock_start,replay_real64)/real(sw_clock_rate,replay_real64)
+          sw_total_seconds=sw_total_seconds+sw_elapsed_seconds
+          if (jreplay == 1) sw_first_seconds=sw_elapsed_seconds
+#endif
           end do
+#ifdef _OPENACC
+          write(nulout,'(a,i0,2(1x,es24.16))') 'SW_COMPONENT_SECONDS ', &
+               & n_sw_replays,sw_first_seconds,sw_total_seconds
+#endif
 #endif
         elseif (config%i_solver_sw == ISolverHomogeneous) then
           ! Compute fluxes using the homogeneous solver

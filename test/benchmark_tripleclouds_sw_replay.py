@@ -21,12 +21,38 @@ def replay_slope(points):
     my = statistics.mean(y for _, y in points)
     slope = sum((x-mx)*(y-my) for x, y in points) / sum((x-mx)**2 for x, _ in points)
     intercept = my-slope*mx
+    adjacent = [(yb-ya)/(xb-xa) for (xa, ya), (xb, yb) in zip(points, points[1:])]
+    residual = max(abs(y-(intercept+slope*x)) for x, y in points)
     return {
         "seconds_per_extra_sw_solve": slope,
         "intercept_seconds": intercept,
-        "adjacent_slopes_seconds": [(yb-ya)/(xb-xa) for (xa, ya), (xb, yb) in zip(points, points[1:])],
-        "max_fit_residual_seconds": max(abs(y-(intercept+slope*x)) for x, y in points),
+        "adjacent_slopes_seconds": adjacent,
+        "max_fit_residual_seconds": residual,
+        "passes_linearity_screen": min(adjacent) > 0 and max(adjacent) <= 1.25*min(adjacent)
+                                  and residual <= .1*slope,
     }
+
+
+def direct_gpu_times(log, count, iterations):
+    """Sum tile-local SW work between driver iteration-end records."""
+    results, first, total, tiles = [], 0.0, 0.0, 0
+    for line in log.read_text().splitlines():
+        if line.startswith("SW_COMPONENT_SECONDS "):
+            _, actual, initial, elapsed = line.split()
+            if int(actual) != count:
+                raise ValueError(f"{log}: replay count mismatch")
+            first += float(initial)
+            total += float(elapsed)
+            tiles += 1
+        elif line.startswith("PERF_BOUNDS "):
+            if not tiles:
+                raise ValueError(f"{log}: missing direct SW timing")
+            results.append({"first_solve_seconds": first, "mean_solve_seconds": total/count,
+                            "extra_solve_seconds": (total-first)/(count-1) if count > 1 else None})
+            first, total, tiles = 0.0, 0.0, 0
+    if len(results) != iterations or tiles:
+        raise ValueError(f"{log}: incomplete SW timing iterations")
+    return results[1:]  # Discard warm-up just as for the node timing.
 
 
 def main():
@@ -86,6 +112,25 @@ def main():
     for label in reports[args.replays[0]]["cases"]:
         points = [(count, reports[count]["cases"][label]["median_seconds"]) for count in args.replays]
         result["cases"][label] = {"node_time_points": points, **replay_slope(points)}
+        if label.startswith("gpu-"):
+            direct = {}
+            for count in args.replays:
+                per_iteration = []
+                for group in range(len(reports[count]["cases"][label]["groups"])):
+                    logs = [root / f"replays-{count}" / f"{label}-p{group}-r{rank}.log"
+                            for rank in range(len(reports[count]["gpu_host_cores"]))]
+                    rank_times = [direct_gpu_times(log, count, args.iterations) for log in logs]
+                    per_iteration.extend({
+                        key: max(rows[it][key] for rows in rank_times)
+                        for key in rank_times[0][it] if rank_times[0][it][key] is not None
+                    } for it in range(args.iterations-1))
+                direct[count] = {key: statistics.median(row[key] for row in per_iteration)
+                                 for key in per_iteration[0]}
+            result["cases"][label]["direct_max_rank_work_seconds"] = direct
+    result["notes"].append("Direct GPU timing sums isolated tile SW intervals per rank and reports "
+                           "the median of each iteration's maximum rank work. It is NOT a synchronized "
+                           "standalone SW makespan. Explicit waits exclude preceding LW work; "
+                           "these dedicated timings must not replace production end-to-end samples.")
     (root / "sw-component-costs.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
 

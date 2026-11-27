@@ -167,6 +167,30 @@ versus replay count, and reports adjacent slopes and residuals rather than
 mistaking kernel duration for full component cost. Replay builds and timings
 are explicitly separate from the production benchmark builds/results.
 
+Initial replay experiment 34213423:
+`/perm/nams/opt/opencode-v2/ecckd-tc-sw-replay-34213423/sw-component-costs.json`.
+The CPU NPROMA 8 slope is 46.96 ms (adjacent slopes 45.23/48.70 ms),
+and CPU NPROMA 32 is 58.62 ms (59.34/57.90 ms). Saved outputs pass the
+same within/cross-count comparison gates.
+GPU NPROMA 32 gives 192.66 ms incremental cost, but the 1024-column ordinary
+and logical-32 resident fits are nonmonotonic and must be rejected. Logical
+1024 resident gives 29.47 ms with adjacent slopes 24.51/34.43 ms, not stable
+enough for a parity claim. In particular, added SW solves sometimes reduce
+whole-scheme time, so upstream/allocation variation overwhelms subtraction.
+Do not present the negative slope or 27.64 ms logical-32 fitted slope as
+component performance.
+
+The follow-up dedicated GPU replay instrumentation times each complete SW
+boundary directly, drains preceding LW work outside it, and records first
+versus additional solves. The report sums tile intervals per rank and takes
+the maximum rank work per iteration; this is explicitly not synchronized
+standalone SW makespan. Production builds remain unchanged. An automatic
+linearity screen flags nonpositive/inconsistent adjacent replay slopes.
+
+For current testing retain the single Slurm launcher with four bound GPU
+worker processes; a future switch to four Slurm tasks with one GPU each is
+deferred, as agreed with the user.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic
