@@ -471,6 +471,32 @@ This still does not identify which compiler/CPU memory mechanism causes it;
 the explicit-loop layout candidate remains a separate experiment.
 Reports: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-batch-components-34344213-*/`.
 
+Host explicit-loop experiment **34344577**, same internal-2048/LW-packing
+physics, all saved SP fields identical and fingerprints stable:
+
+| Logical NPROMA 32 driver tile | Baseline ms | Host-loop candidate ms | Baseline repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1536 | 48.139 | 47.408 | 48.707 |
+| 2048 | — | 52.091 | — |
+| 4096 | 142.423 | 47.792 | 140.420 |
+| 8192 requested (4240 active) | 42.493 | 47.312 | 46.205 |
+
+This removes the extreme tile-4096 penalty but is not uniformly faster;
+do not adopt as-is. It implicates host traversal/layout, without proving a
+particular cache/compiler mechanism. Full-shard baseline variability remains.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-clear-layout-34344577-*/`.
+
+A separate device-cloud-flags candidate uses the fraction already mapped
+by both solver wrappers for region/overlap calculations. It adds a shared
+`radiation_regions` mask/top kernel, preserves `fraction <= 0` (not the PDF
+threshold), clear sentinel interfaces and all-clear top=nlev+1, and keeps
+queue-1 ordering explicit. Plain host callers get a per-call fraction mapping;
+there is no cross-call cache or global mutable workspace.
+Extended DP/SP region tests cover non-unit columns, changing fresh mappings,
+all-clear/mixed/tiny-positive fractions, both optional-top forms and stale host
+fraction copies. Performance and full regression validation are pending.
+Source: `/perm/nams/opt/opencode-v2/ecckd-tc-device-cloud-flags-source/`.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four
