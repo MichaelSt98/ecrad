@@ -2,10 +2,11 @@
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_tripleclouds_clear_sw
   use parkind1, only : jprb
+  use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use openacc, only : acc_on_device, acc_device_host
   use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc, &
        & tripleclouds_cloudy_column_sw_acc, tripleclouds_clear_adding_sw_acc, &
-       & tripleclouds_adding_sw_acc, tripleclouds_down_layer_sw_acc
+       & tripleclouds_adding_sw_acc, tripleclouds_down_layer_sw_acc, tripleclouds_down_column_sw_acc
   use radiation_two_stream, only : calc_ref_trans_sw
   implicit none
   integer, parameter :: ng=7,nlev=4
@@ -21,6 +22,9 @@ program acc_tripleclouds_clear_sw
   real(jprb) :: overlap(3,3,nlev+1),below(3),belowd(3)
   real(jprb) :: dn(ng,3),up(ng,3),dd(ng,3),dnh(ng,3),uph(ng,3),ddh(ng,3)
   real(jprb) :: dnc(ng),upc(ng),ddc(ng),dnch(ng),upch(ng),ddch(ng)
+  real(jprb) :: profile_dn(ng,3,nlev),profile_up(ng,3,nlev),profile_dd(ng,3,nlev)
+  real(jprb) :: profile_dnc(ng,nlev),profile_upc(ng,nlev),profile_ddc(ng,nlev)
+  real(jprb) :: mapped_dn(ng,3),mapped_dd(ng,3)
   logical :: clear(0:nlev+1)
   integer :: band(ng),i,k,j,on_host,reg,b,reg2
   do k=1,nlev
@@ -224,5 +228,45 @@ program acc_tripleclouds_clear_sw
          & maxval(abs(dd-ddh)) > tol) error stop 'all-sky downward mismatch'
     if (maxval(abs(dnc-dnch)) > tol .or. maxval(abs(upc-upch)) > tol .or. &
          & maxval(abs(ddc-ddch)) > tol) error stop 'clear downward mismatch'
+  end do
+  ! Compare the complete sweep against the independently tested layer kernel
+  ! and host overlap, with clear/cloudy transitions and clear diagnostics on/off.
+  do i=1,2
+    dn=0.15_jprb
+    dd=0.45_jprb
+    dnc=0.2_jprb
+    ddc=0.5_jprb
+    call tripleclouds_down_column_sw_acc(ng,nlev,clear,i==1,overlap,rh,th,tdh,tth, &
+         & cr,ct,ctd,ctt,h3,hd3,albh,albdh,dn,dd,dnc,ddc, &
+         & profile_dn,profile_up,profile_dd,profile_dnc,profile_upc,profile_ddc)
+    if (.not. all(ieee_is_finite(profile_dn)) .or. .not. all(ieee_is_finite(profile_up)) .or. &
+         & .not. all(ieee_is_finite(profile_dd)) .or. .not. all(ieee_is_finite(profile_dnc)) .or. &
+         & .not. all(ieee_is_finite(profile_upc)) .or. .not. all(ieee_is_finite(profile_ddc))) &
+         & error stop 'non-finite column shortwave sweep'
+    do k=1,nlev
+      call tripleclouds_down_layer_sw_acc(ng,clear(k),i==1,rh(:,k),th(:,k),tdh(:,k),tth(:,k), &
+           & cr(:,:,k),ct(:,:,k),ctd(:,:,k),ctt(:,:,k),h3(:,:,k+1),hd3(:,:,k+1),albh(:,k+1),albdh(:,k+1), &
+           & dn,up,dd,dnc,upc,ddc)
+      if (.not. (clear(k) .and. clear(k+1))) then
+        mapped_dn=0.0_jprb
+        mapped_dd=0.0_jprb
+        do reg=1,3
+          do reg2=1,3
+            mapped_dn(:,reg)=mapped_dn(:,reg)+overlap(reg,reg2,k+1)*dn(:,reg2)
+            mapped_dd(:,reg)=mapped_dd(:,reg)+overlap(reg,reg2,k+1)*dd(:,reg2)
+          end do
+        end do
+        dn=mapped_dn
+        dd=mapped_dd
+      end if
+      if (maxval(abs(profile_dn(:,:,k)-dn)) > tol) error stop 'column diffuse downward mismatch'
+      if (maxval(abs(profile_dd(:,:,k)-dd)) > tol) error stop 'column direct downward mismatch'
+      if (maxval(abs(profile_up(:,:,k)-up)) > tol) error stop 'column upward mismatch'
+      if (i == 1) then
+        if (maxval(abs(profile_dnc(:,k)-dnc)) > tol) error stop 'column clear diffuse mismatch'
+        if (maxval(abs(profile_ddc(:,k)-ddc)) > tol) error stop 'column clear direct mismatch'
+        if (maxval(abs(profile_upc(:,k)-upc)) > tol) error stop 'column clear upward mismatch'
+      end if
+    end do
   end do
 end program acc_tripleclouds_clear_sw

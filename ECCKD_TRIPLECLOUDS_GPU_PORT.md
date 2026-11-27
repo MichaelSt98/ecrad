@@ -239,6 +239,25 @@ The full configuration, logs, outputs and build directories are retained under
 `/perm/nams/opt/opencode-v2/ecckd-tc-benchmark-5eb7eba/`. These results
 describe the hybrid baseline, not a completed GPU port.
 
+On 2026-11-27, corrected LW column scattering plus whole-column SW downward
+propagation/overlap (job 34178645, `ac6-309`, same hardware model, compiler,
+workload and NPROMA=200) gave post-warm-up GPU times of **37.7106, 37.8492,
+37.7432 s** in three separate processes, each with one warm-up and one
+measured iteration. Median **37.7432 s** is 12.34 times faster than the
+historic single 465.799 s sample. A CPU process in the same allocation
+measured **10.8363 s** after warm-up, so this GPU candidate is still **3.48
+times slower than one CPU thread**, not at CPU parity. The old and new GPU
+timings are not a paired same-node repeated experiment; only the new GPU
+measurement has three process samples.
+
+All saved numeric fields in all three GPU outputs were finite and identical
+to `gpu-sw-column.nc`. Versus the same-allocation CPU output, the maximum
+saved LW/SW flux differences remain 8.71e-8/3.73e-7 W m-2, and the maximum
+LW derivative difference is 2.96e-10. Logs and results are
+`cpu-column-sweeps.*`, `gpu-column-sweeps-{1,2,3}.*` in the benchmark directory.
+These measurements predate the block-wide SW candidate and do not establish
+its correctness or performance.
+
 ### Nsight Systems staging profile (2026-11-27)
 
 Job 34177063 profiled `6d7ea5a` with Nsight Systems 2024.1.1 on
@@ -280,6 +299,30 @@ full-node CPU scaling remains a separate benchmark requirement.
 
 ## Next milestones
 
+In progress after the staging profile:
+
+- A block-wide SW path dispatches optics over columns/layers/g-points and
+  fused adding/downward recurrences over columns/g-points. It retains scratch
+  on device, including overlap conversion, broadband and spectral diagnostics;
+  only final diagnostics return to the host bridge. Batches currently contain
+  up to 128 columns to bound scratch independently of the caller's block size.
+  This cap and the input NPROMA need performance tuning: 128 x 32 SW g-points
+  still supplies relatively few independent recurrence threads on an A100.
+- The focused block test compares against the preceding column kernels in both
+  delta-scaling modes with non-unit first column, clear/cloudy transitions,
+  low sun and nighttime. CPU regression passed 64/64; GPU gates and a new
+  three-process timing/Nsight run are submitted, not yet accepted.
+- `test/ifs/compare_tripleclouds_outputs.py` reports all numeric saved-field
+  absolute differences and rejects non-finite outputs. It complements, not
+  replaces, the existing numerical CTest comparisons and their tolerances.
+- The first uncorrected LW candidate's full-input output
+  (`gpu-lw-column.nc`, job 34177775) is rejected: maximum net-LW discrepancy
+  from the preceding GPU output is 91.29 W m-2. Do not use its timing.
+  The corrected candidate is being measured separately.
+- Remaining structural work includes block-wide LW dispatch and diagnostics/
+  derivatives, removal of the top-level host optics/flux bridges, batch-size/
+  NPROMA tuning, and concurrency validation. No CPU parity is claimed.
+
 - LW scattering now batches the cloudy regions/layers of each column, retaining
   the original array two-stream routine and its thin-layer branch. Scratch
   memory is bounded to one column. Focused tests cover zero/thin optical depths,
@@ -288,8 +331,13 @@ full-node CPU scaling remains a separate benchmark requirement.
   regression caught an initial off-by-one slice, which was corrected before
   accepting the change. CPU regression passed 64/64; the corrected combined
   column-staging GPU run passed 74/76 (job 34178327), with only the two known
-  SP per-band SW failures at 0.0020752 W m-2. Timings are pending and will be
-  recorded separately; this is still a per-column staging optimization.
+  SP per-band SW failures at 0.0020752 W m-2. Combined timing is recorded above;
+  this is still a per-column staging optimization.
+- The SW downward sweep now retains all levels' state and performs overlap
+  on device, returning profiles once per column for the original host
+  diagnostics. Its unit test compares with the preceding layer kernel and
+  host overlap, with clear diagnostics enabled/disabled. Combined CPU/GPU
+  regression and full-input numerical/performance results are recorded above.
 
 In progress: a per-layer staged GPU implementation of shortwave cloudy
 optics passed isolated A100 comparisons for both precisions and both

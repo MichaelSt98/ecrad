@@ -263,6 +263,91 @@ contains
     !$acc end data
   end subroutine tripleclouds_down_layer_sw_acc
 
+  ! Downward sweep and interface overlap for an entire column. Each g-point
+  ! keeps its three-region state on device through the sequential level loop.
+  ! Return profiles once for the existing host diagnostics.
+  subroutine tripleclouds_down_column_sw_acc(ng,nlev,clear,do_clear,v,rc,tc,tdc,ttc, &
+       & r,t,td,tt,a,ad,ac,adc,dn0,direct0,dnc0,directc0,dn,up,direct,dnc,upc,directc)
+    use parkind1, only : jprb
+    implicit none
+    integer, intent(in) :: ng,nlev
+    logical, intent(in) :: clear(0:nlev+1),do_clear
+    real(jprb), intent(in) :: v(3,3,nlev+1)
+    real(jprb), intent(in) :: rc(ng,nlev),tc(ng,nlev),tdc(ng,nlev),ttc(ng,nlev)
+    real(jprb), intent(in) :: r(ng,2:3,nlev),t(ng,2:3,nlev),td(ng,2:3,nlev),tt(ng,2:3,nlev)
+    real(jprb), intent(in) :: a(ng,3,nlev+1),ad(ng,3,nlev+1),ac(ng,nlev+1),adc(ng,nlev+1)
+    real(jprb), intent(in) :: dn0(ng,3),direct0(ng,3),dnc0(ng),directc0(ng)
+    real(jprb), intent(out) :: dn(ng,3,nlev),up(ng,3,nlev),direct(ng,3,nlev)
+    real(jprb), intent(out) :: dnc(ng,nlev),upc(ng,nlev),directc(ng,nlev)
+    real(jprb) :: diff(3),beam(3),diff_below(3),beam_below(3),diff_clear,beam_clear
+    integer :: jg,jlev,jreg,jreg2
+    !$acc data copyin(clear,v,rc,tc,tdc,ttc,r,t,td,tt,a,ad,ac,adc,dn0,direct0,dnc0,directc0) &
+    !$acc      copyout(dn,up,direct,dnc,upc,directc)
+    !$acc parallel loop private(diff,beam,diff_below,beam_below,diff_clear,beam_clear,jlev,jreg,jreg2)
+    do jg=1,ng
+      diff(:)=dn0(jg,:)
+      beam(:)=direct0(jg,:)
+      diff_clear=0.0_jprb
+      beam_clear=0.0_jprb
+      if (do_clear) then
+        diff_clear=dnc0(jg)
+        beam_clear=directc0(jg)
+      end if
+      !$acc loop seq
+      do jlev=1,nlev
+        if (do_clear) then
+          diff_clear=(tc(jg,jlev)*diff_clear+beam_clear &
+               & *(ttc(jg,jlev)*adc(jg,jlev+1)*rc(jg,jlev)+tdc(jg,jlev))) &
+               & /(1.0_jprb-rc(jg,jlev)*ac(jg,jlev+1))
+          beam_clear=ttc(jg,jlev)*beam_clear
+        end if
+        dnc(jg,jlev)=diff_clear
+        directc(jg,jlev)=beam_clear
+        upc(jg,jlev)=0.0_jprb
+        if (do_clear) then
+          upc(jg,jlev)=beam_clear*adc(jg,jlev+1)+diff_clear*ac(jg,jlev+1)
+        end if
+        diff(1)=(tc(jg,jlev)*diff(1)+beam(1) &
+             & *(ttc(jg,jlev)*ad(jg,1,jlev+1)*rc(jg,jlev)+tdc(jg,jlev))) &
+             & /(1.0_jprb-rc(jg,jlev)*a(jg,1,jlev+1))
+        beam(1)=ttc(jg,jlev)*beam(1)
+        up(jg,1,jlev)=beam(1)*ad(jg,1,jlev+1)+diff(1)*a(jg,1,jlev+1)
+        !$acc loop seq
+        do jreg=2,3
+          if (clear(jlev)) then
+            diff(jreg)=0.0_jprb
+            beam(jreg)=0.0_jprb
+            up(jg,jreg,jlev)=0.0_jprb
+          else
+            diff(jreg)=(t(jg,jreg,jlev)*diff(jreg)+beam(jreg) &
+                 & *(tt(jg,jreg,jlev)*ad(jg,jreg,jlev+1)*r(jg,jreg,jlev)+td(jg,jreg,jlev))) &
+                 & /(1.0_jprb-r(jg,jreg,jlev)*a(jg,jreg,jlev+1))
+            beam(jreg)=tt(jg,jreg,jlev)*beam(jreg)
+            up(jg,jreg,jlev)=beam(jreg)*ad(jg,jreg,jlev+1)+diff(jreg)*a(jg,jreg,jlev+1)
+          end if
+        end do
+        if (.not. (clear(jlev) .and. clear(jlev+1))) then
+          !$acc loop seq
+          do jreg=1,3
+            diff_below(jreg)=0.0_jprb
+            beam_below(jreg)=0.0_jprb
+            !$acc loop seq
+            do jreg2=1,3
+              diff_below(jreg)=diff_below(jreg)+v(jreg,jreg2,jlev+1)*diff(jreg2)
+              beam_below(jreg)=beam_below(jreg)+v(jreg,jreg2,jlev+1)*beam(jreg2)
+            end do
+          end do
+          diff(:)=diff_below(:)
+          beam(:)=beam_below(:)
+        end if
+        dn(jg,:,jlev)=diff(:)
+        direct(jg,:,jlev)=beam(:)
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc end data
+  end subroutine tripleclouds_down_column_sw_acc
+
   !---------------------------------------------------------------------
   ! This module contains just one subroutine, the shortwave
   ! "Tripleclouds" solver in which cloud inhomogeneity is treated by
@@ -381,7 +466,14 @@ contains
 
     ! ...clear-sky equivalent (no distinction between "above/below")
     real(jprb), dimension(config%n_g_sw) &
-         &  :: direct_dn_clear, flux_dn_clear, flux_up_clear
+          &  :: direct_dn_clear, flux_dn_clear, flux_up_clear
+#ifdef _OPENACC
+    ! One-column profiles bound staging memory independently of NPROMA.
+    real(jprb) :: acc_dn(config%n_g_sw,3,nlev),acc_up(config%n_g_sw,3,nlev)
+    real(jprb) :: acc_direct(config%n_g_sw,3,nlev)
+    real(jprb) :: acc_dnc(config%n_g_sw,nlev),acc_upc(config%n_g_sw,nlev)
+    real(jprb) :: acc_directc(config%n_g_sw,nlev)
+#endif
 
     ! Clear-sky equivalent, but actually its reciprocal to replace
     ! some divisions by multiplications
@@ -792,16 +884,24 @@ contains
         end if
       end if
 
+#ifdef _OPENACC
+      call tripleclouds_down_column_sw_acc(ng,nlev,is_clear_sky_layer,config%do_clear,v_matrix(:,:,:,jcol), &
+           & reflectance_clear,transmittance_clear,trans_dir_diff_clear,trans_dir_dir_clear, &
+           & reflectance,transmittance,trans_dir_diff,trans_dir_dir,total_albedo,total_albedo_direct, &
+           & total_albedo_clear,total_albedo_clear_direct,flux_dn,direct_dn,flux_dn_clear,direct_dn_clear, &
+           & acc_dn,acc_up,acc_direct,acc_dnc,acc_upc,acc_directc)
+#endif
       ! Final loop back down through the atmosphere to compute fluxes
       do jlev = 1,nlev
 #ifdef _OPENACC
-        call tripleclouds_down_layer_sw_acc(ng,is_clear_sky_layer(jlev),config%do_clear, &
-             & reflectance_clear(:,jlev),transmittance_clear(:,jlev), &
-             & trans_dir_diff_clear(:,jlev),trans_dir_dir_clear(:,jlev), &
-             & reflectance(:,:,jlev),transmittance(:,:,jlev),trans_dir_diff(:,:,jlev),trans_dir_dir(:,:,jlev), &
-             & total_albedo(:,:,jlev+1),total_albedo_direct(:,:,jlev+1), &
-             & total_albedo_clear(:,jlev+1),total_albedo_clear_direct(:,jlev+1), &
-             & flux_dn,flux_up,direct_dn,flux_dn_clear,flux_up_clear,direct_dn_clear)
+        flux_dn=acc_dn(:,:,jlev)
+        flux_up=acc_up(:,:,jlev)
+        direct_dn=acc_direct(:,:,jlev)
+        if (config%do_clear) then
+          flux_dn_clear=acc_dnc(:,jlev)
+          flux_up_clear=acc_upc(:,jlev)
+          direct_dn_clear=acc_directc(:,jlev)
+        end if
 #else
         if (config%do_clear) then
           do jg = 1,ng
@@ -844,8 +944,7 @@ contains
             end do
           end do
         end if
-#endif
-        
+
         if (.not. (is_clear_sky_layer(jlev) &
              &    .and. is_clear_sky_layer(jlev+1))) then
           ! Account for overlap rules in translating fluxes just above
@@ -855,7 +954,8 @@ contains
           direct_dn = singlemat_x_vec(ng,ng,nregions, &
                &  v_matrix(:,:,jlev+1,jcol), direct_dn)
         end if ! Otherwise the fluxes in each region are the same so
-               ! nothing to do
+                ! nothing to do
+#endif
 
         ! Store the broadband fluxes. The intrinsic "sum" command has
         ! been found to be very slow; better performance is found on
