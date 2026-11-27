@@ -409,14 +409,13 @@ contains
         if (config%i_gas_model_sw == IGasModelECCKD &
              &   .or. config%i_gas_model_lw == IGasModelECCKD) then
 #if defined(_OPENACC) || defined(OMPGPU)
-          ! ecCKD still executes on the host.  The driver may have filled
-          ! these inputs on the device, and get_albedos produced lw_albedo
-          ! there.  Transfer only the fields read by ecCKD.
+          ! Temperature preparation is still host based. OpenMP-target also
+          ! retains the host gas-optics implementation; OpenACC optical and
+          ! Planck outputs are kept on device.
           !$ACC WAIT(1)
           !$ACC UPDATE HOST(thermodynamics%pressure_hl, thermodynamics%temperature_hl, gas%mixing_ratio)
           !$OMP TARGET UPDATE FROM(thermodynamics%pressure_hl, thermodynamics%temperature_hl, gas%mixing_ratio)
           if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
-            !$ACC UPDATE HOST(single_level%skin_temperature, lw_albedo)
             !$OMP TARGET UPDATE FROM(single_level%skin_temperature, lw_albedo)
           end if
 #endif
@@ -425,7 +424,7 @@ contains
                &  od_lw, od_sw, ssa_sw, lw_albedo=lw_albedo, &
                &  planck_hl=planck_hl, lw_emission=lw_emission, &
 #ifdef _OPENACC
-               &  incoming_sw=incoming_sw, do_resident_optics=.true.)
+               &  incoming_sw=incoming_sw, do_resident_optics=.true., do_resident_planck=.true.)
 #else
                &  incoming_sw=incoming_sw)
 #endif
@@ -436,9 +435,7 @@ contains
             !$OMP TARGET UPDATE TO(od_sw, ssa_sw, incoming_sw)
           end if
           if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
-            ! Planck staging is still host based; optical depths and incoming
-            ! SW radiation are already current on the OpenACC device.
-            !$ACC UPDATE DEVICE(planck_hl, lw_emission) ASYNC(1)
+            ! All ecCKD outputs are already current on the OpenACC device.
             !$OMP TARGET UPDATE TO(od_lw, planck_hl, lw_emission)
           end if
 #endif

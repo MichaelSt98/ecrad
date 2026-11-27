@@ -262,6 +262,49 @@ calculation. They exercise columns 7:1035 of 1041, partial 32/1024-column
 batches, nonuniform temperatures/albedo, and verify both default host and
 opt-in resident optical-output conventions.
 
+### Resident Planck packing/scattering (34227961 / 34228139 / 34228727)
+
+An independent `do_resident_planck` opt-in keeps mapped Planck outputs on
+device, packs temperature/emissivity inputs there, and scatters interpolation
+results directly to `planck_hl`/`lw_emission`. Device batches are capped at 1024
+columns; default host-output callers retain 32-column staging. The radiation
+interface opts in and no longer downloads skin temperature/albedo or uploads
+the finished Planck outputs. CPU and OpenMP-target behavior is unchanged.
+
+- A100 selected regression passes 78/80, with only the same two accepted SP
+  failures at 0.0020752 W m-2 (34227961).
+- Both integrated non-unit-start Planck tests pass, including columns 7:1035,
+  partial 32/1024-column batches, and stale-host/device-output semantics.
+- Resident blocking passes 42/42; saved DP/SP baselines are identical.
+- All 16 first-group full-node GPU shard outputs are identical to the prior
+  ecCKD residency milestone. Maximum saved CPU/GPU error remains 3.72187e-7.
+- CPU benchmark target rebuilds; its executable/library were finished before
+  the full-node allocation started (12:32:56 / 12:33:49 UTC).
+
+Full-node medians:
+
+| Configuration | Seconds |
+| --- | ---: |
+| CPU NPROMA 8 | 0.106901 |
+| CPU NPROMA 32 | 0.143049 |
+| GPU NPROMA 32 | 0.773756 |
+| GPU NPROMA 1024 | 0.169333 |
+| GPU NPROMA 32, resident tile 1024 | 0.167664 |
+| GPU NPROMA 1024, resident tile 1024 | 0.175001 |
+
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-node-34228139/results.json`.
+Best GPU improves 34.5% from 0.256126 s, but remains 1.57 times slower than
+CPU NPROMA 8. No overall parity claim.
+
+Separate NVTX capture 34228727:
+`/perm/nams/opt/opencode-v2/ecckd-tc-components-34228727/`.
+Mean per-rank inclusive host elapsed costs: gas optics 18.25 ms (Planck
+6.55 ms), cloud optics 50.73 ms, LW 56.79 ms and SW 32.95 ms. LW's historical
+`download` range is now mostly a wait for preceding GPU work, not a download.
+GPU LW adding costs 17.42 ms and cloud-layer optics 12.03 ms. Host range times
+include waits; GPU operation durations remain separate, non-additive columns.
+Next inspect LW adding's gang/vector mapping and general-cloud host staging.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic

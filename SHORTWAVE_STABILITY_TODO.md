@@ -40,6 +40,10 @@ Resident ecCKD optical outputs likewise retain both accepted SP failures
 DP/SP blocking baselines identical. Full-node DP shard outputs are unchanged
 from the packing milestone (34224983). No expressions or tolerances changed.
 
+Resident Planck packing/scattering retains the same two SP exceptions
+(34227961: 78/80 selected tests and 42/42 blocking cases). Saved DP/SP
+blocking baselines remain identical to the preceding ecCKD residency milestone.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

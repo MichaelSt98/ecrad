@@ -85,18 +85,29 @@ program acc_ecckd_interface_planck
   od_sw=-777.0_jprb
   ssa_sw=-777.0_jprb
   incoming=-777.0_jprb
+  planck=-777.0_jprb
+  emission=-777.0_jprb
   call gas_optics(ncol,nlev,first,last,config,single_level,thermodynamics,gas, &
-       & od_lw,od_sw,ssa_sw,albedo,planck,emission,incoming,do_resident_optics=.true.)
+       & od_lw,od_sw,ssa_sw,albedo,planck,emission,incoming, &
+       & do_resident_optics=.true.,do_resident_planck=.true.)
   if (any(od_lw /= -777.0_jprb) .or. any(od_sw /= -777.0_jprb) &
        & .or. any(ssa_sw /= -777.0_jprb) .or. any(incoming /= -777.0_jprb)) then
     error stop 'resident optics unexpectedly downloaded'
   end if
-  !$acc update host(od_lw,od_sw,ssa_sw,incoming) async(1)
+  if (any(planck /= -777.0_jprb) .or. any(emission /= -777.0_jprb)) then
+    error stop 'resident Planck unexpectedly downloaded'
+  end if
+  !$acc update host(od_lw,od_sw,ssa_sw,incoming,planck,emission) async(1)
   !$acc wait(1)
   if (any(od_lw /= expected_od_lw) .or. any(od_sw /= expected_od_sw) &
        & .or. any(ssa_sw /= expected_ssa) .or. any(incoming /= expected_incoming)) then
     error stop 'resident optics mismatch'
   end if
+  relative_error=maxval(abs(planck-expected_planck))/maxval(abs(expected_planck))
+  print *, 'resident integrated Planck relative error: ',relative_error
+  if (.not. (relative_error <= 100.0_jprb*epsilon(1.0_jprb))) error stop 'resident Planck mismatch'
+  relative_error=maxval(abs(emission-expected_emission))/maxval(abs(expected_emission))
+  if (.not. (relative_error <= 100.0_jprb*epsilon(1.0_jprb))) error stop 'resident emission mismatch'
   call config%gas_optics_lw%delete_device()
   call config%gas_optics_sw%delete_device()
   !$acc wait(1)

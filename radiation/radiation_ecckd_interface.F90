@@ -179,7 +179,7 @@ contains
   subroutine gas_optics(ncol,nlev,istartcol,iendcol, &
        &  config, single_level, thermodynamics, gas, & 
        &  od_lw, od_sw, ssa_sw, lw_albedo, planck_hl, lw_emission, &
-       &  incoming_sw, do_resident_optics)
+       &  incoming_sw, do_resident_optics, do_resident_planck)
 
     use parkind1, only : jprb
     use yomhook,  only : lhook, dr_hook, jphook
@@ -227,6 +227,9 @@ contains
     ! already mapped and remain current only on device. Planck outputs retain
     ! their host convention. Default direct callers still receive host optics.
     logical, optional, intent(in) :: do_resident_optics
+    ! Independent OpenACC opt-in for mapped Planck outputs and inputs
+    ! (thermodynamics, skin temperature and lw_albedo). Host copies stay stale.
+    logical, optional, intent(in) :: do_resident_planck
 
     ! Temperature at full levels (K)
     real(jprb) :: temperature_fl(istartcol:iendcol,nlev)
@@ -234,8 +237,8 @@ contains
     ! Bound scratch independently of block size while batching device launches.
     integer, parameter :: planck_batch_size = 32
     real(jprb), allocatable :: planck_temperature(:), planck_batch(:,:), planck_emissivity(:,:)
-    integer :: first_batch, batch_columns, batch_col, point_offset, batch_points
-    logical :: use_resident_optics
+    integer :: first_batch, batch_columns, batch_col, point_offset, batch_points, n_planck_batch
+    logical :: use_resident_optics, use_resident_planck
 #endif
 
     real(jprb) :: concentration_scaling(NMaxGases)
@@ -250,6 +253,8 @@ contains
 #ifdef _OPENACC
     use_resident_optics=.false.
     if (present(do_resident_optics)) use_resident_optics=do_resident_optics
+    use_resident_planck=.false.
+    if (present(do_resident_planck)) use_resident_planck=do_resident_planck
 #endif
     ECRAD_PROFILE_START("ecckd/temperature_scaling")
 
@@ -409,26 +414,58 @@ contains
       ! Calculate the Planck function for each g point
       ECRAD_PROFILE_START("ecckd/planck_total")
 #ifdef _OPENACC
-      allocate(planck_temperature((nlev+2)*min(planck_batch_size,iendcol-istartcol+1)), &
-           & planck_batch(config%n_g_lw,(nlev+2)*min(planck_batch_size,iendcol-istartcol+1)), &
-           & planck_emissivity(config%n_g_lw,min(planck_batch_size,iendcol-istartcol+1)))
-      planck_temperature = 0.0_jprb
-      planck_emissivity = 0.0_jprb
-      do first_batch = istartcol,iendcol,planck_batch_size
+      n_planck_batch=planck_batch_size
+      if (use_resident_planck) n_planck_batch=1024
+      allocate(planck_temperature((nlev+2)*min(n_planck_batch,iendcol-istartcol+1)), &
+           & planck_batch(config%n_g_lw,(nlev+2)*min(n_planck_batch,iendcol-istartcol+1)), &
+           & planck_emissivity(config%n_g_lw,min(n_planck_batch,iendcol-istartcol+1)))
+      if (.not. use_resident_planck) then
+        planck_temperature = 0.0_jprb
+        planck_emissivity = 0.0_jprb
+      end if
+      do first_batch = istartcol,iendcol,n_planck_batch
         ECRAD_PROFILE_START("ecckd/planck_pack_in")
-        batch_columns = min(planck_batch_size,iendcol-first_batch+1)
+        batch_columns = min(n_planck_batch,iendcol-first_batch+1)
         batch_points = (nlev+2)*batch_columns
-        do batch_col = 1,batch_columns
-          jcol = first_batch+batch_col-1
-          point_offset = (batch_col-1)*(nlev+2)
-          planck_temperature(point_offset+1:point_offset+nlev+1) = thermodynamics%temperature_hl(jcol,:)
-          planck_temperature(point_offset+nlev+2) = single_level%skin_temperature(jcol)
-          planck_emissivity(:,batch_col) = 1.0_jprb - lw_albedo(:,jcol)
-        end do
+        if (.not. use_resident_planck) then
+          do batch_col = 1,batch_columns
+            jcol = first_batch+batch_col-1
+            point_offset = (batch_col-1)*(nlev+2)
+            planck_temperature(point_offset+1:point_offset+nlev+1) = thermodynamics%temperature_hl(jcol,:)
+            planck_temperature(point_offset+nlev+2) = single_level%skin_temperature(jcol)
+            planck_emissivity(:,batch_col) = 1.0_jprb - lw_albedo(:,jcol)
+          end do
+        end if
         ECRAD_PROFILE_END
         ECRAD_PROFILE_START("ecckd/planck_upload")
-        !$acc data copyin(planck_temperature,planck_emissivity) create(planck_batch)
+        !$acc data create(planck_temperature,planck_emissivity,planck_batch)
+        if (.not. use_resident_planck) then
+          !$acc update device(planck_temperature,planck_emissivity) async(1)
+        end if
         ECRAD_PROFILE_END
+        if (use_resident_planck) then
+          ECRAD_PROFILE_START("ecckd/planck_device_pack_in")
+          !$acc parallel loop collapse(2) default(present) async(1)
+          do batch_col=1,batch_columns
+            do jlev=1,nlev+2
+              if (jlev <= nlev+1) then
+                planck_temperature((batch_col-1)*(nlev+2)+jlev) = &
+                     & thermodynamics%temperature_hl(first_batch+batch_col-1,jlev)
+              else
+                planck_temperature(batch_col*(nlev+2)) = single_level%skin_temperature(first_batch+batch_col-1)
+              end if
+            end do
+          end do
+          !$acc end parallel loop
+          !$acc parallel loop collapse(2) default(present) async(1)
+          do batch_col=1,batch_columns
+            do jg=1,config%n_g_lw
+              planck_emissivity(jg,batch_col)=1.0_jprb-lw_albedo(jg,first_batch+batch_col-1)
+            end do
+          end do
+          !$acc end parallel loop
+          ECRAD_PROFILE_END
+        end if
         ECRAD_PROFILE_START("ecckd/planck_interpolation_emissivity")
         call config%gas_optics_lw%calc_planck_function_acc(batch_points, &
              & planck_temperature(1:batch_points),planck_batch(:,1:batch_points))
@@ -442,18 +479,39 @@ contains
         !$acc end parallel loop
         ECRAD_PROFILE_END
         ECRAD_PROFILE_START("ecckd/planck_download")
-        !$acc update host(planck_batch(:,1:batch_points)) async(1)
-        !$acc wait(1)
-        !$acc end data
+        if (.not. use_resident_planck) then
+          !$acc update host(planck_batch(:,1:batch_points)) async(1)
+          !$acc wait(1)
+        end if
         ECRAD_PROFILE_END
         ECRAD_PROFILE_START("ecckd/planck_pack_out")
-        do batch_col = 1,batch_columns
-          jcol = first_batch+batch_col-1
-          point_offset = (batch_col-1)*(nlev+2)
-          planck_hl(:,:,jcol) = planck_batch(:,point_offset+1:point_offset+nlev+1)
-          lw_emission(:,jcol) = planck_batch(:,point_offset+nlev+2)
-        end do
+        if (use_resident_planck) then
+          !$acc parallel loop collapse(3) default(present) async(1)
+          do batch_col=1,batch_columns
+            do jlev=1,nlev+2
+              do jg=1,config%n_g_lw
+                if (jlev <= nlev+1) then
+                  planck_hl(jg,jlev,first_batch+batch_col-1) = &
+                       & planck_batch(jg,(batch_col-1)*(nlev+2)+jlev)
+                else
+                  lw_emission(jg,first_batch+batch_col-1)=planck_batch(jg,batch_col*(nlev+2))
+                end if
+              end do
+            end do
+          end do
+          !$acc end parallel loop
+          ! Scratch must stay alive until its final scatter has completed.
+          !$acc wait(1)
+        else
+          do batch_col = 1,batch_columns
+            jcol = first_batch+batch_col-1
+            point_offset = (batch_col-1)*(nlev+2)
+            planck_hl(:,:,jcol) = planck_batch(:,point_offset+1:point_offset+nlev+1)
+            lw_emission(:,jcol) = planck_batch(:,point_offset+nlev+2)
+          end do
+        end if
         ECRAD_PROFILE_END
+        !$acc end data
       end do
       deallocate(planck_temperature,planck_batch,planck_emissivity)
 #else
