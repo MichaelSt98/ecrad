@@ -30,6 +30,9 @@ test, so those absolute timestamps must not be used for node makespans.
 The corrected two-process clock/barrier test had 0.135-0.141 ms start skew
 and identical outputs; five Python sharding/timing/numerical-gate tests pass.
 The earlier per-process elapsed durations are unaffected by clock epochs.
+The GPU partition rejects `--exclusive`; the full-node job instead requests
+128 physical cores, all four GPUs and all memory (`--mem=0`) on the
+non-oversubscribing `gpu_debug` partition. The `par` partition has no GPUs.
 
 ## Status
 

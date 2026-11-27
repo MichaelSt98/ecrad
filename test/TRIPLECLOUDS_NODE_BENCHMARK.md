@@ -30,8 +30,11 @@ python test/benchmark_tripleclouds_node.py \
 ```
 
 All paths should be absolute. The output directory must not already exist.
-On this platform the Slurm allocation requests one node, one task, 128 CPUs,
-`--hint=nomultithread`, four GPUs and `--exclusive`. Record `lscpu`,
+On this platform `gpu_debug` rejects the `--exclusive` flag (`par` allows it
+but has no GPUs). Request one node, one task, 128 CPUs,
+`--hint=nomultithread`, four GPUs and **`--mem=0`** instead: all physical
+cores, GPUs and node memory, with partition oversubscription disabled.
+Verify `scontrol show job`/node allocation metadata. Record `lscpu`,
 `nvidia-smi`, `nvidia-smi topo -m` and the allocation's CPU affinity.
 
 ## Method and checks
