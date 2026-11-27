@@ -47,6 +47,45 @@ scratch or benchmark-only input caching. Report ordinary blocking separately
 from driver execution tiling; coupled callers must be able to supply the
 required radiation block size/batching without hidden assumptions.
 
+### SP lane-level LW optics (34301116 / 34301580)
+
+SP profiling job 34298863 reproduced frozen GPU outputs exactly. Per-rank
+kernel costs identified LW cloud optics (~10.6 ms), SW diagnostics (~6.9 ms)
+and SW adding/sweep (~6.2 ms) as leading targets; profiling host elapsed
+includes waits and must not be added to GPU durations.
+Report: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-components-34298863/`.
+
+The LW block now evaluates the original array scattering formulation per
+vector lane, sharing arithmetic via `radiation_lw_ref_trans_body.h`. It
+preserves the `od > 1e-3` branch and historical thin-layer formula, rather
+than substituting the different scalar_omp approximation. The original CPU
+array routine's preprocessed declarations/arithmetic are unchanged.
+Three optics staging arrays and their separate array-call kernel are removed.
+No persistent inputs or mutable global scratch are introduced.
+
+NVHPC 24.5 DP/SP validation: GPU 80/82 with the same two accepted SP
+shortwave exceptions; resident blocking 42/42 (34301116); CPU OpenMP 64/64.
+Saved Meridian baseline outputs are identical to the previous beta candidate
+in both precisions. Lane/array tests include adjacent representable values
+around 1e-3, zero/tiny/large optical depths and conservative scattering.
+
+Full-node SP production matrix 34301580, same flags/method as baseline:
+
+| SP configuration | Median seconds |
+| --- | ---: |
+| CPU NPROMA 8 | 0.077098 |
+| CPU NPROMA 32 | 0.097989 |
+| GPU ordinary NPROMA 32 | 0.613427 |
+| GPU ordinary NPROMA 1024 | 0.069537 |
+| GPU logical 32, resident tile 1024 | 0.069186 |
+| GPU logical 1024, resident tile 1024 | 0.072747 |
+
+Best GPU time improves ~10.1% over the frozen SP baseline, giving ~1.11x
+CPU/GPU speedup, still far from 2x. All candidate saved GPU fields match
+the frozen SP GPU outputs exactly. DP full-node performance has not yet
+been remeasured for this change.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-candidate-34301580/`.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four

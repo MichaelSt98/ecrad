@@ -76,6 +76,7 @@ set( radiation_SOURCES
         radiation_tripleclouds_sw.F90
         radiation_tripleclouds_sw_block.h
         radiation_two_stream.F90
+        radiation_lw_ref_trans_body.h
 )
 
 ecrad_select_gpu_sources( radiation_SOURCES )
@@ -159,6 +160,7 @@ if( HAVE_INLIB )
             adding_ica_sw
             cloud_generator_acc
             calc_ref_trans_sw calc_ref_trans_lw calc_reflectance_transmittance_sw
+                calc_ref_trans_lw_cell_acc
                 calc_no_scattering_transmittance_lw calc_two_stream_gammas_sw
     )
 

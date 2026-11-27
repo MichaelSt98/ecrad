@@ -68,13 +68,14 @@
   end subroutine tripleclouds_block_sweep_lw_acc
 
   ! No aerosol scattering here: its existing path is retained by the caller.
-  ! Cloud scattering uses the ORIGINAL array routine and its thin-layer branch.
+  ! Cloud scattering shares the ORIGINAL array formulation/thin-layer branch
+  ! through the per-cell routine; no g-point array-call staging is required.
   subroutine solver_tripleclouds_lw_block_acc(nlev,first,last,config,fraction,od,oc,sc,gc,pl, &
        & emission,albedo,frac,scale,u,v,flux,do_device_flux)
     use parkind1, only : jprb
     use radiation_config, only : config_type
     use radiation_flux, only : flux_type
-    use radiation_two_stream, only : calc_ref_trans_lw,calc_no_scattering_transmittance_lw_single_cell_omp
+    use radiation_two_stream, only : calc_ref_trans_lw_cell_acc,calc_no_scattering_transmittance_lw_single_cell_omp
     implicit none
     integer, intent(in) :: nlev,first,last
     type(config_type), intent(in) :: config
@@ -94,7 +95,6 @@
     logical, allocatable :: clear(:,:)
     logical :: do_scatter,do_deriv,do_spectral
     logical, intent(in) :: do_device_flux
-    real(jprb), allocatable :: ot(:,:,:,:),st(:,:,:,:),gt(:,:,:,:)
     real(jprb), allocatable :: r(:,:,:,:),t(:,:,:,:),su(:,:,:,:),sd(:,:,:,:),a(:,:,:,:),s(:,:,:,:)
     real(jprb), allocatable :: tc(:,:,:),suc(:,:,:),sdc(:,:,:),uc(:,:,:),dc(:,:,:)
     real(jprb), allocatable :: up(:,:,:,:),dn(:,:,:,:),part(:,:,:),normalization(:)
@@ -124,7 +124,6 @@
           if (.not. clear(jlev,jcol)) top(jcol)=jlev
         end do
       end do
-      allocate(ot(ng,2:3,nlev,jb:je),st(ng,2:3,nlev,jb:je),gt(ng,2:3,nlev,jb:je))
       allocate(r(ng,3,nlev,jb:je),t(ng,3,nlev,jb:je),su(ng,3,nlev,jb:je),sd(ng,3,nlev,jb:je))
       allocate(a(ng,3,nlev+1,jb:je),s(ng,3,nlev+1,jb:je))
       allocate(tc(ng,nlev,jb:je),suc(ng,nlev,jb:je),sdc(ng,nlev,jb:je))
@@ -135,7 +134,7 @@
       !$acc data copyin(band,spec,top,clear,od(:,:,jb:je),oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je), &
       !$acc pl(:,:,jb:je),emission(:,jb:je),albedo(:,jb:je),frac(:,:,jb:je),scale(:,:,jb:je), &
       !$acc u(:,:,:,jb:je),v(:,:,:,jb:je)) &
-      !$acc create(ot,st,gt,r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization) &
+      !$acc create(r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization) &
       !$acc create(broad,spectral,edge,deriv)
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("tc/lw/clear")
@@ -143,7 +142,8 @@
            & albedo(:,jb:je),tc,suc,sdc,uc,dc)
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("tc/lw/cloud_optics")
-      !$acc parallel loop collapse(3) default(present) private(jreg,iband,cloud_od,total_od,total_ssa,total_g) async(1)
+      !$acc parallel loop gang vector collapse(3) default(present) &
+      !$acc private(jreg,iband,cloud_od,total_od,total_ssa,total_g) async(1)
       do jcol=jb,je
         do jlev=1,nlev
           do jg=1,ng
@@ -161,9 +161,6 @@
               t(jg,jreg,jlev,jcol)=1.0_jprb
               su(jg,jreg,jlev,jcol)=0.0_jprb
               sd(jg,jreg,jlev,jcol)=0.0_jprb
-              ot(jg,jreg,jlev,jcol)=0.0_jprb
-              st(jg,jreg,jlev,jcol)=0.0_jprb
-              gt(jg,jreg,jlev,jcol)=0.0_jprb
               if (.not. clear(jlev,jcol)) then
                 iband=band(jg)
                 cloud_od=oc(iband,jlev,jcol)*scale(jreg,jlev,jcol)
@@ -175,9 +172,9 @@
                   if (total_ssa > 0.0_jprb .and. total_od > 0.0_jprb) then
                     total_g=gc(iband,jlev,jcol)*sc(iband,jlev,jcol)*cloud_od/(total_ssa*total_od)
                   end if
-                  ot(jg,jreg,jlev,jcol)=total_od
-                  st(jg,jreg,jlev,jcol)=total_ssa
-                  gt(jg,jreg,jlev,jcol)=total_g
+                  call calc_ref_trans_lw_cell_acc(total_od,total_ssa,total_g, &
+                       & pl(jg,jlev,jcol),pl(jg,jlev+1,jcol),r(jg,jreg,jlev,jcol),t(jg,jreg,jlev,jcol), &
+                       & su(jg,jreg,jlev,jcol),sd(jg,jreg,jlev,jcol))
                 else
                   call calc_no_scattering_transmittance_lw_single_cell_omp(total_od, &
                        & pl(jg,jlev,jcol),pl(jg,jlev+1,jcol),t(jg,jreg,jlev,jcol), &
@@ -189,21 +186,6 @@
         end do
       end do
       !$acc end parallel loop
-      if (do_scatter) then
-        !$acc parallel loop gang collapse(3) default(present) async(1)
-        do jcol=jb,je
-          do jlev=1,nlev
-            do jreg=2,3
-              if (.not. clear(jlev,jcol)) then
-                call calc_ref_trans_lw(ng,ot(:,jreg,jlev,jcol),st(:,jreg,jlev,jcol),gt(:,jreg,jlev,jcol), &
-                     & pl(:,jlev,jcol),pl(:,jlev+1,jcol),r(:,jreg,jlev,jcol),t(:,jreg,jlev,jcol), &
-                     & su(:,jreg,jlev,jcol),sd(:,jreg,jlev,jcol))
-              end if
-            end do
-          end do
-        end do
-        !$acc end parallel loop
-      end if
       !$acc parallel loop collapse(4) default(present) async(1)
       do jcol=jb,je
         do jlev=1,nlev
@@ -360,7 +342,7 @@
       ECRAD_PROFILE_END
       !$acc end data
       ECRAD_PROFILE_START("tc/lw/release")
-      deallocate(clear,top,ot,st,gt,r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization,broad,spectral,edge,deriv)
+      deallocate(clear,top,r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization,broad,spectral,edge,deriv)
       ECRAD_PROFILE_END
     end do
     !$acc end data

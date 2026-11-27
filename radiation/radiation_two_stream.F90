@@ -327,39 +327,9 @@ contains
     !$ACC   reftrans_factor, exponential, exponential2, &
     !$ACC   coeff, coeff_up_top, coeff_up_bot, coeff_dn_top, coeff_dn_bot)
     do jg = 1, ng
-      factor = (LwDiffusivityWP * 0.5_jprb) * ssa(jg)
-      gamma1 = LwDiffusivityWP - factor*(1.0_jprb + asymmetry(jg))
-      gamma2 = factor * (1.0_jprb - asymmetry(jg))
-      k_exponent = sqrt(max((gamma1 - gamma2) * (gamma1 + gamma2), &
-           1.0e-12_jprb)) ! Eq 18 of Meador & Weaver (1980)
-      if (od(jg) > 1.0e-3_jprb) then
-        exponential = exp(-k_exponent*od(jg))
-        exponential2 = exponential*exponential
-        reftrans_factor = 1.0_jprb / (k_exponent + gamma1 + (k_exponent - gamma1)*exponential2)
-        ! Meador & Weaver (1980) Eq. 25
-        reflectance(jg) = gamma2 * (1.0_jprb - exponential2) * reftrans_factor
-        ! Meador & Weaver (1980) Eq. 26
-        transmittance(jg) = 2.0_jprb * k_exponent * exponential * reftrans_factor
-
-        ! Compute upward and downward emission assuming the Planck
-        ! function to vary linearly with optical depth within the layer
-        ! (e.g. Wiscombe , JQSRT 1976).
-
-        ! Stackhouse and Stephens (JAS 1991) Eqs 5 & 12
-        coeff = (planck_bot(jg)-planck_top(jg)) / (od(jg)*(gamma1+gamma2))
-        coeff_up_top  =  coeff + planck_top(jg)
-        coeff_up_bot  =  coeff + planck_bot(jg)
-        coeff_dn_top  = -coeff + planck_top(jg)
-        coeff_dn_bot  = -coeff + planck_bot(jg)
-        source_up(jg) =  coeff_up_top - reflectance(jg) * coeff_dn_top - transmittance(jg) * coeff_up_bot
-        source_dn(jg) =  coeff_dn_bot - reflectance(jg) * coeff_up_bot - transmittance(jg) * coeff_dn_top
-      else
-        reflectance(jg) = gamma2 * od(jg)
-        transmittance(jg) = (1.0_jprb - k_exponent*od(jg)) / (1.0_jprb + od(jg)*(gamma1-k_exponent))
-        source_up(jg) = (1.0_jprb - reflectance(jg) - transmittance(jg)) &
-             &       * 0.5 * (planck_top(jg) + planck_bot(jg))
-        source_dn(jg) = source_up(jg)
-      end if
+#define ECRAD_LW_CELL(name) name(jg)
+#include "radiation_lw_ref_trans_body.h"
+#undef ECRAD_LW_CELL
     end do
 
 #ifdef DO_DR_HOOK_TWO_STREAM
@@ -367,6 +337,20 @@ contains
 #endif
 
   end subroutine calc_ref_trans_lw
+
+  ! Per-cell version of the ORIGINAL array formulation, not the distinct
+  ! scalar_omp approximation. No array descriptor/automatic array is needed.
+  subroutine calc_ref_trans_lw_cell_acc(od,ssa,asymmetry,planck_top,planck_bot, &
+       & reflectance,transmittance,source_up,source_dn)
+    !$acc routine seq
+    real(jprb), intent(in) :: od,ssa,asymmetry,planck_top,planck_bot
+    real(jprb), intent(out) :: reflectance,transmittance,source_up,source_dn
+    real(jprb) :: gamma1,gamma2,k_exponent,reftrans_factor,factor,exponential,exponential2
+    real(jprb) :: coeff,coeff_up_top,coeff_up_bot,coeff_dn_top,coeff_dn_bot
+#define ECRAD_LW_CELL(name) name
+#include "radiation_lw_ref_trans_body.h"
+#undef ECRAD_LW_CELL
+  end subroutine calc_ref_trans_lw_cell_acc
 
 
 

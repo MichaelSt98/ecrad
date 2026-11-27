@@ -81,6 +81,7 @@ inlib_FUNCTIONS+=cloud_generator_acc
 
 inlib_SOURCES+=radiation_two_stream.F90
 inlib_FUNCTIONS+=calc_ref_trans_sw calc_ref_trans_lw calc_reflectance_transmittance_sw calc_no_scattering_transmittance_lw calc_two_stream_gammas_sw
+inlib_FUNCTIONS+=calc_ref_trans_lw_cell_acc
 
 , := ,
 inlib_FUNCTIONS:=$(subst $(eval) ,$(,),$(foreach f,$(inlib_FUNCTIONS),name:$(f)))
@@ -129,3 +130,4 @@ clean:
 
 include Makefile_deps
 radiation_overlap.o: radiation_beta_overlap_body.h
+radiation_two_stream.o: radiation_lw_ref_trans_body.h

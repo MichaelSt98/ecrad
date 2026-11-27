@@ -2,11 +2,11 @@
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_tripleclouds_clear_lw
   use parkind1, only : jprb
-  use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+  use, intrinsic :: ieee_arithmetic, only : ieee_is_finite, ieee_next_after
   use openacc, only : acc_on_device, acc_device_host
   use radiation_tripleclouds_lw, only : tripleclouds_clear_lw_acc, tripleclouds_cloud_absorption_lw_acc, &
        & tripleclouds_scattering_lw_acc, tripleclouds_scattering_column_lw_acc
-  use radiation_two_stream, only : calc_no_scattering_transmittance_lw, calc_ref_trans_lw
+  use radiation_two_stream, only : calc_no_scattering_transmittance_lw, calc_ref_trans_lw, calc_ref_trans_lw_cell_acc
   use radiation_adding_ica_lw, only : calc_fluxes_no_scattering_lw
   implicit none
   integer, parameter :: ng=5,nlev=4,first=2,last=4
@@ -16,7 +16,7 @@ program acc_tripleclouds_clear_lw
   real(jprb) :: up(ng,nlev+1,first:last),dn(ng,nlev+1,first:last)
   real(jprb) :: th(ng,nlev,first:last),suh(ng,nlev,first:last),sdh(ng,nlev,first:last)
   real(jprb) :: uph(ng,nlev+1,first:last),dnh(ng,nlev+1,first:last),tol
-  integer :: i,k,g,r,on_host
+  integer :: i,k,g,r,on_host,mode
   integer :: band(ng) = [1,2,1,2,1]
   real(jprb) :: cloud_od(2,nlev,first:last),scale(2:3,nlev,first:last),frac(3,nlev,first:last)
   real(jprb) :: ct(ng,2:3,nlev,first:last),cu(ng,2:3,nlev,first:last),cd(ng,2:3,nlev,first:last)
@@ -96,6 +96,34 @@ program acc_tripleclouds_clear_lw
   if (maxval(abs(rt-ht)) > tol) error stop 'scattering transmittance mismatch'
   if (maxval(abs(rsu-hsu)) > tol) error stop 'scattering upward source mismatch'
   if (maxval(abs(rsd-hsd)) > tol) error stop 'scattering downward source mismatch'
+  ! Compare the new lane-level routine with the original GPU array routine,
+  ! including adjacent representable values at its actual 1e-3 branch.
+  do mode=1,3
+    if (mode == 2) then
+      total=[ieee_next_after(1.0e-3_jprb,0.0_jprb),1.0e-3_jprb, &
+           & ieee_next_after(1.0e-3_jprb,1.0_jprb),5.0_jprb,100.0_jprb]
+    else if (mode == 3) then
+      total=[1.0e-12_jprb,1.0e-6_jprb,0.01_jprb,1.0_jprb,1000.0_jprb]
+      scatter=1.0_jprb
+      asym=[0.0_jprb,0.2_jprb,0.7_jprb,0.9_jprb,0.999_jprb]
+    end if
+    call tripleclouds_scattering_lw_acc(ng,total,scatter,asym,pl(:,1,first),pl(:,2,first),hr,ht,hsu,hsd)
+    !$acc parallel loop gang vector copyin(total,scatter,asym,pl) copyout(rr,rt,rsu,rsd)
+    do g=1,ng
+      call calc_ref_trans_lw_cell_acc(total(g),scatter(g),asym(g),pl(g,1,first),pl(g,2,first), &
+           & rr(g),rt(g),rsu(g),rsd(g))
+    end do
+    !$acc end parallel loop
+    if (.not. all(ieee_is_finite(rr)) .or. .not. all(ieee_is_finite(rt)) .or. &
+         & .not. all(ieee_is_finite(rsu)) .or. .not. all(ieee_is_finite(rsd))) error stop 'nonfinite cell optics'
+    if (maxval(abs(rr-hr)) > tol) error stop 'cell scattering reflectance mismatch'
+    if (maxval(abs(rt-ht)) > tol) error stop 'cell scattering transmittance mismatch'
+    if (maxval(abs(rsu-hsu)) > tol) error stop 'cell scattering upward source mismatch'
+    if (maxval(abs(rsd-hsd)) > tol) error stop 'cell scattering downward source mismatch'
+  end do
+  total=[0.0_jprb,0.5e-8_jprb,1.0e-8_jprb,1.0e-3_jprb,0.4_jprb]
+  scatter=[0.0_jprb,0.2_jprb,0.5_jprb,0.8_jprb,0.9_jprb]
+  asym=0.4_jprb
   ! Mixed clear/cloudy layers, both cloudy regions and both sides of the
   ! thin-layer branch boundaries. The same arrays are reused across columns.
   do i=first,last
