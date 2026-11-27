@@ -55,6 +55,10 @@ Removing the unused host gas-array download retains the same exceptions
 (34236824: 80/82 selected tests, 42/42 blocking) and identical saved DP/SP
 baselines; the stale-host gas input test also passes.
 
+Device temperature preparation retains the same two exceptions and identical
+saved DP/SP baselines (34239959: 80/82 selected tests, 42/42 blocking).
+Stale-host thermodynamics/albedo tests pass without relaxing comparisons.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

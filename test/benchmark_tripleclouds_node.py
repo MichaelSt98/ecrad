@@ -29,6 +29,15 @@ def sha256(path):
     return h.hexdigest()
 
 
+def executable_fingerprints(binary):
+    """Include local radiation/profiling libraries, not just the executable."""
+    binary = binary.resolve()
+    libraries = subprocess.check_output(["ldd", str(binary)], text=True)
+    paths = [binary, *[Path(p).resolve() for p in re.findall(
+        r"(?:libecrad\S*|libdrhook_dummy\S*)\s+=>\s+(/\S+)", libraries)]]
+    return {str(path): sha256(path) for path in paths}
+
+
 def physical_cores():
     cores = {}
     for cpu in sorted(os.sched_getaffinity(0)):
@@ -249,6 +258,9 @@ def main():
             ["git", "-C", str(Path(__file__).resolve().parents[1]), "status", "--short"], text=True
         ),
     }
+    report["executable_and_library_sha256"] = {
+        "cpu": executable_fingerprints(args.cpu), "gpu": executable_fingerprints(args.gpu),
+    }
     (root / "results.json").write_text(json.dumps(report, indent=2))
     reference = None
     for kind, blocks in [("cpu", [(8, 0), (32, 0)]),
@@ -293,6 +305,11 @@ def main():
     report["gpu_sha256_after"] = sha256(args.gpu)
     if report["cpu_sha256_after"] != report["cpu_sha256"] or report["gpu_sha256_after"] != report["gpu_sha256"]:
         raise ValueError("Executable changed during benchmark")
+    report["executable_and_library_sha256_after"] = {
+        "cpu": executable_fingerprints(args.cpu), "gpu": executable_fingerprints(args.gpu),
+    }
+    if report["executable_and_library_sha256_after"] != report["executable_and_library_sha256"]:
+        raise ValueError("Executable or radiation/profiling library changed during benchmark")
     (root / "results.json").write_text(json.dumps(report, indent=2))
 
 

@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import netCDF4
 import numpy as np
@@ -29,6 +30,19 @@ class BenchmarkNodeTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_fingerprints_include_loaded_radiation_library(self):
+        binary = self.root / "driver"
+        library = self.root / "libecrad.dp.so"
+        binary.write_bytes(b"executable")
+        library.write_bytes(b"original library")
+        listing = f"libecrad.dp.so => {library} (0x123)\n"
+        with patch.object(benchmark.subprocess, "check_output", return_value=listing):
+            before = benchmark.executable_fingerprints(binary)
+            library.write_bytes(b"changed library")
+            after = benchmark.executable_fingerprints(binary)
+        self.assertEqual(before[str(binary)], after[str(binary)])
+        self.assertNotEqual(before[str(library)], after[str(library)])
 
     def test_disjoint_shards_cover_all_columns(self):
         paths, ncol = benchmark.shard_input(self.source, self.root, 4)

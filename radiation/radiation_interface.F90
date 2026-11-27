@@ -408,14 +408,10 @@ contains
         end if
         if (config%i_gas_model_sw == IGasModelECCKD &
              &   .or. config%i_gas_model_lw == IGasModelECCKD) then
-#if defined(_OPENACC) || defined(OMPGPU)
-          ! Temperature preparation is still host based. OpenMP-target also
-          ! retains the host gas-optics implementation; OpenACC optical and
-          ! Planck outputs are kept on device.
+#if defined(OMPGPU)
+          ! OpenMP-target retains host ecCKD preparation. OpenACC preparation
+          ! and all optical/Planck outputs are resident in device queue 1.
           !$ACC WAIT(1)
-          ! OpenACC absorption reads mixing ratios on device. Host unit checks
-          ! and get_scaling read only gas metadata, not the bulk mixing array.
-          !$ACC UPDATE HOST(thermodynamics%pressure_hl, thermodynamics%temperature_hl)
           !$OMP TARGET UPDATE FROM(thermodynamics%pressure_hl, thermodynamics%temperature_hl, gas%mixing_ratio)
           if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
             !$OMP TARGET UPDATE FROM(single_level%skin_temperature, lw_albedo)

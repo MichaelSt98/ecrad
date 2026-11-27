@@ -90,6 +90,10 @@ program acc_ecckd_interface_planck
   ! Resident absorption must not depend on the host mixing-ratio copy.
   ! Device values remain at their original physical values.
   gas%mixing_ratio=-777.0_jprb
+  thermodynamics%pressure_hl=-777.0_jprb
+  thermodynamics%temperature_hl=-777.0_jprb
+  single_level%skin_temperature=-777.0_jprb
+  albedo=-777.0_jprb
   call gas_optics(ncol,nlev,first,last,config,single_level,thermodynamics,gas, &
        & od_lw,od_sw,ssa_sw,albedo,planck,emission,incoming, &
        & do_resident_optics=.true.,do_resident_planck=.true.)

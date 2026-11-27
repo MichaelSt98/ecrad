@@ -406,6 +406,24 @@ The small GPU improvement leaves a 3.3% gap to this job's CPU NPROMA 8;
 still near-parity rather than a demonstrated speedup. Maximum saved CPU/GPU
 error remains 3.72187e-7 W m-2.
 
+### Resident ecCKD temperature preparation (34239959)
+
+Resident optical calls now prepare pressure-weighted full-level temperatures
+on device using the original expression/order. Default callers retain the
+host interpolation and its vectorization convention. Concentration scaling
+still reads only host metadata. The OpenACC radiation interface no longer
+downloads pressure/temperature for ecCKD preparation; all dependencies stay
+ordered in queue 1. OpenMP-target retains its host bridge.
+
+A100 selected regression passes 80/82 with unchanged SP exceptions and all
+42 resident blocking cases. Saved DP/SP baselines are identical to the
+preceding milestone. Integrated non-unit-start tests additionally poison
+host pressure, temperature, skin temperature and albedo; resident absorption
+and Planck outputs still reproduce their default references.
+
+Performance is pending a clean-revision confirmation matrix, rebuilding both
+CPU and GPU benchmark targets from the same committed source.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic

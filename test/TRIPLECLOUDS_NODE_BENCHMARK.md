@@ -86,6 +86,11 @@ partial-block checks and the known SP exceptions must still be reported.
 
 ## Component attribution
 
+The node runner fingerprints both executables and their loaded ecRad/dummy
+profiling shared libraries before and after the matrix. Rebuilding a shared
+library while a run is active invalidates the run even if its executable hash
+does not change. Preserve these files until the runner completes.
+
 Use a **separate** GPU build with `ENABLE_NVTX=ON`; leave it OFF for performance
 samples. Existing coarse NVTX ranges add synchronization, so attribution must
 not be mixed into the production timing table. New nested ranges add no waits

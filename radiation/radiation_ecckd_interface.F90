@@ -224,8 +224,9 @@ contains
     real(jprb), dimension(config%n_g_sw,istartcol:iendcol), &
          &   intent(out), optional :: incoming_sw
     ! OpenACC opt-in: optical depth, SW albedo and incoming SW outputs are
-    ! already mapped and remain current only on device. Planck outputs retain
-    ! their host convention. Default direct callers still receive host optics.
+    ! already mapped and remain current only on device. Thermodynamic inputs
+    ! must also be mapped for device temperature preparation. Planck outputs
+    ! retain their host convention unless independently opted in below.
     logical, optional, intent(in) :: do_resident_optics
     ! Independent OpenACC opt-in for mapped Planck outputs and inputs
     ! (thermodynamics, skin temperature and lw_albedo). Host copies stay stale.
@@ -264,6 +265,9 @@ contains
  
     ! Keep the temperature interpolation independent of the column-block
     ! width: Intel vectorization otherwise changes single-precision rounding.
+#ifdef _OPENACC
+    if (.not. use_resident_optics) then
+#endif
     do jlev = 1,nlev
 !DIR$ NOVECTOR
       do jcol = istartcol,iendcol
@@ -273,6 +277,9 @@ contains
              &    / (thermodynamics%pressure_hl(jcol,jlev) + thermodynamics%pressure_hl(jcol,jlev+1))
       end do
     end do
+#ifdef _OPENACC
+    end if
+#endif
 
     ! Check that the gas concentrations are stored in volume mixing
     ! ratio with no scaling; if not, return a vector of scalings
@@ -284,13 +291,33 @@ contains
       concentration_scaling = 1.0_jprb
     end if
 
-    ! Temporary bridge: the ecCKD optical-depth kernel runs on device, while
-    ! temperature preparation, source terms and downstream host consumers
-    ! still use the established host implementation.
+    ! Default direct callers retain host temperature preparation. Resident
+    ! callers prepare it in the same device queue as absorption.
     ECRAD_PROFILE_END
     ECRAD_PROFILE_START("ecckd/preparation_upload")
-    !$ACC DATA COPYIN(temperature_fl, concentration_scaling)
+    !$ACC DATA CREATE(temperature_fl) COPYIN(concentration_scaling)
+#ifdef _OPENACC
+    if (.not. use_resident_optics) then
+      !$ACC UPDATE DEVICE(temperature_fl) ASYNC(1)
+    end if
+#endif
     ECRAD_PROFILE_END
+#ifdef _OPENACC
+    if (use_resident_optics) then
+      ECRAD_PROFILE_START("ecckd/device_temperature")
+      !$acc parallel loop gang vector collapse(2) default(present) async(1)
+      do jlev=1,nlev
+        do jcol=istartcol,iendcol
+          temperature_fl(jcol,jlev) = &
+               & (thermodynamics%temperature_hl(jcol,jlev)*thermodynamics%pressure_hl(jcol,jlev) &
+               & +thermodynamics%temperature_hl(jcol,jlev+1)*thermodynamics%pressure_hl(jcol,jlev+1)) &
+               & /(thermodynamics%pressure_hl(jcol,jlev)+thermodynamics%pressure_hl(jcol,jlev+1))
+        end do
+      end do
+      !$acc end parallel loop
+      ECRAD_PROFILE_END
+    end if
+#endif
     
     if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) then
       ECRAD_PROFILE_START("ecckd/sw_absorption")
