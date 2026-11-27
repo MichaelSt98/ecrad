@@ -26,6 +26,7 @@
     real(jprb) :: diff(4),beam(4),mapped_diff(3),mapped_beam(3)
     integer :: jcol,jlev,jg,jreg,jreg2,iband
 
+    ECRAD_PROFILE_START("tc/sw/optics")
     !$acc parallel loop collapse(3) default(present) &
     !$acc private(jreg,iband,ot,st,gt,scatter,cloud_scatter,f)
     do jcol=first,last
@@ -68,6 +69,8 @@
     end do
     !$acc end parallel loop
 
+    ECRAD_PROFILE_END
+    ECRAD_PROFILE_START("tc/sw/adding_sweep_fused")
     !$acc parallel loop collapse(2) default(present) &
     !$acc private(jlev,jreg,jreg2,inverse,below,below_direct,diff,beam,mapped_diff,mapped_beam)
     do jcol=first,last
@@ -159,6 +162,7 @@
       end do
     end do
     !$acc end parallel loop
+    ECRAD_PROFILE_END
   end subroutine tripleclouds_block_sw_acc
 
   ! Bounded block dispatch and diagnostics. Only final diagnostics cross back
@@ -196,6 +200,7 @@
     do_delta=config%do_sw_delta_scaling_with_gases
     do_spectral=config%do_save_spectral_flux
     do jb=first,last,NBatch
+      ECRAD_PROFILE_START("tc/sw/allocate_stage")
       je=min(last,jb+NBatch-1)
       allocate(clear(0:nlev+1,jb:je))
       allocate(sun_mu(jb:je))
@@ -212,11 +217,13 @@
       !$acc oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je),scale(:,:,jb:je),frac(:,:,jb:je),v(:,:,:,jb:je), &
       !$acc ad_surface(:,jb:je),a_surface(:,jb:je),incoming(:,jb:je)) &
       !$acc create(r,t,rd,td,tt,a,ad,up,dn,direct) copyout(broad,spectral,surf,toa)
+      ECRAD_PROFILE_END
       call tripleclouds_block_sw_acc(ng,config%n_bands_sw,nlev,jb,je,band,sun_mu,clear, &
            & od(:,:,jb:je),ssa(:,:,jb:je),g(:,:,jb:je),oc(:,:,jb:je),sc(:,:,jb:je),gc(:,:,jb:je), &
            & scale(:,:,jb:je),frac(:,:,jb:je),v(:,:,:,jb:je),ad_surface(:,jb:je),a_surface(:,jb:je), &
            & incoming(:,jb:je),do_delta,r,t,rd,td,tt,a,ad,up,dn,direct)
 
+      ECRAD_PROFILE_START("tc/sw/diagnostics")
       ! Preserve the CPU's region-major/g-point-major broadband summation and
       ! its direct-then-diffuse spectral accumulation. Avoid parallel reductions.
       ! As in McICA, map each independent column/level to a vector lane.
@@ -294,7 +301,11 @@
         end do
       end do
       !$acc end parallel loop
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/sw/download")
       !$acc end data
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/sw/host_pack")
       do jcol=jb,je
         flux%sw_up(jcol,:)=broad(1,:,jcol)
         flux%sw_dn(jcol,:)=broad(2,:,jcol)
@@ -322,6 +333,9 @@
           end if
         end if
       end do
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/sw/release")
       deallocate(clear,sun_mu,r,t,rd,td,tt,a,ad,up,dn,direct,broad,spectral,surf,toa)
+      ECRAD_PROFILE_END
     end do
   end subroutine solver_tripleclouds_sw_block_acc

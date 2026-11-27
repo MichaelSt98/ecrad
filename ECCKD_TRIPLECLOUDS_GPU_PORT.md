@@ -46,7 +46,7 @@ Tripleclouds solver boundary and retains region/overlap scratch through the
 block solve. Only cloud masks/solar angles and the host flux bridge remain;
 the LW aerosol-scattering and OpenMP-target fallbacks retain full staging.
 A100 regression passed 76/78 (34201906), with the two unchanged SP SW failures.
-Full-node timing for this change is pending.
+Full-node timing for this change is recorded below.
 
 A separate CPU-stack sampling capture of the frozen matrix executable is
 `nsys-host-sampling-valid.nsys-rep`/`.sqlite` in the matrix directory (34201826).
@@ -56,7 +56,48 @@ Leaf samples are dominated by host memory copies (3,636 samples in
 `__c_mcopy8_nt_avx2`) and SW/LW block solver host output packing
 (1,424/679 leaf samples). These sample counts are not exclusive wall times;
 they identify GPU-to-host diagnostic downloads and strided host packing as
-additional important targets. Nested NVTX component attribution is being added.
+additional important targets. Nested NVTX component attribution is recorded below.
+
+### Bridge removal and nested attribution (jobs 34206367 / 34206904)
+
+The unchanged full-node methodology gives these median node times after
+bridge removal (NVTX disabled):
+
+| Configuration | Seconds |
+| --- | ---: |
+| CPU NPROMA 8 | 0.107553 |
+| CPU NPROMA 32 | 0.142862 |
+| GPU NPROMA 32 | 1.151012 |
+| GPU NPROMA 1024 | 0.778408 |
+| GPU NPROMA 32, resident tile 1024 | 0.775469 |
+| GPU NPROMA 1024, resident tile 1024 | 0.790679 |
+
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-node-34206367/results.json`.
+Best GPU improves 18.8% from 0.954463 s, but remains 7.21 times slower than
+CPU NPROMA 8. All reconstructed outputs are finite; maximum saved CPU/GPU
+difference remains 3.72187e-7 W m-2. The benchmark candidate includes the
+component macros compiled out; no NVTX calls or new synchronization.
+
+Separate four-rank profiling build: `ecckd-tc-profile-components`, NVHPC 24.5,
+`ENABLE_NVTX=ON`; exports and reproducible component reports:
+`/perm/nams/opt/opencode-v2/ecckd-tc-components-34206904/`.
+One warm-up and three measured attribution iterations per rank, 4,240 columns
+per rank. These are NOT production performance samples: coarse existing NVTX
+ranges synchronize. Host inclusive means: SW solver 243 ms, gas optics
+214 ms, LW solver 198 ms, cloud optics 49 ms, aerosol optics 3 ms.
+Exclusive host output packing is 102.5 ms SW plus 52.7 ms LW; flux input/output
+bridges total about 115 ms. Host elapsed values include waits. GPU kernel/copy
+durations are assigned separately using CUDA API correlations; inclusive
+parents must not be summed, nor GPU durations added to host elapsed times.
+The iteration barrier is separately tagged and excluded from benchmark timing.
+SW adding/sweeping are fused and cannot be honestly split by host ranges.
+The three attribution helper unit tests pass, alongside six harness tests.
+
+Next target: pack diagnostics directly into mapped device flux fields, retaining
+the default host-output calling convention for callers without device residency.
+Direct DP/SP baseline comparison and the resident blocking matrix must be rerun
+for that change; the bridge-removal integrated regression remains 76/78 with
+the same two accepted SP failures (job 34201906).
 
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping

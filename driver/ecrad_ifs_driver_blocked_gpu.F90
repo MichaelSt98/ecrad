@@ -509,15 +509,27 @@ program ecrad_ifs_driver
 
     if (do_batch) then
 #ifdef ECRAD_BENCHMARK
+#ifdef HAVE_NVTX
+      call nvtxStartRange("driver/iteration_barrier")
+#endif
       !$acc wait
       call benchmark_barrier(jrepeat)
       call benchmark_clock(benchmark_start,benchmark_rate)
+#ifdef HAVE_NVTX
+      call nvtxEndRange
+#endif
 #endif
       call system_clock(count=t(1))
       if (do_acc_resident) then
+#ifdef HAVE_NVTX
+        call nvtxStartRange("driver/model_upload")
+#endif
         ! Refresh inputs inside every timed iteration, including repeats.
         !$acc update device(zrgp(:,1:ifs_config%iinend,:), &
         !$acc& zrgp(:,ifs_config%ioutend+1:ifs_config%ifldstot,:)) async(1)
+#ifdef HAVE_NVTX
+        call nvtxEndRange
+#endif
       endif
       do jrl = 1, ncol, nexecution
         nactive = min(nexecution, ncol-jrl+1)
@@ -578,19 +590,31 @@ program ecrad_ifs_driver
       enddo
 #if defined(_OPENACC) && defined(__NVCOMPILER)
       if (do_acc_resident) then
+#ifdef HAVE_NVTX
+        call nvtxStartRange("driver/model_download")
+#endif
         ! Publish the complete model step once, matching the input refresh.
         ! Individual tiles have already scattered into the resident model.
         !$acc update host(zrgp(:,ifs_config%ioutbeg:ifs_config%ioutend,:)) async(1)
         !$acc wait(1)
+#ifdef HAVE_NVTX
+        call nvtxEndRange
+#endif
       endif
 #endif
       call system_clock(count=t(2))
       total_dt = (t(2)-t(1))/dble(count_rate)
     else
 #ifdef ECRAD_BENCHMARK
+#ifdef HAVE_NVTX
+      call nvtxStartRange("driver/iteration_barrier")
+#endif
       !$acc wait
       call benchmark_barrier(jrepeat)
       call benchmark_clock(benchmark_start,benchmark_rate)
+#ifdef HAVE_NVTX
+      call nvtxEndRange
+#endif
 #endif
 #ifndef OMPGPU
       !$OMP PARALLEL DO SCHEDULE(DYNAMIC,1) REDUCTION(+:total_dt,kernel_dt)&
@@ -853,6 +877,9 @@ contains
     real(jphook) :: zhook_handle
 
     if (lhook) call dr_hook('ECRAD_IFS_DRIVER%GATHER_EXECUTION_TILE',0,zhook_handle)
+#ifdef HAVE_NVTX
+    call nvtxStartRange("driver/gather")
+#endif
     iinend = ifs_config%iinend
     ioutend = ifs_config%ioutend
     ! Output slots are overwritten by radiation and need not be uploaded.
@@ -879,6 +906,9 @@ contains
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
     !$acc wait(1)
     !$acc end data
+#ifdef HAVE_NVTX
+    call nvtxEndRange
+#endif
     if (lhook) call dr_hook('ECRAD_IFS_DRIVER%GATHER_EXECUTION_TILE',1,zhook_handle)
   end subroutine gather_execution_tile
 
@@ -896,6 +926,9 @@ contains
     real(jphook) :: zhook_handle
 
     if (lhook) call dr_hook('ECRAD_IFS_DRIVER%SCATTER_EXECUTION_TILE',0,zhook_handle)
+#ifdef HAVE_NVTX
+    call nvtxStartRange("driver/scatter")
+#endif
     ioutbeg = ifs_config%ioutbeg
     ioutend = ifs_config%ioutend
     !$acc data create(pblocks) present(pfields)
@@ -917,6 +950,9 @@ contains
     endif
     !$acc wait(1)
     !$acc end data
+#ifdef HAVE_NVTX
+    call nvtxEndRange
+#endif
     if (lhook) call dr_hook('ECRAD_IFS_DRIVER%SCATTER_EXECUTION_TILE',1,zhook_handle)
   end subroutine scatter_execution_tile
 #endif
@@ -929,6 +965,9 @@ contains
     real(jphook) :: zhook_handle
 
     if (lhook) call dr_hook('ECRAD_IFS_DRIVER%RUN_RADIATION_TILE',0,zhook_handle)
+#ifdef HAVE_NVTX
+    call nvtxStartRange("driver/radiation_tile")
+#endif
     call radiation_scheme &
          & (yradiation, 1, kend, kcol, nlev, size(aerosol%mixing_ratio,3), &
          &  single_level%solar_irradiance, &
@@ -965,6 +1004,9 @@ contains
          &  pcloud_overlap=pfields(:,ifs_config%ioverlap) &
 #endif
          &  ,iseed=kseed)
+#ifdef HAVE_NVTX
+    call nvtxEndRange
+#endif
     if (lhook) call dr_hook('ECRAD_IFS_DRIVER%RUN_RADIATION_TILE',1,zhook_handle)
   end subroutine run_radiation_tile
 

@@ -83,3 +83,44 @@ python -m unittest discover -s test -p test_benchmark_tripleclouds_node.py -v
 This separate-process GPU benchmark does **not** validate simultaneous calls
 on shared GPU objects from host threads. CPU OpenMP, GPU numerical regression,
 partial-block checks and the known SP exceptions must still be reported.
+
+## Component attribution
+
+Use a **separate** GPU build with `ENABLE_NVTX=ON`; leave it OFF for performance
+samples. Existing coarse NVTX ranges add synchronization, so attribution must
+not be mixed into the production timing table. New nested ranges add no waits
+and compile to no calls when NVTX is disabled.
+
+Within the same full-node allocation, using a completed matrix directory:
+
+```sh
+python test/profile_tripleclouds_components.py \
+  --binary NVTX_BUILD/bin/ecrad_ifs_blocked_dp \
+  --baseline COMPLETED_MATRIX_DIRECTORY --output NEW_PROFILE_DIRECTORY
+```
+
+This launches four synchronized, topology-bound GPU processes, collects one
+warm-up plus three attribution iterations, checks reconstructed outputs, and
+exports per-rank Nsight reports, SQLite databases and built-in NVTX summaries.
+`component-costs.md`/`.json` report:
+
+- Host inclusive elapsed time and exclusive time after subtracting nested ranges.
+  These include blocking waits, not just CPU-active computation.
+- Exclusive GPU kernel/copy durations assigned via CUDA API correlation to the
+  innermost NVTX component, plus inclusive GPU durations in JSON.
+- Costs per rank and post-warm-up iteration, averaged across ranks. Do not sum
+  inclusive rows or add GPU durations to host elapsed time.
+- A separate iteration-barrier range: it is outside the benchmark timer.
+
+Stages include ecCKD preparation, SW/LW absorption, output bridges, Planck
+packing/upload/interpolation/download; cloud/aerosol optics; Tripleclouds
+regions/overlap, optics, adding/sweeping, derivatives, diagnostics, downloads
+and host packing; and driver model refresh/gather/scatter. SW adding and
+sweeping are fused and reported together rather than assigned invented costs.
+
+Re-analyze existing exports with:
+
+```sh
+python test/nvtx_component_report.py PROFILE_DIRECTORY
+python -m unittest discover -s test -p test_nvtx_component_report.py -v
+```

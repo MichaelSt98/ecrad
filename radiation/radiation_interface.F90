@@ -22,6 +22,7 @@
 ! be represented, and call "radiation" multiple times on different
 ! input profiles.
 
+#include "radiation_component_ranges.h"
 module radiation_interface
 
   implicit none
@@ -618,6 +619,8 @@ contains
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  planck_hl, lw_emission, lw_albedo, flux)
         else if (config%i_solver_lw == ISolverTripleclouds) then
+          ECRAD_PROFILE_START("tc/lw/total")
+          ECRAD_PROFILE_START("tc/lw/input_bridge")
 #if defined(_OPENACC)
           if (config%do_lw_aerosol_scattering) then
             ! This fallback still computes clear-region scattering on the host.
@@ -638,15 +641,19 @@ contains
           call flux%update_host()
           !$ACC WAIT(1)
 #endif
+          ECRAD_PROFILE_END
           ! Compute fluxes using the Tripleclouds longwave solver
           call solver_tripleclouds_lw(nlev,istartcol,iendcol, &
                &  config, cloud, &
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  planck_hl, lw_emission, lw_albedo, flux)
+          ECRAD_PROFILE_START("tc/lw/output_bridge")
 #if defined(_OPENACC) || defined(OMPGPU)
           call flux%update_device()
           !$ACC WAIT(1)
 #endif
+          ECRAD_PROFILE_END
+          ECRAD_PROFILE_END
         elseif (config%i_solver_lw == ISolverHomogeneous) then
           ! Compute fluxes using the homogeneous solver
           call solver_homogeneous_lw(nlev,istartcol,iendcol, &
@@ -712,6 +719,8 @@ contains
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
                &  incoming_sw, flux)
         else if (config%i_solver_sw == ISolverTripleclouds) then
+          ECRAD_PROFILE_START("tc/sw/total")
+          ECRAD_PROFILE_START("tc/sw/input_bridge")
 #if defined(_OPENACC)
           ! The block solver consumes device optics. Only the mask and solar
           ! angle are still inspected by its host dispatch/packing code.
@@ -725,16 +734,20 @@ contains
           call flux%update_host()
           !$ACC WAIT(1)
 #endif
+          ECRAD_PROFILE_END
           ! Compute fluxes using the Tripleclouds shortwave solver
           call solver_tripleclouds_sw(nlev,istartcol,iendcol, &
                &  config, single_level, cloud, &
                &  od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, &
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
                &  incoming_sw, flux)
+          ECRAD_PROFILE_START("tc/sw/output_bridge")
 #if defined(_OPENACC) || defined(OMPGPU)
           call flux%update_device()
           !$ACC WAIT(1)
 #endif
+          ECRAD_PROFILE_END
+          ECRAD_PROFILE_END
         elseif (config%i_solver_sw == ISolverHomogeneous) then
           ! Compute fluxes using the homogeneous solver
           call solver_homogeneous_sw(nlev,istartcol,iendcol, &

@@ -108,8 +108,11 @@
     do_spectral=config%do_save_spectral_flux
     ! Full input mappings also support host-only callers and avoid partially
     ! present descriptors when a caller's block spans several bounded batches.
+    ECRAD_PROFILE_START("tc/lw/input_map")
     !$acc data copyin(od,oc,sc,gc,pl,emission,albedo,frac,scale,u,v)
+    ECRAD_PROFILE_END
     do jb=first,last,NBatch
+      ECRAD_PROFILE_START("tc/lw/allocate_stage")
       je=min(last,jb+NBatch-1)
       allocate(clear(0:nlev+1,jb:je),top(jb:je))
       clear=.true.
@@ -133,8 +136,12 @@
       !$acc u(:,:,:,jb:je),v(:,:,:,jb:je)) &
       !$acc create(ot,st,gt,r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization) &
       !$acc create(broad,spectral,edge,deriv)
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/clear")
       call tripleclouds_clear_lw_acc(ng,nlev,jb,je,od(:,:,jb:je),pl(:,:,jb:je),emission(:,jb:je), &
            & albedo(:,jb:je),tc,suc,sdc,uc,dc)
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/cloud_optics")
       !$acc parallel loop collapse(3) default(present) private(jreg,iband,cloud_od,total_od,total_ssa,total_g) async(1)
       do jcol=jb,je
         do jlev=1,nlev
@@ -208,9 +215,15 @@
         end do
       end do
       !$acc end parallel loop
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/adding")
       call tripleclouds_adding_up_lw_acc(ng,nlev,jb,je,top,clear,frac(:,:,jb:je),u(:,:,:,jb:je), &
            & v(:,:,:,jb:je),r,t,su,sd,emission(:,jb:je),albedo(:,jb:je),a,s)
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/sweep")
       call tripleclouds_block_sweep_lw_acc(ng,nlev,jb,je,top,clear,v(:,:,:,jb:je),r,t,sd,a,s,tc,suc,dc,up,dn)
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/derivatives")
       ! Normalize first, then propagate independent g-points through the
       ! overlap/transmittance recurrence, preserving the original expression.
       !$acc parallel loop gang vector default(present) private(jg,value,i_source_level) async(1)
@@ -254,6 +267,8 @@
         end do
       end do
       !$acc end parallel loop
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/diagnostics")
       !$acc parallel loop gang vector collapse(2) default(present) &
       !$acc private(jg,jreg,jspec,sum_up,sum_dn,value) async(1)
       do jcol=jb,je
@@ -309,9 +324,13 @@
         end do
       end do
       !$acc end parallel loop
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/download")
       !$acc update host(broad,spectral,edge,deriv) async(1)
       !$acc wait(1)
       !$acc end data
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/host_pack")
       do jcol=jb,je
         flux%lw_up(jcol,:)=broad(1,:,jcol)
         flux%lw_dn(jcol,:)=broad(2,:,jcol)
@@ -333,7 +352,10 @@
           end if
         end if
       end do
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("tc/lw/release")
       deallocate(clear,top,ot,st,gt,r,t,su,sd,a,s,tc,suc,sdc,uc,dc,up,dn,part,normalization,broad,spectral,edge,deriv)
+      ECRAD_PROFILE_END
     end do
     !$acc end data
   end subroutine solver_tripleclouds_lw_block_acc

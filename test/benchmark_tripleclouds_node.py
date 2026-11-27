@@ -62,6 +62,25 @@ def select_gpu_cores(cores, topology, device_order):
     return chosen
 
 
+def gpu_binding(cores, count):
+    topology = subprocess.check_output(["nvidia-smi", "topo", "-m"], text=True)
+    devices = subprocess.check_output(
+        ["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader,nounits"], text=True
+    )
+    uuids = {int(row.split(",")[0]): row.split(",")[1].strip() for row in devices.splitlines() if row.strip()}
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    order = sorted(uuids)
+    if visible:
+        order = []
+        for item in visible.split(","):
+            item = item.strip()
+            matches = [i for i, uuid in uuids.items() if uuid.startswith(item)]
+            order.append(int(item) if item.isdigit() else matches[0] if len(matches) == 1 else -1)
+    if len(order) != count or len(set(order)) != count:
+        raise ValueError("Allocation does not expose the requested distinct GPUs")
+    return select_gpu_cores(cores, topology, order), order, topology
+
+
 def shard_input(source, root, count):
     paths = []
     with netCDF4.Dataset(source) as src:
@@ -215,22 +234,7 @@ def main():
         raise ValueError(f"Expected full-node visibility of {args.cores} physical cores, got {len(cores)}")
     if args.iterations < 2 or args.process_repeats < 1:
         raise ValueError("Need warm-up plus measurements and at least one process group")
-    topology = subprocess.check_output(["nvidia-smi", "topo", "-m"], text=True)
-    devices = subprocess.check_output(
-        ["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader,nounits"], text=True
-    )
-    uuids = {int(row.split(",")[0]): row.split(",")[1].strip() for row in devices.splitlines() if row.strip()}
-    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
-    device_order = sorted(uuids)
-    if visible:
-        device_order = []
-        for item in visible.split(","):
-            item = item.strip()
-            matches = [i for i, uuid in uuids.items() if uuid.startswith(item)]
-            device_order.append(int(item) if item.isdigit() else matches[0] if len(matches) == 1 else -1)
-    if len(device_order) != args.gpus or len(set(device_order)) != args.gpus:
-        raise ValueError("Allocation does not expose the requested distinct GPUs")
-    gpu_cores = select_gpu_cores(cores, topology, device_order)
+    gpu_cores, device_order, topology = gpu_binding(cores, args.gpus)
     shards, ncol = shard_input(args.input, root, args.gpus)
     compare(args.input, shards)
     report = {

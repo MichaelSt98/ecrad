@@ -20,9 +20,16 @@
 !   2020-09-18  R. Hogan  Replaced some array expressions with loops
 !   2020-09-19  R. Hogan  Implement the cloud-only-scattering optimization
 
+#include "radiation_component_ranges.h"
 module radiation_tripleclouds_lw
+#ifdef HAVE_NVTX
+  use nvtx, only : nvtxStartRange,nvtxEndRange
+#endif
 
   public
+#ifdef HAVE_NVTX
+  private :: nvtxStartRange,nvtxEndRange
+#endif
 
 contains
 #include "radiation_tripleclouds_lw_block.h"
@@ -455,6 +462,7 @@ contains
     ! Compute the wavelength-independent region fractions and
     ! optical-depth scalings
 #if defined(_OPENACC)
+    ECRAD_PROFILE_START("tc/lw/regions_overlap")
     !$ACC DATA COPYIN(cloud%fraction, cloud%fractional_std, cloud%overlap_param, flux%cloud_cover_lw) &
     !$ACC      CREATE(region_fracs, od_scaling, u_matrix, v_matrix)
     call calc_tripleclouds_regions_acc(nlev,istartcol,iendcol, &
@@ -469,11 +477,13 @@ contains
       ! The host flux bridge still needs the updated scalar cloud cover.
       !$ACC UPDATE HOST(flux%cloud_cover_lw) ASYNC(1)
       !$ACC WAIT(1)
+      ECRAD_PROFILE_END
       call solver_tripleclouds_lw_block_acc(nlev,istartcol,iendcol,config,cloud%fraction,od,od_cloud, &
            & ssa_cloud,g_cloud,planck_hl,emission,albedo,region_fracs,od_scaling,u_matrix,v_matrix,flux)
     else
       !$ACC UPDATE HOST(region_fracs, od_scaling, u_matrix, v_matrix, flux%cloud_cover_lw) ASYNC(1)
       !$ACC WAIT(1)
+      ECRAD_PROFILE_END
     end if
     !$ACC END DATA
 #else

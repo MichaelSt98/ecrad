@@ -14,7 +14,11 @@
 ! License: see the COPYING file for details
 !
 
+#include "radiation_component_ranges.h"
 module radiation_ecckd_interface
+#ifdef HAVE_NVTX
+  use nvtx, only : nvtxStartRange,nvtxEndRange
+#endif
 
   implicit none
 
@@ -238,6 +242,7 @@ contains
     real(jphook) :: hook_handle
 
     if (lhook) call dr_hook('radiation_ecckd_interface:gas_optics',0,hook_handle)
+    ECRAD_PROFILE_START("ecckd/temperature_scaling")
 
     !temperature_fl(istartcol:iendcol,:) &
     !     &  = 0.5_jprb * (thermodynamics%temperature_hl(istartcol:iendcol,1:nlev) &
@@ -268,9 +273,13 @@ contains
     ! Temporary bridge: the ecCKD optical-depth kernel runs on device, while
     ! temperature preparation, source terms and downstream host consumers
     ! still use the established host implementation.
+    ECRAD_PROFILE_END
+    ECRAD_PROFILE_START("ecckd/preparation_upload")
     !$ACC DATA COPYIN(temperature_fl, concentration_scaling)
+    ECRAD_PROFILE_END
     
     if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) then
+      ECRAD_PROFILE_START("ecckd/sw_absorption")
 
       if (is_volume_mixing_ratio) then
 #if defined(_OPENACC)
@@ -297,6 +306,8 @@ contains
              &  od_sw, rayleigh_od_fl=ssa_sw, concentration_scaling=concentration_scaling)
 #endif
       end if
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("ecckd/sw_combine")
       ! At this point od_sw = absorption optical depth and ssa_sw =
       ! rayleigh optical depth: convert to total optical depth and
       ! single-scattering albedo
@@ -313,11 +324,17 @@ contains
       end do
 #if defined(_OPENACC)
       !$ACC END PARALLEL LOOP
+#endif
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("ecckd/sw_download")
+#if defined(_OPENACC)
       !$ACC UPDATE HOST(od_sw, ssa_sw) ASYNC(1)
       !$ACC WAIT(1)
 #endif
+      ECRAD_PROFILE_END
 
       if (present(incoming_sw)) then
+        ECRAD_PROFILE_START("ecckd/solar_source")
 #ifdef _OPENACC
         !$acc data create(incoming_sw)
         call config%gas_optics_sw%calc_incoming_sw_acc(single_level%solar_irradiance, &
@@ -334,11 +351,13 @@ contains
                &        incoming_sw, single_level%spectral_solar_cycle_multiplier)
         end if
 #endif
+        ECRAD_PROFILE_END
       end if
 
     end if
 
     if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
+      ECRAD_PROFILE_START("ecckd/lw_absorption")
 
       if (is_volume_mixing_ratio) then
 #if defined(_OPENACC)
@@ -364,12 +383,16 @@ contains
              &  od_lw, concentration_scaling=concentration_scaling)
 #endif
       end if
+      ECRAD_PROFILE_END
+      ECRAD_PROFILE_START("ecckd/lw_download")
 #if defined(_OPENACC)
       !$ACC UPDATE HOST(od_lw) ASYNC(1)
       !$ACC WAIT(1)
 #endif
+      ECRAD_PROFILE_END
 
       ! Calculate the Planck function for each g point
+      ECRAD_PROFILE_START("ecckd/planck_total")
 #ifdef _OPENACC
       allocate(planck_temperature((nlev+2)*min(planck_batch_size,iendcol-istartcol+1)), &
            & planck_batch(config%n_g_lw,(nlev+2)*min(planck_batch_size,iendcol-istartcol+1)), &
@@ -377,6 +400,7 @@ contains
       planck_temperature = 0.0_jprb
       planck_emissivity = 0.0_jprb
       do first_batch = istartcol,iendcol,planck_batch_size
+        ECRAD_PROFILE_START("ecckd/planck_pack_in")
         batch_columns = min(planck_batch_size,iendcol-first_batch+1)
         batch_points = (nlev+2)*batch_columns
         do batch_col = 1,batch_columns
@@ -386,7 +410,11 @@ contains
           planck_temperature(point_offset+nlev+2) = single_level%skin_temperature(jcol)
           planck_emissivity(:,batch_col) = 1.0_jprb - lw_albedo(:,jcol)
         end do
+        ECRAD_PROFILE_END
+        ECRAD_PROFILE_START("ecckd/planck_upload")
         !$acc data copyin(planck_temperature,planck_emissivity) create(planck_batch)
+        ECRAD_PROFILE_END
+        ECRAD_PROFILE_START("ecckd/planck_interpolation_emissivity")
         call config%gas_optics_lw%calc_planck_function_acc(batch_points, &
              & planck_temperature(1:batch_points),planck_batch(:,1:batch_points))
         !$acc parallel loop collapse(2) present(planck_batch,planck_emissivity) async(1)
@@ -397,15 +425,20 @@ contains
           end do
         end do
         !$acc end parallel loop
+        ECRAD_PROFILE_END
+        ECRAD_PROFILE_START("ecckd/planck_download")
         !$acc update host(planck_batch(:,1:batch_points)) async(1)
         !$acc wait(1)
         !$acc end data
+        ECRAD_PROFILE_END
+        ECRAD_PROFILE_START("ecckd/planck_pack_out")
         do batch_col = 1,batch_columns
           jcol = first_batch+batch_col-1
           point_offset = (batch_col-1)*(nlev+2)
           planck_hl(:,:,jcol) = planck_batch(:,point_offset+1:point_offset+nlev+1)
           lw_emission(:,jcol) = planck_batch(:,point_offset+nlev+2)
         end do
+        ECRAD_PROFILE_END
       end do
       deallocate(planck_temperature,planck_batch,planck_emissivity)
 #else
@@ -419,6 +452,7 @@ contains
 !NEC$ forced_collapse
       lw_emission = lw_emission * (1.0_jprb - lw_albedo)
 #endif
+      ECRAD_PROFILE_END
 
     end if
 

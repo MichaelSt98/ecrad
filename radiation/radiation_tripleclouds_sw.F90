@@ -21,9 +21,16 @@
 !   2020-09-18  R. Hogan  Replaced some array expressions with loops for speed
 !   2021-10-01  P. Ukkonen Performance optimizations: batched computations
 
+#include "radiation_component_ranges.h"
 module radiation_tripleclouds_sw
+#ifdef HAVE_NVTX
+  use nvtx, only : nvtxStartRange,nvtxEndRange
+#endif
 
   public
+#ifdef HAVE_NVTX
+  private :: nvtxStartRange,nvtxEndRange
+#endif
 
 contains
 #include "radiation_tripleclouds_sw_block.h"
@@ -508,6 +515,7 @@ contains
     ! Compute the wavelength-independent region fractions and
     ! optical-depth scalings
 #if defined(_OPENACC)
+    ECRAD_PROFILE_START("tc/sw/regions_overlap")
     !$ACC DATA COPYIN(cloud%fraction, cloud%fractional_std, cloud%overlap_param, flux%cloud_cover_sw) &
     !$ACC      CREATE(region_fracs, od_scaling, u_matrix, v_matrix)
     call calc_tripleclouds_regions_acc(nlev,istartcol,iendcol, &
@@ -519,6 +527,7 @@ contains
          &  config%use_beta_overlap,flux%cloud_cover_sw)
     !$ACC UPDATE HOST(flux%cloud_cover_sw) ASYNC(1)
     !$ACC WAIT(1)
+    ECRAD_PROFILE_END
     call solver_tripleclouds_sw_block_acc(nlev,istartcol,iendcol,config,single_level%cos_sza,cloud%fraction, &
          & od,ssa,g,od_cloud,ssa_cloud,g_cloud,od_scaling,region_fracs,v_matrix, &
          & albedo_direct,albedo_diffuse,incoming_sw,flux)
