@@ -35,6 +35,11 @@ with the same two 0.0020752 W m-2 SP failures. Full-node DP saved outputs are
 identical to the preceding GPU milestone in all 16 first-group shard files
 (ordinary/resident NPROMA 32/1024; job 34209862). This is not a stability fix.
 
+Resident ecCKD optical outputs likewise retain both accepted SP failures
+(34225043), pass all 42 resident DP/SP blocking cases, and leave the saved
+DP/SP blocking baselines identical. Full-node DP shard outputs are unchanged
+from the packing milestone (34224983). No expressions or tolerances changed.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

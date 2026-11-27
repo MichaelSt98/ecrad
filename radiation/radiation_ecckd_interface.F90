@@ -179,7 +179,7 @@ contains
   subroutine gas_optics(ncol,nlev,istartcol,iendcol, &
        &  config, single_level, thermodynamics, gas, & 
        &  od_lw, od_sw, ssa_sw, lw_albedo, planck_hl, lw_emission, &
-       &  incoming_sw)
+       &  incoming_sw, do_resident_optics)
 
     use parkind1, only : jprb
     use yomhook,  only : lhook, dr_hook, jphook
@@ -223,6 +223,10 @@ contains
     ! g-points
     real(jprb), dimension(config%n_g_sw,istartcol:iendcol), &
          &   intent(out), optional :: incoming_sw
+    ! OpenACC opt-in: optical depth, SW albedo and incoming SW outputs are
+    ! already mapped and remain current only on device. Planck outputs retain
+    ! their host convention. Default direct callers still receive host optics.
+    logical, optional, intent(in) :: do_resident_optics
 
     ! Temperature at full levels (K)
     real(jprb) :: temperature_fl(istartcol:iendcol,nlev)
@@ -231,6 +235,7 @@ contains
     integer, parameter :: planck_batch_size = 32
     real(jprb), allocatable :: planck_temperature(:), planck_batch(:,:), planck_emissivity(:,:)
     integer :: first_batch, batch_columns, batch_col, point_offset, batch_points
+    logical :: use_resident_optics
 #endif
 
     real(jprb) :: concentration_scaling(NMaxGases)
@@ -242,6 +247,10 @@ contains
     real(jphook) :: hook_handle
 
     if (lhook) call dr_hook('radiation_ecckd_interface:gas_optics',0,hook_handle)
+#ifdef _OPENACC
+    use_resident_optics=.false.
+    if (present(do_resident_optics)) use_resident_optics=do_resident_optics
+#endif
     ECRAD_PROFILE_START("ecckd/temperature_scaling")
 
     !temperature_fl(istartcol:iendcol,:) &
@@ -328,8 +337,10 @@ contains
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("ecckd/sw_download")
 #if defined(_OPENACC)
-      !$ACC UPDATE HOST(od_sw, ssa_sw) ASYNC(1)
-      !$ACC WAIT(1)
+      if (.not. use_resident_optics) then
+        !$ACC UPDATE HOST(od_sw, ssa_sw) ASYNC(1)
+        !$ACC WAIT(1)
+      end if
 #endif
       ECRAD_PROFILE_END
 
@@ -339,8 +350,10 @@ contains
         !$acc data create(incoming_sw)
         call config%gas_optics_sw%calc_incoming_sw_acc(single_level%solar_irradiance, &
              & incoming_sw,single_level%spectral_solar_cycle_multiplier)
-        !$acc update host(incoming_sw) async(1)
-        !$acc wait(1)
+        if (.not. use_resident_optics) then
+          !$acc update host(incoming_sw) async(1)
+          !$acc wait(1)
+        end if
         !$acc end data
 #else
         if (single_level%spectral_solar_cycle_multiplier == 0.0_jprb) then
@@ -386,8 +399,10 @@ contains
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("ecckd/lw_download")
 #if defined(_OPENACC)
-      !$ACC UPDATE HOST(od_lw) ASYNC(1)
-      !$ACC WAIT(1)
+      if (.not. use_resident_optics) then
+        !$ACC UPDATE HOST(od_lw) ASYNC(1)
+        !$ACC WAIT(1)
+      end if
 #endif
       ECRAD_PROFILE_END
 

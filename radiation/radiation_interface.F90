@@ -424,16 +424,21 @@ contains
                &  single_level, thermodynamics, gas, &
                &  od_lw, od_sw, ssa_sw, lw_albedo=lw_albedo, &
                &  planck_hl=planck_hl, lw_emission=lw_emission, &
+#ifdef _OPENACC
+               &  incoming_sw=incoming_sw, do_resident_optics=.true.)
+#else
                &  incoming_sw=incoming_sw)
+#endif
 #if defined(_OPENACC) || defined(OMPGPU)
           ! A mixed RRTMG/ecCKD configuration must not overwrite the other
           ! gas model's device results with uninitialized host arrays.
           if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) then
-            !$ACC UPDATE DEVICE(od_sw, ssa_sw, incoming_sw) ASYNC(1)
             !$OMP TARGET UPDATE TO(od_sw, ssa_sw, incoming_sw)
           end if
           if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
-            !$ACC UPDATE DEVICE(od_lw, planck_hl, lw_emission) ASYNC(1)
+            ! Planck staging is still host based; optical depths and incoming
+            ! SW radiation are already current on the OpenACC device.
+            !$ACC UPDATE DEVICE(planck_hl, lw_emission) ASYNC(1)
             !$OMP TARGET UPDATE TO(od_lw, planck_hl, lw_emission)
           end if
 #endif

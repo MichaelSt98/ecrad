@@ -101,6 +101,13 @@ if( HAVE_GPU AND HAVE_ACC )
     set_target_properties( ecrad_${PREC}_acc_ecckd_real PROPERTIES
         Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ecckd-real-module" )
     ecbuild_add_test(
+        TARGET ecrad_${PREC}_acc_ecckd_interface_planck
+        SOURCES acc_ecckd_interface_planck.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_acc_ecckd_interface_planck PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ecckd-interface-planck-module" )
+    ecbuild_add_test(
         TARGET ecrad_${PREC}_acc_ecckd_absorption
         SOURCES acc_ecckd_absorption.F90
         LIBS ecrad.${PREC} ecrad_base.${PREC}

@@ -227,6 +227,41 @@ ecCKD preparation/staging cost. Also investigate why replay-induced
 allocation/host-staging changes make some whole-scheme GPU subtraction fits
 nonmonotonic; the direct SW costs are stable despite that variation.
 
+### Resident ecCKD optical outputs (34224983 / 34225043)
+
+The radiation interface opts into device-resident ecCKD optical depths,
+SW single-scattering albedo and incoming SW radiation. This removes the
+GPU-to-host-to-GPU bridge after absorption/Rayleigh combination. Direct
+`gas_optics` callers retain host outputs by default; Planck outputs still
+use the existing host convention and are uploaded separately. OpenMP-target
+and CPU behavior is unchanged.
+
+NVHPC 24.5 / A100 regression passes 76/78 with the same accepted SP SW
+failures, and the resident DP/SP blocking matrix passes 42/42 (34225043).
+Saved DP/SP blocking baselines and all 16 first-group full-node GPU shard
+outputs are identical to the preceding packing milestone. Maximum saved
+CPU/GPU difference remains 3.72187e-7 W m-2.
+
+Full-node medians, unchanged methodology:
+
+| Configuration | Seconds |
+| --- | ---: |
+| CPU NPROMA 8 | 0.107937 |
+| CPU NPROMA 32 | 0.144115 |
+| GPU NPROMA 32 | 0.830712 |
+| GPU NPROMA 1024 | 0.258539 |
+| GPU NPROMA 32, resident tile 1024 | 0.256126 |
+| GPU NPROMA 1024, resident tile 1024 | 0.260827 |
+
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-node-34224983/results.json`.
+Best GPU improves 45.7% from 0.471449 s, and is now 2.37 times slower than
+CPU NPROMA 8. No full-node parity claim. The next staging target is Planck
+input/output packing. Integrated DP/SP non-unit-start Planck tests pass on
+A100 (34227070), with zero saved Planck difference from the CPU table
+calculation. They exercise columns 7:1035 of 1041, partial 32/1024-column
+batches, nonuniform temperatures/albedo, and verify both default host and
+opt-in resident optical-output conventions.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic
