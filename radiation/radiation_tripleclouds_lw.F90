@@ -45,6 +45,40 @@ contains
     !$acc end data
   end subroutine tripleclouds_scattering_lw_acc
 
+  ! Stage all cloudy regions of one column together. Keep the array two-stream
+  ! routine (including its optically thin branch), with one gang per layer/region.
+  subroutine tripleclouds_scattering_column_lw_acc(ng,nlev,clear,od,ssa,g,planck,r,t,su,sd)
+    use parkind1, only : jprb
+    use radiation_two_stream, only : calc_ref_trans_lw
+    implicit none
+    integer, intent(in) :: ng,nlev
+    logical, intent(in) :: clear(nlev)
+    real(jprb), intent(in) :: od(ng,2,nlev),ssa(ng,2,nlev),g(ng,2,nlev),planck(ng,nlev+1)
+    real(jprb), intent(out) :: r(ng,2,nlev),t(ng,2,nlev),su(ng,2,nlev),sd(ng,2,nlev)
+    integer :: jlev,jreg,jg
+    !$acc data copyin(clear,od,ssa,g,planck) copyout(r,t,su,sd)
+    !$acc parallel loop gang collapse(2) default(present)
+    do jlev=1,nlev
+      do jreg=1,2
+        if (.not. clear(jlev)) then
+          call calc_ref_trans_lw(ng,od(:,jreg,jlev),ssa(:,jreg,jlev),g(:,jreg,jlev), &
+               & planck(:,jlev),planck(:,jlev+1),r(:,jreg,jlev),t(:,jreg,jlev), &
+               & su(:,jreg,jlev),sd(:,jreg,jlev))
+        else
+          !$acc loop worker vector
+          do jg=1,ng
+            r(jg,jreg,jlev)=0.0_jprb
+            t(jg,jreg,jlev)=1.0_jprb
+            su(jg,jreg,jlev)=0.0_jprb
+            sd(jg,jreg,jlev)=0.0_jprb
+          end do
+        end if
+      end do
+    end do
+    !$acc end parallel loop
+    !$acc end data
+  end subroutine tripleclouds_scattering_column_lw_acc
+
   ! Clear-sky, absorption-only longwave calculation. All arrays are present
   ! on the accelerator; vertical recurrences remain sequential per g-point.
   subroutine tripleclouds_clear_lw_acc(ng,nlev,istartcol,iendcol,od,planck_hl,emission,albedo, &
@@ -381,6 +415,10 @@ contains
     real(jprb), allocatable :: acc_trans(:,:,:), acc_su(:,:,:), acc_sd(:,:,:)
     real(jprb), allocatable :: acc_up(:,:,:), acc_dn(:,:,:)
     real(jprb), allocatable :: acc_cloud_trans(:,:,:,:), acc_cloud_su(:,:,:,:), acc_cloud_sd(:,:,:,:)
+    ! Bounded one-column cloud scattering staging, independent of block size.
+    real(jprb), allocatable :: acc_scatter_od(:,:,:),acc_scatter_ssa(:,:,:),acc_scatter_g(:,:,:)
+    real(jprb), allocatable :: acc_scatter_r(:,:,:),acc_scatter_t(:,:,:)
+    real(jprb), allocatable :: acc_scatter_su(:,:,:),acc_scatter_sd(:,:,:)
     integer :: cloud_band(config%n_g_lw)
     integer :: acc_cloud_top(1)
     logical :: acc_clear_layer(0:nlev+1,1)
@@ -469,6 +507,13 @@ contains
     end if
 #endif
 
+#ifdef _OPENACC
+    if (config%do_lw_cloud_scattering) then
+      allocate(acc_scatter_od(ng,2,nlev),acc_scatter_ssa(ng,2,nlev),acc_scatter_g(ng,2,nlev))
+      allocate(acc_scatter_r(ng,2,nlev),acc_scatter_t(ng,2,nlev))
+      allocate(acc_scatter_su(ng,2,nlev),acc_scatter_sd(ng,2,nlev))
+    end if
+#endif
     ! Main loop over columns
     do jcol = istartcol, iendcol
       ! --------------------------------------------------------
@@ -579,6 +624,13 @@ contains
       ! depth of the atmosphere, because even above cloud it is used
       ! by the LW derivatives
       transmittance(:,1,:) = trans_clear(:,:)
+#ifdef _OPENACC
+      if (config%do_lw_cloud_scattering) then
+        acc_scatter_od=0.0_jprb
+        acc_scatter_ssa=0.0_jprb
+        acc_scatter_g=0.0_jprb
+      end if
+#endif
       ! Dummy values in cloudy regions above cloud top
       if (i_cloud_top > 0) then
         transmittance(:,2:,1:min(i_cloud_top,nlev)) = 1.0_jprb
@@ -634,14 +686,16 @@ contains
                 end where
               end if
 #ifdef _OPENACC
-              call tripleclouds_scattering_lw_acc(ng, &
+              acc_scatter_od(:,jreg-1,jlev)=od_total
+              acc_scatter_ssa(:,jreg-1,jlev)=ssa_total
+              acc_scatter_g(:,jreg-1,jlev)=g_total
 #else
               call calc_ref_trans_lw(ng, &
+                    &  od_total, ssa_total, g_total, &
+                    &  planck_hl(:,jlev,jcol), planck_hl(:,jlev+1,jcol), &
+                    &  reflectance(:,jreg,jlev), transmittance(:,jreg,jlev), &
+                    &  source_up(:,jreg,jlev), source_dn(:,jreg,jlev))
 #endif
-                   &  od_total, ssa_total, g_total, &
-                   &  planck_hl(:,jlev,jcol), planck_hl(:,jlev+1,jcol), &
-                   &  reflectance(:,jreg,jlev), transmittance(:,jreg,jlev), &
-                   &  source_up(:,jreg,jlev), source_dn(:,jreg,jlev))
             else
 #if defined(_OPENACC)
               transmittance(:,jreg,jlev) = acc_cloud_trans(:,jreg,jlev,jcol)
@@ -660,7 +714,7 @@ contains
           ! Emission is scaled by the size of each region
           do jreg = 1,nregions
 #if defined(_OPENACC)
-            if (jreg > 1 .and. .not. config%do_lw_cloud_scattering) cycle
+            if (jreg > 1) cycle
 #endif
             source_up(:,jreg,jlev) = region_fracs(jreg,jlev,jcol) * source_up(:,jreg,jlev)
             source_dn(:,jreg,jlev) = region_fracs(jreg,jlev,jcol) * source_dn(:,jreg,jlev)
@@ -668,6 +722,23 @@ contains
         end if
 
       end do ! Loop over levels
+
+#ifdef _OPENACC
+      if (config%do_lw_cloud_scattering .and. i_cloud_top <= nlev) then
+        ! Exclude the pseudo layers at 0 and nlev+1 from the 1-based mask.
+        call tripleclouds_scattering_column_lw_acc(ng,nlev,is_clear_sky_layer(1:nlev), &
+             & acc_scatter_od,acc_scatter_ssa,acc_scatter_g,planck_hl(:,:,jcol), &
+             & acc_scatter_r,acc_scatter_t,acc_scatter_su,acc_scatter_sd)
+        do jlev=i_cloud_top,nlev
+          reflectance(:,2:,jlev)=acc_scatter_r(:,:,jlev)
+          transmittance(:,2:,jlev)=acc_scatter_t(:,:,jlev)
+          do jreg=2,nregions
+            source_up(:,jreg,jlev)=region_fracs(jreg,jlev,jcol)*acc_scatter_su(:,jreg-1,jlev)
+            source_dn(:,jreg,jlev)=region_fracs(jreg,jlev,jcol)*acc_scatter_sd(:,jreg-1,jlev)
+          end do
+        end do
+      end if
+#endif
 
       ! --------------------------------------------------------
       ! Section 5: Compute total sources and albedos at each half level

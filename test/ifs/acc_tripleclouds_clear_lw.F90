@@ -2,9 +2,10 @@
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_tripleclouds_clear_lw
   use parkind1, only : jprb
+  use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use openacc, only : acc_on_device, acc_device_host
   use radiation_tripleclouds_lw, only : tripleclouds_clear_lw_acc, tripleclouds_cloud_absorption_lw_acc, &
-       & tripleclouds_scattering_lw_acc
+       & tripleclouds_scattering_lw_acc, tripleclouds_scattering_column_lw_acc
   use radiation_two_stream, only : calc_no_scattering_transmittance_lw, calc_ref_trans_lw
   use radiation_adding_ica_lw, only : calc_fluxes_no_scattering_lw
   implicit none
@@ -22,6 +23,9 @@ program acc_tripleclouds_clear_lw
   real(jprb) :: cth(ng,2:3,nlev,first:last),cuh(ng,2:3,nlev,first:last),cdh(ng,2:3,nlev,first:last)
   real(jprb) :: total(ng)
   real(jprb) :: scatter(ng),asym(ng),rr(ng),rt(ng),rsu(ng),rsd(ng),hr(ng),ht(ng),hsu(ng),hsd(ng)
+  logical :: clear(nlev)
+  real(jprb) :: batch_od(ng,2,nlev),batch_ssa(ng,2,nlev),batch_g(ng,2,nlev)
+  real(jprb) :: batch_r(ng,2,nlev),batch_t(ng,2,nlev),batch_su(ng,2,nlev),batch_sd(ng,2,nlev)
   do i=first,last
     do k=1,nlev+1
       do g=1,ng
@@ -92,4 +96,40 @@ program acc_tripleclouds_clear_lw
   if (maxval(abs(rt-ht)) > tol) error stop 'scattering transmittance mismatch'
   if (maxval(abs(rsu-hsu)) > tol) error stop 'scattering upward source mismatch'
   if (maxval(abs(rsd-hsd)) > tol) error stop 'scattering downward source mismatch'
+  ! Mixed clear/cloudy layers, both cloudy regions and both sides of the
+  ! thin-layer branch boundaries. The same arrays are reused across columns.
+  do i=first,last
+    clear=.false.
+    clear(2)=.true.
+    if (i == last) clear=.true.
+    do k=1,nlev
+      do r=1,2
+        batch_od(:,r,k)=total*real(r,jprb)
+        batch_ssa(:,r,k)=scatter
+        batch_g(:,r,k)=asym
+      end do
+    end do
+    call tripleclouds_scattering_column_lw_acc(ng,nlev,clear,batch_od,batch_ssa,batch_g,pl(:,:,i), &
+         & batch_r,batch_t,batch_su,batch_sd)
+    if (.not. all(ieee_is_finite(batch_r)) .or. .not. all(ieee_is_finite(batch_t)) .or. &
+         & .not. all(ieee_is_finite(batch_su)) .or. .not. all(ieee_is_finite(batch_sd))) &
+         & error stop 'non-finite column scattering'
+    do k=1,nlev
+      do r=1,2
+        if (clear(k)) then
+          hr=0.0_jprb
+          ht=1.0_jprb
+          hsu=0.0_jprb
+          hsd=0.0_jprb
+        else
+          call calc_ref_trans_lw(ng,batch_od(:,r,k),batch_ssa(:,r,k),batch_g(:,r,k), &
+               & pl(:,k,i),pl(:,k+1,i),hr,ht,hsu,hsd)
+        end if
+        if (maxval(abs(batch_r(:,r,k)-hr)) > tol) error stop 'column scattering reflectance mismatch'
+        if (maxval(abs(batch_t(:,r,k)-ht)) > tol) error stop 'column scattering transmittance mismatch'
+        if (maxval(abs(batch_su(:,r,k)-hsu)) > tol) error stop 'column scattering upward source mismatch'
+        if (maxval(abs(batch_sd(:,r,k)-hsd)) > tol) error stop 'column scattering downward source mismatch'
+      end do
+    end do
+  end do
 end program acc_tripleclouds_clear_lw

@@ -280,6 +280,17 @@ full-node CPU scaling remains a separate benchmark requirement.
 
 ## Next milestones
 
+- LW scattering now batches the cloudy regions/layers of each column, retaining
+  the original array two-stream routine and its thin-layer branch. Scratch
+  memory is bounded to one column. Focused tests cover zero/thin optical depths,
+  mixed clear/cloudy layers and repeated columns in both precisions. The
+  integration explicitly excludes the pseudo-layer at index 0 from its mask:
+  regression caught an initial off-by-one slice, which was corrected before
+  accepting the change. CPU regression passed 64/64; the corrected combined
+  column-staging GPU run passed 74/76 (job 34178327), with only the two known
+  SP per-band SW failures at 0.0020752 W m-2. Timings are pending and will be
+  recorded separately; this is still a per-column staging optimization.
+
 In progress: a per-layer staged GPU implementation of shortwave cloudy
 optics passed isolated A100 comparisons for both precisions and both
 delta-scaling settings (job 33887263). The selected integrated A100 suite
