@@ -373,6 +373,36 @@ cross-call state and does not assume unchanged inputs. The experiment does
 not yet include the LW packing candidate; do not combine claimed gains.
 Source: `/perm/nams/opt/opencode-v2/ecckd-tc-solver-batch-source/`.
 
+Internal-2048 trial **34338436**, based on SW packing only (`d78e13d`):
+
+| Driver tile, logical NPROMA 32 | Internal 1024 baseline ms | Internal 2048 ms | Internal 1024 repeat ms |
+| ---: | ---: | ---: | ---: |
+| 1024 | — | 63.621 | — |
+| 1536 | 55.696 | 49.745 | 55.732 |
+| 2048 | — | 66.251 | — |
+| 4096 | 111.821 | 141.393 | 115.167 |
+| 8192 requested (4240 active) | — | 46.268 | — |
+
+All saved GPU fields match frozen SP outputs exactly; fingerprints stable.
+Driver tile 8192 is capped to the 4240-column shard by
+`execution_blocksize`, not an actual 8192-column calculation. The 1536 case
+shows a controlled improvement; there is no same-tile internal-1024
+control for the full-shard case yet. Large non-monotonic costs at 2048/4096
+require profiling, not extrapolation or attribution solely to allocations.
+Peak scratch capacity can increase up to 2x; driver/caller ownership and
+fresh-input semantics are unchanged.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-solver-batch-34338436-*/`.
+
+Follow-up combines internal 2048 with adopted LW packing (`bf3126c`),
+includes same-tile full-shard controls, and profiles driver tiles
+1536/4096/8192 separately. Scientific DP/SP validation also needs explicit
+2048-boundary/tail cases: the ordinary Meridian fixture has only 32 columns.
+`test/ifs/check_gpu_solver_batches.py` compares immutable same-precision GPU
+builds on a >4096-column input, including full-shard, exact-2048 and
+2080-column execution tiles, repeated calls and strict saved-output checks.
+Do not treat the small-domain 42-case blocking suite alone as coverage of
+the new internal boundary.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four

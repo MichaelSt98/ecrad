@@ -131,6 +131,21 @@ four-GPU topology, synchronized makespan, warm-up/sample counts and executable
 and library integrity checks. Rerun CPU measurements at important milestones.
 The default matrix remains unchanged when these options are omitted.
 
+Requested execution tiles larger than a shard are capped by the driver:
+for this 16,960-column/four-GPU workload, tile 8192 means **4240 active
+columns per GPU**, not an 8192-column solver call. Report this distinction
+and the independent internal solver batch bound. A larger bound can reduce
+allocation cycles while increasing peak scratch; do not assume monotonic
+performance with driver tile size.
+
+When changing the internal 2048-column solver boundary, additionally run
+`test/ifs/check_gpu_solver_batches.py` with same-precision immutable
+`--baseline-build` and `--candidate-build`, `--config`, a >4096-column
+`--input`, and a new `--output` directory. Defaults exercise exact 2048,
+2080-column partial tails and a full-domain call in DP/SP. The ordinary
+Meridian blocking matrix has only 32 columns and cannot establish this
+coverage. This helper is a numerical check, not a timing benchmark.
+
 `test/benchmark_tripleclouds_cpu_ab.py` alternates baseline/current process
 order within paired full-node runs, covering CPU NPROMA 8/32 and DP/SP.
 Both builds must use identical driver instrumentation; only these two files
