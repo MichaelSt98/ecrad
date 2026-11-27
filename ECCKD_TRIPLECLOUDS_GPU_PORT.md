@@ -86,6 +86,35 @@ the frozen SP GPU outputs exactly. DP full-node performance has not yet
 been remeasured for this change.
 Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-candidate-34301580/`.
 
+### SP shortwave diagnostics hardware profile (34304262)
+
+Nsight Compute, separate from performance samples, captured one full-tile
+SW diagnostics kernel in the immutable SP profiling build. Its saved output
+passed strict comparison with frozen SP rank-0 output. The ~1.83 ms capture
+is a single-kernel diagnostic, not a full-node timing.
+
+- Global loads/stores use ~4 of 32 bytes per sector; source analysis reports
+  150,391,296 excessive sectors out of 172,193,152 (~87%).
+- Memory throughput is ~604 GB/s; DRAM throughput ~39% of peak, with L2
+  identified as the more heavily utilized memory resource.
+- 115 registers/thread limit theoretical occupancy to 25%; achieved ~23%.
+- Reported issue stalls are dominated by LG throttle (~61%) and long
+  scoreboard (~37%), consistent with the strided diagnostics access pattern.
+
+The current lane-per-level diagnostics preserve serial region/g-point sums
+but access arrays whose contiguous dimension is g-point. The next experiment
+should target this mismatch while retaining the exact accumulation order.
+Do not follow the generic FMA/reassociation suggestion at the expense of
+frozen SP agreement; do not infer a speedup from estimated profiler rules.
+Any transpose/staging experiment must include its extra storage, launches,
+allocation and copy costs in end-to-end timings.
+
+Reports: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-diagnostics-ncu-34304262/`.
+The earlier 34302915/34303560 attempts captured no kernels and provide no
+hardware evidence. Filter-check 34303923 captured region preparation, not
+SW diagnostics. Nsight Compute's demangled kernel names omit the `_gpu`
+suffix shown by Nsight Systems; filter without that suffix.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four
