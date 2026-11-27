@@ -135,6 +135,27 @@ tile for logical NPROMA 32. The solver's internal 1024-column batching also
 means a larger driver tile need not yield larger recurrence kernels.
 Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-tile-sweep-34319018/`.
 
+### Scalar spectral-bin diagnostics (34319456 / 34320177)
+
+Split broadband and spectral diagnostics into separate kernels. Each
+independent spectral bin now accumulates into scalars, replacing repeated
+dynamically indexed global read/modify/write updates. Per-bin g-point order,
+region grouping and direct scaling before diffuse accumulation are preserved.
+No new staging arrays, persistent input cache or mutable global scratch.
+The extra launch and all allocation/packing costs are included in timing.
+
+NVHPC 24.5 DP/SP GPU regression: 80/82 with the same accepted SP exceptions;
+resident blocking 42/42 (34319456). Saved Meridian outputs are identical to
+the LW-cell milestone in both precisions.
+
+GPU-only full-node SP job 34320177: logical NPROMA 32 / resident tile 1024,
+five groups of one warm-up plus nine measurements. Median **64.949 ms**
+versus **68.433 ms** in the unchanged-binary tile sweep (~5.1% lower elapsed).
+Group medians 64.727/64.768/65.286/64.949/65.051 ms.
+All saved GPU fields match the frozen SP baseline exactly; binary/library
+fingerprints stable. No CPU rerun or new contemporaneous speedup claim.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-sp-sw-sweep-34320177/`.
+
 ### Current confirmed DP result: full-node parity reached
 
 Clean source **`061bb53`**, NVHPC 24.5, 128 physical EPYC cores versus four

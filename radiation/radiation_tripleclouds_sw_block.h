@@ -193,7 +193,7 @@
     real(jprb), allocatable :: r(:,:,:,:),t(:,:,:,:),rd(:,:,:,:),td(:,:,:,:),tt(:,:,:,:)
     real(jprb), allocatable :: a(:,:,:,:),ad(:,:,:,:),up(:,:,:,:),dn(:,:,:,:),direct(:,:,:,:)
     real(jprb), allocatable :: broad(:,:,:),spectral(:,:,:,:),surf(:,:,:),toa(:,:,:),sun_mu(:)
-    real(jprb) :: sum_up,sum_dn,sum_dir,value
+    real(jprb) :: sum_up,sum_dn,sum_dir,value,sum_up_clear,sum_dn_clear,sum_dir_clear
     ng=config%n_g_sw
     nspec=config%n_spec_sw
     band=config%i_band_from_reordered_g_sw
@@ -230,7 +230,7 @@
       ! As in McICA, map each independent column/level to a vector lane.
       ! Without explicit GANG VECTOR, array assignments can make NVHPC use a
       ! whole gang for each serial g-point sum, wasting most lanes.
-      !$acc parallel loop gang vector collapse(2) default(present) private(jreg,jg,jspec,sum_up,sum_dn,sum_dir,value)
+      !$acc parallel loop gang vector collapse(2) default(present) private(jreg,jg,sum_up,sum_dn,sum_dir)
       do jcol=jb,je
         do jlev=1,nlev+1
           sum_up=0.0_jprb
@@ -260,30 +260,54 @@
           broad(4,jlev,jcol)=sum_up
           broad(5,jlev,jcol)=sun_mu(jcol)*sum_dir+sum_dn
           broad(6,jlev,jcol)=sun_mu(jcol)*sum_dir
-          spectral(:,:,jlev,jcol)=0.0_jprb
-          if (do_spectral) then
-            !$acc loop seq
-            do jg=1,ng
-              jspec=spec(jg)
-              value=(up(jg,1,jlev,jcol)+up(jg,2,jlev,jcol))+up(jg,3,jlev,jcol)
-              spectral(1,jspec,jlev,jcol)=spectral(1,jspec,jlev,jcol)+value
-              value=(direct(jg,1,jlev,jcol)+direct(jg,2,jlev,jcol))+direct(jg,3,jlev,jcol)
-              spectral(2,jspec,jlev,jcol)=spectral(2,jspec,jlev,jcol)+value
-              spectral(4,jspec,jlev,jcol)=spectral(4,jspec,jlev,jcol)+up(jg,4,jlev,jcol)
-              spectral(5,jspec,jlev,jcol)=spectral(5,jspec,jlev,jcol)+direct(jg,4,jlev,jcol)
-            end do
-            spectral(2,:,jlev,jcol)=sun_mu(jcol)*spectral(2,:,jlev,jcol)
-            spectral(3,:,jlev,jcol)=spectral(2,:,jlev,jcol)
-            spectral(5,:,jlev,jcol)=sun_mu(jcol)*spectral(5,:,jlev,jcol)
-            spectral(6,:,jlev,jcol)=spectral(5,:,jlev,jcol)
-            !$acc loop seq
-            do jg=1,ng
-              jspec=spec(jg)
-              value=(dn(jg,1,jlev,jcol)+dn(jg,2,jlev,jcol))+dn(jg,3,jlev,jcol)
-              spectral(2,jspec,jlev,jcol)=spectral(2,jspec,jlev,jcol)+value
-              spectral(5,jspec,jlev,jcol)=spectral(5,jspec,jlev,jcol)+dn(jg,4,jlev,jcol)
-            end do
-          end if
+        end do
+      end do
+      !$acc end parallel loop
+      ! Independent spectral bins use scalar accumulators rather than repeated
+      ! dynamically indexed global read/modify/write operations. Keep g-point
+      ! order within each bin, including direct scaling BEFORE diffuse sums.
+      ! Splitting broadband/spectral work also shortens register live ranges.
+      !$acc parallel loop gang vector collapse(3) default(present) &
+      !$acc private(jg,sum_up,sum_dn,sum_dir,value,sum_up_clear,sum_dn_clear,sum_dir_clear)
+      do jcol=jb,je
+        do jlev=1,nlev+1
+          do jspec=1,nspec
+            sum_up=0.0_jprb
+            sum_dn=0.0_jprb
+            sum_dir=0.0_jprb
+            sum_up_clear=0.0_jprb
+            sum_dn_clear=0.0_jprb
+            sum_dir_clear=0.0_jprb
+            if (do_spectral) then
+              !$acc loop seq
+              do jg=1,ng
+                if (spec(jg) /= jspec) cycle
+                value=(up(jg,1,jlev,jcol)+up(jg,2,jlev,jcol))+up(jg,3,jlev,jcol)
+                sum_up=sum_up+value
+                value=(direct(jg,1,jlev,jcol)+direct(jg,2,jlev,jcol))+direct(jg,3,jlev,jcol)
+                sum_dir=sum_dir+value
+                sum_up_clear=sum_up_clear+up(jg,4,jlev,jcol)
+                sum_dir_clear=sum_dir_clear+direct(jg,4,jlev,jcol)
+              end do
+              sum_dir=sun_mu(jcol)*sum_dir
+              sum_dir_clear=sun_mu(jcol)*sum_dir_clear
+              sum_dn=sum_dir
+              sum_dn_clear=sum_dir_clear
+              !$acc loop seq
+              do jg=1,ng
+                if (spec(jg) /= jspec) cycle
+                value=(dn(jg,1,jlev,jcol)+dn(jg,2,jlev,jcol))+dn(jg,3,jlev,jcol)
+                sum_dn=sum_dn+value
+                sum_dn_clear=sum_dn_clear+dn(jg,4,jlev,jcol)
+              end do
+            end if
+            spectral(1,jspec,jlev,jcol)=sum_up
+            spectral(2,jspec,jlev,jcol)=sum_dn
+            spectral(3,jspec,jlev,jcol)=sum_dir
+            spectral(4,jspec,jlev,jcol)=sum_up_clear
+            spectral(5,jspec,jlev,jcol)=sum_dn_clear
+            spectral(6,jspec,jlev,jcol)=sum_dir_clear
+          end do
         end do
       end do
       !$acc end parallel loop
