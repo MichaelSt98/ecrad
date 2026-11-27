@@ -326,6 +326,60 @@ all 16 first-group full-node GPU shard outputs. Maximum saved CPU/GPU error
 remains 3.72187e-7 W m-2. Next target: general-cloud water-path preparation,
 normalization and their redundant host transfers.
 
+General-cloud device residency is under validation. The optional
+`do_device_outputs` path initializes optics, prepares in-cloud water paths,
+and applies extensive delta scaling/normalization on device, while retaining
+the existing per-type optical-property kernels and default host-output path.
+All type kernels and scratch reuse stay ordered on OpenACC queue 1.
+
+The first regression (34232637) exposed missing PRESENT mappings for
+zero-extent LW scattering outputs in absorption-only configurations; the
+device-side conditional was insufficient. Separate host-guarded scattering
+initialization fixes this. Corrected regression (34233683) passes 80/82 with
+the unchanged two accepted SP exceptions, and all 42 resident blocking cases.
+Saved DP/SP baselines are identical to the preceding LW mapping milestone.
+The expanded selection includes DP/SP general-cloud interface tests across
+eight combinations of homogeneous/cloudy preparation, LW scattering/absorption
+and SW delta scaling, with non-unit/strided column sections.
+
+The pre-fix benchmark (34232795) measured 0.112658 s GPU versus 0.107236 s
+CPU NPROMA 8, but is only a trial: it did not contain the absorption-only
+mapping fix. The corrected-binary results follow.
+
+### Corrected general-cloud residency (34234530 / 34234856)
+
+Full-node medians, same 128-core / four-A100 workload and methodology:
+
+| Configuration | Seconds |
+| --- | ---: |
+| CPU NPROMA 8 | 0.107773 |
+| CPU NPROMA 32 | 0.143306 |
+| GPU NPROMA 32 | 0.727285 |
+| GPU NPROMA 1024 | 0.114267 |
+| GPU NPROMA 32, resident tile 1024 | 0.111010 |
+| GPU NPROMA 1024, resident tile 1024 | 0.115371 |
+
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-node-34234530/results.json`.
+Best GPU improves 29.1% from 0.156475 s, and is 3.0% slower than CPU NPROMA 8.
+This is near-parity, not a demonstrated GPU speedup. Logical NPROMA 32 still
+requires resident 1024-column execution tiles; ordinary NPROMA 32 is far slower.
+Maximum saved CPU/GPU error remains 3.72187e-7 W m-2. Across the 16 first-group
+GPU shard files the largest change from the preceding milestone is
+5.01377e-13 W m-2, rather than exact bit identity.
+
+The expanded DP/SP general-cloud interface tests pass all eight mode
+combinations and a dedicated zero-extent scattering-output case (34234856).
+The integrated regression remains 80/82 with unchanged SP exceptions, and
+resident blocking 42/42 with identical DP/SP saved baselines (34233683).
+Refreshed separate component attribution (34235262) is in
+`/perm/nams/opt/opencode-v2/ecckd-tc-components-34235262/`.
+Mean per-rank inclusive host elapsed costs are now gas optics 14.71 ms,
+cloud optics 2.95 ms (down from 50.73 ms), LW 40.61 ms and SW 32.46 ms.
+LW adding GPU kernel time is 2.10 ms; cloud-layer optics 12.25 ms.
+The LW `download` range remains a synchronization wait, with zero GPU copy
+time. Driver upload is 13.30 ms host elapsed / 8.15 ms GPU copies.
+These attribution values include waits and are not production timing samples.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic

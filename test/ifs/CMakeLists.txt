@@ -87,6 +87,13 @@ if( HAVE_GPU AND HAVE_ACC )
     set_target_properties( ecrad_${PREC}_acc_general_cloud_optics PROPERTIES
         Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/general-cloud-optics-module" )
     ecbuild_add_test(
+        TARGET ecrad_${PREC}_acc_general_cloud_interface
+        SOURCES acc_general_cloud_interface.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_acc_general_cloud_interface PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/general-cloud-interface-module" )
+    ecbuild_add_test(
         TARGET ecrad_${PREC}_acc_general_cloud_tables
         SOURCES acc_general_cloud_tables.F90
         LIBS ecrad.${PREC} ecrad_base.${PREC}

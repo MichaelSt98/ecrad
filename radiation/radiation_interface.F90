@@ -468,7 +468,7 @@ contains
                &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
         elseif (config%use_general_cloud_optics) then
-#if defined(_OPENACC) || defined(OMPGPU)
+#if defined(OMPGPU)
           ! General cloud optics is a host implementation; cloud cropping
           ! immediately above may have changed the device cloud fraction.
           !$ACC WAIT(1)
@@ -480,8 +480,12 @@ contains
           call general_cloud_optics(nlev, istartcol, iendcol, &
                &  config, thermodynamics, cloud, &
                &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
+#ifdef _OPENACC
+               &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud, do_device_outputs=.true.)
+#else
                &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
-#if defined(_OPENACC) || defined(OMPGPU)
+#endif
+#if defined(OMPGPU)
           if (config%do_lw) then
             !$ACC UPDATE DEVICE(od_lw_cloud) ASYNC(1)
             !$OMP TARGET UPDATE TO(od_lw_cloud)

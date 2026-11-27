@@ -47,6 +47,10 @@ blocking baselines remain identical to the preceding ecCKD residency milestone.
 The LW adding lane-mapping change retains these same SP exceptions
 (34230025); all 42 blocking cases and saved DP/SP baselines are unchanged.
 
+General-cloud device preparation/scaling also retains the two accepted
+0.0020752 W m-2 failures (34233683: 80/82 selected tests, 42/42 blocking);
+saved DP/SP blocking baselines are identical to the prior GPU milestone.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

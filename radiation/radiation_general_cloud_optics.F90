@@ -134,7 +134,7 @@ contains
   subroutine general_cloud_optics(nlev,istartcol,iendcol, &
        &  config, thermodynamics, cloud, & 
        &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
-       &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
+       &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud, do_device_outputs)
 
     use parkind1, only           : jprb
     use yomhook,  only           : lhook, dr_hook, jphook
@@ -165,6 +165,11 @@ contains
     ! clouds in each shortwave band
     real(jprb), dimension(config%n_bands_sw,nlev,istartcol:iendcol), intent(out) :: &
          &   od_sw_cloud, ssa_sw_cloud, g_sw_cloud
+    ! OpenACC opt-in: inputs, coefficient tables and output fields must be
+    ! mapped. Only device outputs become current; default callers retain host
+    ! preparation, scaling and outputs.
+    logical, optional, intent(in) :: do_device_outputs
+    logical :: use_device_outputs
 
     ! In-cloud water path of one cloud type (kg m-2)
     real(jprb), dimension(istartcol:iendcol,nlev) :: water_path
@@ -174,37 +179,96 @@ contains
     real(jphook) :: hook_handle
 
     if (lhook) call dr_hook('radiation_general_cloud_optics:general_cloud_optics',0,hook_handle)
+    use_device_outputs=.false.
+#ifdef _OPENACC
+    if (present(do_device_outputs)) use_device_outputs=do_device_outputs
+#endif
 
     if (config%iverbose >= 2) then
       write(nulout,'(a)') 'Computing cloud absorption/scattering properties'
     end if
 
-    ! Array-wise assignment
-    od_lw_cloud  = 0.0_jprb
-    od_sw_cloud  = 0.0_jprb
-    ssa_sw_cloud = 0.0_jprb
-    g_sw_cloud   = 0.0_jprb
-    if (config%do_lw_cloud_scattering) then
-      ssa_lw_cloud = 0.0_jprb
-      g_lw_cloud   = 0.0_jprb
+    if (use_device_outputs) then
+      !$acc parallel loop gang vector collapse(3) default(present) async(1)
+      do jcol=istartcol,iendcol
+        do jlev=1,nlev
+          do jg=1,config%n_bands_lw
+            od_lw_cloud(jg,jlev,jcol)=0.0_jprb
+          end do
+        end do
+      end do
+      !$acc end parallel loop
+      ! Keep zero-extent absorption-only outputs out of the kernel's implicit
+      ! PRESENT clauses; a device-side conditional does not suppress mapping.
+      if (config%do_lw_cloud_scattering) then
+        !$acc parallel loop gang vector collapse(3) default(present) async(1)
+        do jcol=istartcol,iendcol
+          do jlev=1,nlev
+            do jg=1,config%n_bands_lw_if_scattering
+              ssa_lw_cloud(jg,jlev,jcol)=0.0_jprb
+              g_lw_cloud(jg,jlev,jcol)=0.0_jprb
+            end do
+          end do
+        end do
+        !$acc end parallel loop
+      end if
+      !$acc parallel loop gang vector collapse(3) default(present) async(1)
+      do jcol=istartcol,iendcol
+        do jlev=1,nlev
+          do jg=1,config%n_bands_sw
+            od_sw_cloud(jg,jlev,jcol)=0.0_jprb
+            ssa_sw_cloud(jg,jlev,jcol)=0.0_jprb
+            g_sw_cloud(jg,jlev,jcol)=0.0_jprb
+          end do
+        end do
+      end do
+      !$acc end parallel loop
+    else
+      ! Array-wise assignment
+      od_lw_cloud  = 0.0_jprb
+      od_sw_cloud  = 0.0_jprb
+      ssa_sw_cloud = 0.0_jprb
+      g_sw_cloud   = 0.0_jprb
+      if (config%do_lw_cloud_scattering) then
+        ssa_lw_cloud = 0.0_jprb
+        g_lw_cloud   = 0.0_jprb
+      end if
     end if
 #if defined(_OPENACC)
     !$ACC DATA CREATE(water_path)
-    if (config%do_lw) then
-      !$ACC UPDATE DEVICE(od_lw_cloud) ASYNC(1)
-      if (config%do_lw_cloud_scattering) then
-        !$ACC UPDATE DEVICE(ssa_lw_cloud, g_lw_cloud) ASYNC(1)
+    if (.not. use_device_outputs) then
+      if (config%do_lw) then
+        !$ACC UPDATE DEVICE(od_lw_cloud) ASYNC(1)
+        if (config%do_lw_cloud_scattering) then
+          !$ACC UPDATE DEVICE(ssa_lw_cloud, g_lw_cloud) ASYNC(1)
+        end if
       end if
-    end if
-    if (config%do_sw) then
-      !$ACC UPDATE DEVICE(od_sw_cloud, ssa_sw_cloud, g_sw_cloud) ASYNC(1)
+      if (config%do_sw) then
+        !$ACC UPDATE DEVICE(od_sw_cloud, ssa_sw_cloud, g_sw_cloud) ASYNC(1)
+      end if
     end if
 #endif
 
     ! Loop over cloud types
     do jtype = 1,config%n_cloud_types
       ! Compute in-cloud water path
-      if (config%is_homogeneous) then
+      if (use_device_outputs) then
+        !$acc parallel loop gang vector collapse(2) default(present) async(1)
+        do jlev=1,nlev
+          do jcol=istartcol,iendcol
+            if (config%is_homogeneous) then
+              water_path(jcol,jlev) = cloud%mixing_ratio(jcol,jlev,jtype) &
+                   & * (thermodynamics%pressure_hl(jcol,jlev+1)-thermodynamics%pressure_hl(jcol,jlev)) &
+                   & * (1.0_jprb/AccelDueToGravity)
+            else
+              water_path(jcol,jlev) = cloud%mixing_ratio(jcol,jlev,jtype) &
+                   & * (thermodynamics%pressure_hl(jcol,jlev+1)-thermodynamics%pressure_hl(jcol,jlev)) &
+                   & * (1.0_jprb/(AccelDueToGravity*max(config%cloud_fraction_threshold,cloud%fraction(jcol,jlev))))
+            end if
+          end do
+        end do
+        !$acc end parallel loop
+      else if (config%is_homogeneous) then
         water_path = cloud%mixing_ratio(istartcol:iendcol,:,jtype) &
              &  *  (thermodynamics%pressure_hl(istartcol:iendcol, 2:nlev+1) &
              &     -thermodynamics%pressure_hl(istartcol:iendcol, 1:nlev)) &
@@ -218,7 +282,9 @@ contains
              &                       cloud%fraction(istartcol:iendcol,:))))
       end if
 #if defined(_OPENACC)
-      !$ACC UPDATE DEVICE(water_path) ASYNC(1)
+      if (.not. use_device_outputs) then
+        !$ACC UPDATE DEVICE(water_path) ASYNC(1)
+      end if
 #endif
 
       ! Add optical properties to the cumulative total for the
@@ -270,22 +336,65 @@ contains
       end if
 #if defined(_OPENACC)
       ! The next cloud type reuses the host water_path buffer.
-      !$ACC WAIT(1)
+      if (.not. use_device_outputs) then
+        !$ACC WAIT(1)
+      end if
 #endif
     end do
 #if defined(_OPENACC)
-    if (config%do_lw) then
-      !$ACC UPDATE HOST(od_lw_cloud) ASYNC(1)
+    if (use_device_outputs) then
       if (config%do_lw_cloud_scattering) then
-        !$ACC UPDATE HOST(ssa_lw_cloud, g_lw_cloud) ASYNC(1)
+        !$acc parallel loop gang vector collapse(3) default(present) async(1)
+        do jcol=istartcol,iendcol
+          do jlev=1,nlev
+            do jg=1,config%n_bands_lw
+              if (cloud%fraction(jcol,jlev) > 0.0_jprb) then
+                call delta_eddington_extensive(od_lw_cloud(jg,jlev,jcol), &
+                     & ssa_lw_cloud(jg,jlev,jcol),g_lw_cloud(jg,jlev,jcol))
+                g_lw_cloud(jg,jlev,jcol)=g_lw_cloud(jg,jlev,jcol)/max(ssa_lw_cloud(jg,jlev,jcol),1.0e-15_jprb)
+                ssa_lw_cloud(jg,jlev,jcol)=ssa_lw_cloud(jg,jlev,jcol)/max(od_lw_cloud(jg,jlev,jcol),1.0e-15_jprb)
+              end if
+            end do
+          end do
+        end do
+        !$acc end parallel loop
       end if
-    end if
-    if (config%do_sw) then
-      !$ACC UPDATE HOST(od_sw_cloud, ssa_sw_cloud, g_sw_cloud) ASYNC(1)
+      if (config%do_sw) then
+        !$acc parallel loop gang vector collapse(3) default(present) async(1)
+        do jcol=istartcol,iendcol
+          do jlev=1,nlev
+            do jg=1,config%n_bands_sw
+              if (cloud%fraction(jcol,jlev) > 0.0_jprb) then
+                if (.not. config%do_sw_delta_scaling_with_gases) then
+                  call delta_eddington_extensive(od_sw_cloud(jg,jlev,jcol), &
+                       & ssa_sw_cloud(jg,jlev,jcol),g_sw_cloud(jg,jlev,jcol))
+                end if
+                g_sw_cloud(jg,jlev,jcol)=g_sw_cloud(jg,jlev,jcol)/max(ssa_sw_cloud(jg,jlev,jcol),1.0e-15_jprb)
+                ssa_sw_cloud(jg,jlev,jcol)=ssa_sw_cloud(jg,jlev,jcol)/max(od_sw_cloud(jg,jlev,jcol),1.0e-15_jprb)
+              end if
+            end do
+          end do
+        end do
+        !$acc end parallel loop
+      end if
+    else
+      if (config%do_lw) then
+        !$ACC UPDATE HOST(od_lw_cloud) ASYNC(1)
+        if (config%do_lw_cloud_scattering) then
+          !$ACC UPDATE HOST(ssa_lw_cloud, g_lw_cloud) ASYNC(1)
+        end if
+      end if
+      if (config%do_sw) then
+        !$ACC UPDATE HOST(od_sw_cloud, ssa_sw_cloud, g_sw_cloud) ASYNC(1)
+      end if
     end if
     !$ACC WAIT(1)
     !$ACC END DATA
 #endif
+    if (use_device_outputs) then
+      if (lhook) call dr_hook('radiation_general_cloud_optics:general_cloud_optics',1,hook_handle)
+      return
+    end if
 
     ! Scale the combined longwave optical properties
     if (config%do_lw_cloud_scattering) then
