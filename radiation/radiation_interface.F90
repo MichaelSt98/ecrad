@@ -413,7 +413,9 @@ contains
           ! retains the host gas-optics implementation; OpenACC optical and
           ! Planck outputs are kept on device.
           !$ACC WAIT(1)
-          !$ACC UPDATE HOST(thermodynamics%pressure_hl, thermodynamics%temperature_hl, gas%mixing_ratio)
+          ! OpenACC absorption reads mixing ratios on device. Host unit checks
+          ! and get_scaling read only gas metadata, not the bulk mixing array.
+          !$ACC UPDATE HOST(thermodynamics%pressure_hl, thermodynamics%temperature_hl)
           !$OMP TARGET UPDATE FROM(thermodynamics%pressure_hl, thermodynamics%temperature_hl, gas%mixing_ratio)
           if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
             !$OMP TARGET UPDATE FROM(single_level%skin_temperature, lw_albedo)

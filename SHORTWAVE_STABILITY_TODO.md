@@ -51,6 +51,10 @@ General-cloud device preparation/scaling also retains the two accepted
 0.0020752 W m-2 failures (34233683: 80/82 selected tests, 42/42 blocking);
 saved DP/SP blocking baselines are identical to the prior GPU milestone.
 
+Removing the unused host gas-array download retains the same exceptions
+(34236824: 80/82 selected tests, 42/42 blocking) and identical saved DP/SP
+baselines; the stale-host gas input test also passes.
+
 ## Work remaining
 
 - [ ] Derive a stable expression for thin layers and the removable limit

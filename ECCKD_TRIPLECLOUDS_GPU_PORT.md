@@ -380,6 +380,32 @@ The LW `download` range remains a synchronization wait, with zero GPU copy
 time. Driver upload is 13.30 ms host elapsed / 8.15 ms GPU copies.
 These attribution values include waits and are not production timing samples.
 
+Fresh CPU validation of the current implementation uses NVHPC 24.5, Release
+`-O3 -Mrecursive`, OpenMP ON with four threads, both precisions and unchanged
+bit-identity comparisons: the established 64-test CPU selection passes 64/64.
+Build: `/perm/nams/opt/opencode-v2/ecckd-tc-final-cpu-validation`;
+log: `/perm/nams/opt/opencode-v2/ecckd-tc-benchmark-5eb7eba/final-cpu-validation-tests.log`.
+
+### Remove unused host mixing-ratio download (34236824 / 34237009)
+
+OpenACC absorption reads bulk gas mixing ratios on device. Host unit checks
+and concentration scaling access metadata only, so downloading the mixing
+array at this boundary is unnecessary. The integrated DP/SP interface test
+now poisons its host mixing ratios before resident execution and still
+reproduces the default optical outputs.
+
+Selected A100 regression passes 80/82 with unchanged SP exceptions; resident
+blocking passes 42/42. Saved DP/SP baselines and the 16 first-group full-node
+GPU shard outputs are identical to general-cloud residency.
+
+Full-node medians: CPU NPROMA 8/32 = 0.106464 / 0.142858 s; GPU ordinary
+32/1024 = 0.716279 / 0.111000 s; GPU logical 32/1024 with resident 1024-column
+tiles = 0.109955 / 0.116254 s.
+Results: `/perm/nams/opt/opencode-v2/ecckd-tc-node-34237009/results.json`.
+The small GPU improvement leaves a 3.3% gap to this job's CPU NPROMA 8;
+still near-parity rather than a demonstrated speedup. Maximum saved CPU/GPU
+error remains 3.72187e-7 W m-2.
+
 The existing McICA g-point GPU path provides useful patterns: persistent
 block scratch, column/g-point recurrences, and explicit `GANG VECTOR` mapping
 for column/level diagnostics. In the 128-column SW Nsight capture, automatic
