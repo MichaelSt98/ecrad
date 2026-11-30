@@ -121,3 +121,19 @@ The same four sweep kernels dominate on all ranks. Both SW kernels launch
 The next isolated candidate tests 64 lanes for these two kernels only.
 No arithmetic, recurrence, random-state or input-lifetime change is involved.
 Do not adopt until paired performance and DP/SP correctness checks pass.
+
+## SW 64-lane mapping: 35265892 — not adopted
+
+Only the two dominant SW sweep vector lengths were changed, 128 to 64.
+Saved SP outputs are exact against the frozen ordinary GPU baseline.
+
+| Execution tile | Baseline ms | 64 lanes ms | Baseline repeat ms |
+|---|---:|---:|---:|
+| 1536 | 102.079 | 102.192 | 102.039 |
+| full4240 | 85.922 | 85.928 | 85.931 |
+
+No measurable benefit; DP validation of this rejected candidate was not
+run. Next isolated trial assigns a column to each gang and g-points to
+vector lanes, retaining 128 lanes and explicitly lane-private temporaries.
+This avoids a collapsed gang spanning columns with different cloud/daylight
+conditions, at the cost of idle lanes when the g-point count is below 128.
