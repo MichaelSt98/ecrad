@@ -48,3 +48,39 @@ nighttime outputs and optional direct flux semantics; change no sampling.
 Then profile RRTMG handoffs and recurrence/diagnostic mapping before selecting
 further changes. Larger tiles may increase scratch substantially because
 RRTMG has more g-points; do not assume Tripleclouds' optimal sizes transfer.
+
+## SP full-node baseline: 35259345
+
+128 physical CPU cores versus four A100s, 16,960 columns:
+
+| Case | Median ms |
+|---|---:|
+| CPU native McICA, NPROMA 8 | 159.270 |
+| CPU native McICA, NPROMA 32 | 243.618 |
+| CPU McICA ACC, NPROMA 32 (numerical reference only) | 356.232 |
+| GPU logical32, ordinary | 997.655 |
+| GPU logical32, tile1024 | 117.124 |
+| GPU logical32, tile1536 | 101.865 |
+| GPU logical32, full4240 shard | 85.790 |
+
+Full-shard speedup versus native CPU8 is 1.857x. All GPU tiled saved fields
+are exact against ordinary GPU32; binaries/libraries remained unchanged.
+Matched CPU/GPU SP maximum differences include LW net 0.003815 W/m2 and
+SW net 0.008834 W/m2. These reports are not a new scientific tolerance or
+a claim that all existing regression thresholds pass.
+
+## SW reduction/weighting fusion: 35261266 — not adopted
+
+Isolated candidate source and build live outside this worktree in
+`/perm/nams/opt/opencode-v2/rrtmg-mcica-opt-1/sw-fusion-{source,gpu}`.
+Same-node baseline/fusion/baseline runs give:
+
+| Execution tile | Baseline ms | Fusion ms | Baseline repeat ms |
+|---|---:|---:|---:|
+| 1024 | 117.240 | 117.195 | 117.184 |
+| 1536 | 102.057 | 102.110 | 102.074 |
+| full4240 | 85.952 | 86.050 | 85.903 |
+
+All candidate saved SP outputs are exact against the frozen ordinary
+baseline. There is no measurable benefit; no physics change is adopted.
+DP validation of this rejected candidate was not run.

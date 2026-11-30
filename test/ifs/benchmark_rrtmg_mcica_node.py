@@ -149,7 +149,8 @@ def timing(logs, iterations):
     return samples
 
 
-def run_group(binary, config, inputs, outputs, logs, cores, gpu_binding, batch, iterations):
+def run_group(binary, config, inputs, outputs, logs, cores, gpu_binding, batch, iterations,
+              precision="sp"):
     processes = []
     streams = []
     with tempfile.TemporaryDirectory(prefix="mcica-barrier-", dir=os.environ.get("TMPDIR")) as barrier:
@@ -190,8 +191,9 @@ def run_group(binary, config, inputs, outputs, logs, cores, gpu_binding, batch, 
         expected = rank if gpu_binding else 128
         if re.findall(rf"{marker}\s+(\d+)", log.read_text()) != [str(expected)]:
             raise ValueError(f"{log}: execution probe missing/wrong")
-        if re.findall(r"PERF_REAL_BYTES\s+(\d+)", log.read_text()) != ["4"]:
-            raise ValueError(f"{log}: expected an actual single-precision executable")
+        if re.findall(r"PERF_REAL_BYTES\s+(\d+)", log.read_text()) != [
+                "4" if precision == "sp" else "8"]:
+            raise ValueError(f"{log}: executable precision does not match {precision}")
         if batch and "ACC_SOURCE_RESIDENT enabled" not in log.read_text():
             raise ValueError("Requested resident tiles not enabled")
     return timing(logs, iterations)
@@ -202,6 +204,7 @@ def main():
     for name in ("gpu", "input", "output"):
         parser.add_argument("--"+name, type=Path, required=True)
     parser.add_argument("--cpu", type=Path)
+    parser.add_argument("--precision", choices=("sp", "dp"), default="sp")
     parser.add_argument("--config", type=Path, default=Path(__file__).with_name("benchmark_gpu.nam"))
     parser.add_argument("--gpu-only", action="store_true")
     parser.add_argument("--reference", type=Path, help="Frozen GPU matrix; required for GPU-only candidates")
@@ -226,7 +229,7 @@ def main():
     if len(cores) != 128:
         raise ValueError("Requires 128 physical cores")
     binding, order, topology = gpu_cores(cores)
-    report = {"cases": {}, "completed": False, "precision": "sp",
+    report = {"cases": {}, "completed": False, "precision": args.precision,
               "source_input_sha256": sha256(args.input), "config_sha256": sha256(args.config),
               "gpu_host_cores": binding, "gpu_order": order, "gpu_topology": topology,
               "seed_policy": "Preserve input iseed; otherwise materialize global init_seed_simple before sharding",
@@ -257,6 +260,10 @@ def main():
         report["columns"] = len(dataset.dimensions["column"])
     report["input_sha256"] = sha256(full)
     report["shard_sha256"] = [sha256(path) for path in shards]
+    report["shard_columns"] = []
+    for path in shards:
+        with netCDF4.Dataset(path) as dataset:
+            report["shard_columns"].append(len(dataset.dimensions["column"]))
     if args.reference and (report["input_sha256"] != frozen["input_sha256"] or
                            report["shard_sha256"] != frozen["shard_sha256"]):
         raise ValueError("Frozen input files changed")
@@ -276,7 +283,7 @@ def main():
             outputs = [root / f"{label}-p{group}-r{r}.nc" for r in range(len(inputs))]
             logs = [path.with_suffix(".log") for path in outputs]
             samples = run_group(binaries["gpu" if gpu else "cpu"], config, inputs, outputs, logs,
-                                cores, binding if gpu else None, batch, args.iterations)
+                                cores, binding if gpu else None, batch, args.iterations, args.precision)
             if case_reference is None:
                 case_reference = outputs
             errors = [compare(ref, [out]) for ref, out in zip(case_reference, outputs)]
@@ -292,6 +299,8 @@ def main():
         samples = [value for group in groups for value in group["iterations_seconds"]]
         report["cases"][label] = {"median_seconds": statistics.median(samples), "groups": groups,
                                   "logical_nproma": block, "requested_execution_columns": block*batch if batch else block,
+                                  "max_active_execution_columns": min(block*batch if batch else block,
+                                      max(report["shard_columns"]) if gpu else report["columns"]),
                                   "sampler": "native McICA" if native else "McICA ACC"}
         (root / "results.json").write_text(json.dumps(report, indent=2))
         print(label, report["cases"][label]["median_seconds"], flush=True)
