@@ -97,6 +97,9 @@ The subdirectories are as follows:
 
 ## Compilation
 
+The experimental CMake-only CPU/GPU runtime selector is described in
+[`docs/cpu-gpu-runtime.md`](docs/cpu-gpu-runtime.md).
+
 1. Ensure you have a reasonably recent Fortran compiler - it needs to
 support modules with `contains` and `procedure` statements for
 example.  Ensure you have the Fortran netCDF library installed
