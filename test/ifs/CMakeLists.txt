@@ -49,7 +49,32 @@ ecbuild_add_test(
 set_target_properties( ecrad_${PREC}_cloud_helper_runtime PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cloud-helper-runtime-module" )
 
+if( HAVE_CPU_RRTMG_COEXISTENCE AND CMAKE_Fortran_COMPILER_ID MATCHES "NVHPC|PGI" )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_cloud_generator_host
+        SOURCES cloud_generator_host.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_cloud_generator_host PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cloud-generator-host-module" )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_cloud_crop_host
+        SOURCES cloud_crop_host.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_cloud_crop_host PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cloud-crop-host-module" )
+endif()
+
 if( HAVE_CPU_RRTMG_COEXISTENCE )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_gpu_host_gas_optics
+        SOURCES gpu_host_gas_optics.F90
+        ARGS "${PROJECT_SOURCE_DIR}/data"
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_gpu_host_gas_optics PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/gpu-host-gas-optics-module" )
     ecbuild_add_test(
         TARGET ecrad_${PREC}_rrtmg_coexistence
         SOURCES rrtmg_coexistence.F90
@@ -386,6 +411,66 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
         add_dependencies( ecrad_ifs_${PREC}_backend_switch config_switch_${PREC} )
         set_tests_properties( ecrad_ifs_${PREC}_backend_switch PROPERTIES
             ENVIRONMENT "OMP_NUM_THREADS=1;ECRAD_FULL_BATCH_SIZE=0" )
+        set( gpu_host_test_dir "${CMAKE_CURRENT_BINARY_DIR}/gpu-host-test" )
+        file( MAKE_DIRECTORY "${gpu_host_test_dir}" )
+        file( CREATE_LINK "${PROJECT_SOURCE_DIR}/data" "${gpu_host_test_dir}/data" SYMBOLIC )
+        ecbuild_add_test(
+            TARGET ecrad_ifs_${PREC}_gpu_host_switch
+            SOURCES "${PROJECT_SOURCE_DIR}/driver/ecrad_ifs_driver_gpu.F90"
+            ARGS "${switch_config}" "${TEST_IFS_INPUT}" "output_gpu_host_${PREC}.nc"
+            WORKING_DIRECTORY "${gpu_host_test_dir}"
+            LIBS ifs.${PREC} driver_lib.${PREC}
+        )
+        target_compile_definitions( ecrad_ifs_${PREC}_gpu_host_switch PRIVATE ECRAD_SWITCH_TEST ECRAD_GPU_HOST_TEST )
+        set_target_properties( ecrad_ifs_${PREC}_gpu_host_switch PROPERTIES
+            Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/gpu-host-switch-module" )
+        add_dependencies( ecrad_ifs_${PREC}_gpu_host_switch config_switch_${PREC} )
+        set_tests_properties( ecrad_ifs_${PREC}_gpu_host_switch PROPERTIES
+            ENVIRONMENT "OMP_NUM_THREADS=1;ECRAD_FULL_BATCH_SIZE=0" )
+
+        # A separate host-only process verifies both setup and the complete
+        # GPU algorithm without a usable accelerator or device mappings.
+        set( host_driver_source "${PROJECT_SOURCE_DIR}/driver/ecrad_ifs_driver.F90" )
+        set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${host_driver_source}" )
+        file( READ "${host_driver_source}" host_driver_text )
+        set( host_input_end "       &          gas, cloud, aerosol)" )
+        string( FIND "${host_driver_text}" "${host_input_end}" host_input_end_pos )
+        if( host_input_end_pos LESS 0 )
+            message( FATAL_ERROR "Unable to initialise absent gases in GPU host-only driver" )
+        endif()
+        string( REPLACE "${host_input_end}" "${host_input_end}\n  do gpu_host_jgas=1,size(gas%is_present)\n    if (.not. gas%is_present(gpu_host_jgas)) gas%mixing_ratio(:,:,gpu_host_jgas)=0.0_jprb\n  end do"
+                        host_driver_text "${host_driver_text}" )
+        string( REPLACE "  integer :: jrepeat" "  integer :: gpu_host_jgas\n  integer :: jrepeat"
+                        host_driver_text "${host_driver_text}" )
+        set( host_driver "${CMAKE_CURRENT_BINARY_DIR}/gpu_host_only_driver.F90" )
+        file( GENERATE OUTPUT "${host_driver}" CONTENT
+              "#define radiation_setup radiation_setup_gpu_host\n#define RADIATION_SETUP RADIATION_SETUP_GPU_HOST\n#define radiation_scheme radiation_scheme_gpu_host\n#define RADIATION_SCHEME RADIATION_SCHEME_GPU_HOST\n${host_driver_text}" )
+        set( host_only_test_dir "${CMAKE_CURRENT_BINARY_DIR}/gpu-host-only-test" )
+        file( MAKE_DIRECTORY "${host_only_test_dir}" )
+        file( CREATE_LINK "${PROJECT_SOURCE_DIR}/data" "${host_only_test_dir}/data" SYMBOLIC )
+        ecbuild_add_test(
+            TARGET ecrad_ifs_${PREC}_gpu_host_only
+            SOURCES "${host_driver}"
+            ARGS "${switch_config}" "${TEST_IFS_INPUT}" "output_gpu_host_only_${PREC}.nc"
+            WORKING_DIRECTORY "${host_only_test_dir}"
+            LIBS ifs.${PREC} driver_lib.${PREC}
+        )
+        set_target_properties( ecrad_ifs_${PREC}_gpu_host_only PROPERTIES
+            Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/gpu-host-only-module" )
+        add_dependencies( ecrad_ifs_${PREC}_gpu_host_only config_switch_${PREC} )
+        set_tests_properties( ecrad_ifs_${PREC}_gpu_host_only PROPERTIES
+            ENVIRONMENT "OMP_NUM_THREADS=1;CUDA_VISIBLE_DEVICES=-1;ACC_DEVICE_TYPE=nvidia;OMP_TARGET_OFFLOAD=MANDATORY" )
+        if( TARGET nccmp )
+            ecbuild_add_test(
+                TARGET ecrad_ifs_${PREC}_gpu_host_flux_comparison
+                COMMAND "${PROJECT_BINARY_DIR}/test/common/nccmp_venv/bin/python"
+                ARGS "${PROJECT_SOURCE_DIR}/test/ifs/check_gpu_host_flux.py"
+                     "${host_only_test_dir}/output_gpu_host_only_${PREC}.nc"
+                     "${gpu_host_test_dir}/output_gpu_host_${PREC}.nc" "${PREC}"
+            )
+            set_tests_properties( ecrad_ifs_${PREC}_gpu_host_flux_comparison PROPERTIES
+                DEPENDS "ecrad_ifs_${PREC}_gpu_host_only;ecrad_ifs_${PREC}_gpu_host_switch" )
+        endif()
     endif()
 endif()
 

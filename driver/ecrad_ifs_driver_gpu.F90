@@ -66,6 +66,15 @@ program ecrad_ifs_driver
 #ifdef ECRAD_SWITCH_TEST
   use radiation_setup_cpu,      only : setup_radiation_scheme_cpu => setup_radiation_scheme
   use radiation_scheme_dispatch_mod, only : radiation_scheme_dispatch
+#ifdef ECRAD_GPU_HOST_TEST
+  use radiation_scheme_dispatch_mod, only : radiation_scheme_gpu_lacc
+#if defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#elif defined(_OPENACC)
+  use openacc, only : acc_on_device, acc_device_not_host
+#endif
+#endif
+  use, intrinsic :: iso_fortran_env, only : int64, output_unit
   use radiation_gas,            only : nmaxgases
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 #endif
@@ -98,6 +107,14 @@ program ecrad_ifs_driver
   real(jprb), allocatable   :: switch_lw(:,:,:), switch_sw(:,:,:), switch_lwc(:,:,:), switch_swc(:,:,:)
   integer :: backend, jgas, switch_unit
   character(len=512) :: cpu_config_file
+  character(len=32) :: bench_repeats, trace_value
+  integer :: bench_status, bench_count(2)
+  integer(int64) :: bench_start, bench_stop, bench_rate
+  real(jprd) :: bench_seconds(2)
+  logical :: trace_execution
+#ifdef ECRAD_GPU_HOST_TEST
+  logical :: actual_device
+#endif
 #endif
 
   ! Derived types for the inputs to the radiation scheme
@@ -229,13 +246,26 @@ program ecrad_ifs_driver
   ! cloud optics, currently from RRTMG
   call setup_radiation_scheme(yradiation, .true., file_name=file_name)
 #ifdef ECRAD_SWITCH_TEST
+#ifndef ECRAD_GPU_HOST_TEST
   call get_command_argument(4, cpu_config_file, status=istatus)
   if (istatus /= 0 .or. len_trim(cpu_config_file) == 0) error stop 'Supply CPU configuration as argument 4'
   call yradiation_cpu%rad_config%read(file_name=cpu_config_file)
   if (yradiation_cpu%rad_config%use_aerosols) yradiation_cpu%yrerad%naermacc = 1
   call setup_radiation_scheme_cpu(yradiation_cpu, .true., file_name=cpu_config_file)
+#endif
   driver_config%nrepeat = 4
   driver_config%nwarmup = 0
+  call get_environment_variable('ECRAD_BENCH_REPEATS', bench_repeats, status=bench_status)
+  if (bench_status == 0 .and. len_trim(bench_repeats) > 0) then
+    read(bench_repeats,*,iostat=bench_status) driver_config%nrepeat
+    if (bench_status /= 0 .or. driver_config%nrepeat < 4 .or. mod(driver_config%nrepeat,2) /= 0) &
+         & error stop 'ECRAD_BENCH_REPEATS must be an even integer of at least four'
+  end if
+  call get_environment_variable('ECRAD_TRACE_EXECUTION', trace_value, status=bench_status)
+  trace_execution = bench_status == 0 .and. trim(trace_value) == '1'
+  bench_seconds = 0.0_jprd
+  bench_count = 0
+  call system_clock(count_rate=bench_rate)
 #endif
   ! Or call without specifying the namelist filename, in which case
   ! the default settings are from yoerad.F90
@@ -480,12 +510,30 @@ program ecrad_ifs_driver
   if (do_batch .and. driver_config%iverbose >= 2) then
     write(nulout,'(a,i0)') 'Columns per full-pipeline execution tile: ', nexecution
   end if
+#ifdef ECRAD_GPU_HOST_TEST
+  actual_device = .false.
+#if defined(OMPGPU)
+  !$omp target map(from:actual_device)
+  actual_device = .not. omp_is_initial_device()
+  !$omp end target
+#elif defined(_OPENACC)
+  !$acc parallel copyout(actual_device)
+  actual_device = acc_on_device(acc_device_not_host)
+  !$acc end parallel
+#endif
+  if (.not. actual_device) error stop 'GPU host/device test did not offload to an accelerator'
+#endif
 
   ! Option of repeating calculation multiple time for more accurate
   ! profiling
   do jrepeat = 1,driver_config%nrepeat
 #ifdef ECRAD_SWITCH_TEST
     backend = 1 + mod(jrepeat+1,2) ! CPU, GPU, CPU, GPU
+    if (trace_execution) then
+      write(*,'(a,i0,a,i0)') 'RADIATION BENCH START backend=',backend,' repeat=',jrepeat
+      flush(output_unit)
+    end if
+    call system_clock(bench_start)
 #endif
 
 #ifndef NO_OPENMP
@@ -525,11 +573,15 @@ program ecrad_ifs_driver
         ! passing arrays in rather than ecRad structures, which are
         ! used here just for convenience
 #ifdef ECRAD_SWITCH_TEST
+#ifdef ECRAD_GPU_HOST_TEST
+        call run_selected(yradiation, backend == 2, istartcol, iendcol)
+#else
         if (backend == 1) then
           call run_selected(yradiation_cpu, .false., istartcol, iendcol)
         else
           call run_selected(yradiation, .true., istartcol, iendcol)
         end if
+#endif
 #else
         call radiation_scheme(yradiation, istartcol, iendcol, ncol, nlev, size(aerosol%mixing_ratio,3), &
              &  single_level%solar_irradiance, single_level%cos_sza, single_level%skin_temperature, &
@@ -562,6 +614,15 @@ program ecrad_ifs_driver
       if (backend == 2) then
         call flux%update_host()
         !$ACC WAIT(1)
+      end if
+      call system_clock(bench_stop)
+      if (trace_execution) then
+        write(*,'(a,i0,a,i0)') 'RADIATION BENCH END backend=',backend,' repeat=',jrepeat
+        flush(output_unit)
+      end if
+      if (jrepeat > 2) then
+        bench_seconds(backend) = bench_seconds(backend) + real(bench_stop-bench_start,jprd)/real(bench_rate,jprd)
+        bench_count(backend) = bench_count(backend) + 1
       end if
       if (.not. all(ieee_is_finite(flux%lw_up(driver_config%istartcol:driver_config%iendcol,:))) .or. &
           & .not. all(ieee_is_finite(flux%sw_up(driver_config%istartcol:driver_config%iendcol,:)))) &
@@ -600,6 +661,34 @@ program ecrad_ifs_driver
 #endif
 
   end do
+#ifdef ECRAD_SWITCH_TEST
+  write(nulout,*) 'Backend 1 mean step seconds (excluding first run):',bench_seconds(1)/bench_count(1)
+  write(nulout,*) 'Backend 2 mean step seconds (including host flux update):',bench_seconds(2)/bench_count(2)
+  write(nulout,*) 'Measured calls per backend:',bench_count
+#endif
+#ifdef ECRAD_GPU_HOST_TEST
+  write(nulout,*) 'GPU host/device max net LW flux difference:', &
+       & maxval(abs(switch_lw(driver_config%istartcol:driver_config%iendcol,:,1) &
+       &          -switch_lw(driver_config%istartcol:driver_config%iendcol,:,2)))
+  write(nulout,*) 'GPU host/device max net SW flux difference:', &
+       & maxval(abs(switch_sw(driver_config%istartcol:driver_config%iendcol,:,1) &
+       &          -switch_sw(driver_config%istartcol:driver_config%iendcol,:,2)))
+  write(nulout,*) 'GPU host/device max clear LW flux difference:', &
+       & maxval(abs(switch_lwc(driver_config%istartcol:driver_config%iendcol,:,1) &
+       &          -switch_lwc(driver_config%istartcol:driver_config%iendcol,:,2)))
+  write(nulout,*) 'GPU host/device max clear SW flux difference:', &
+       & maxval(abs(switch_swc(driver_config%istartcol:driver_config%iendcol,:,1) &
+       &          -switch_swc(driver_config%istartcol:driver_config%iendcol,:,2)))
+  if (maxval(abs(switch_lw(driver_config%istartcol:driver_config%iendcol,:,1) &
+       &       -switch_lw(driver_config%istartcol:driver_config%iendcol,:,2))) > 0.02_jprb .or. &
+       & maxval(abs(switch_sw(driver_config%istartcol:driver_config%iendcol,:,1) &
+       &       -switch_sw(driver_config%istartcol:driver_config%iendcol,:,2))) > 0.02_jprb .or. &
+       & maxval(abs(switch_lwc(driver_config%istartcol:driver_config%iendcol,:,1) &
+       &       -switch_lwc(driver_config%istartcol:driver_config%iendcol,:,2))) > 0.02_jprb .or. &
+       & maxval(abs(switch_swc(driver_config%istartcol:driver_config%iendcol,:,1) &
+       &       -switch_swc(driver_config%istartcol:driver_config%iendcol,:,2))) > 0.02_jprb) &
+       & error stop 'GPU host/device net flux differences exceed 0.02 W m-2'
+#endif
 #ifdef DEBUG
   write(nulout,'(a,a,a,i0,a)') "    ", __FILE__, " : LINE = ", __LINE__, " Done Radiative Transfer Calculations"
 #endif
@@ -709,6 +798,7 @@ contains
     type(tradiation), intent(inout), target :: rad
     logical, intent(in) :: device
     integer, intent(in) :: first, last
+#ifndef ECRAD_GPU_HOST_TEST
     procedure(radiation_scheme), pointer :: direct_scheme
     if (jrepeat <= 2) then
       if (device) then
@@ -737,7 +827,12 @@ contains
 #endif
          & )
     else
+#endif
+#ifdef ECRAD_GPU_HOST_TEST
+      call radiation_scheme_gpu_lacc(device, rad, first, last, ncol, nlev, size(aerosol%mixing_ratio,3), &
+#else
       call radiation_scheme_dispatch(device, rad, first, last, ncol, nlev, size(aerosol%mixing_ratio,3), &
+#endif
          &  single_level%solar_irradiance, single_level%cos_sza, single_level%skin_temperature, &
          &  single_level%sw_albedo, single_level%sw_albedo_direct, single_level%lw_emissivity, &
          &  ccn_land, ccn_sea, longitude_rad, sin_latitude, land_frac, pressure_fl, temperature_fl, &
@@ -757,7 +852,9 @@ contains
          &  pcloud_overlap=cloud%overlap_param, iseed=single_level%iseed &
 #endif
          & )
+#ifndef ECRAD_GPU_HOST_TEST
     end if
+#endif
   end subroutine run_selected
 #endif
 end program ecrad_ifs_driver

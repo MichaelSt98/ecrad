@@ -257,6 +257,74 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
         PRIVATE_INCLUDES "${PROJECT_SOURCE_DIR}/include" "${CMAKE_Fortran_MODULE_DIRECTORY}"
         PRIVATE_LIBS ecrad_base.${PREC} ecrad_utilities.${PREC} ecrad_ifsaux.${PREC}
     )
+
+    # Compile the accelerator algorithms a second time for host execution.
+    # Keep the accelerator preprocessor choices and table layouts, but make
+    # all accelerator directives comments in these generated sources. The
+    # coefficient modules remain shared with the device implementation.
+    set( gpu_host_init_sources "" )
+    foreach( source IN LISTS ifsrrtm_SOURCES )
+        if( source MATCHES "^(rrtm_cmbgb[0-9]+|srtm_cmbgb[0-9]+|rrtm_init_140gp|srtm_init|surrtpk|surrtrf|susrtm)\\.F90$" )
+            get_filename_component( routine "${source}" NAME_WE )
+            list( APPEND cpu_rrtmg_names "${routine}" )
+            list( APPEND gpu_host_init_sources "${source}" )
+        endif()
+    endforeach()
+    list( APPEND cpu_rrtmg_names "compute_laytrop_min_max" )
+    set( gpu_host_names "${CMAKE_CURRENT_BINARY_DIR}/gpu_host_rrtmg_names.h" )
+    set( gpu_host_rename_text "! Private host copies of GPU RRTMG kernels\n" )
+    foreach( routine IN LISTS cpu_rrtmg_names )
+        string( TOUPPER "${routine}" upper_routine )
+        string( APPEND gpu_host_rename_text
+                "#define ${upper_routine} ${upper_routine}_GPU_HOST\n#define ${routine} ${routine}_gpu_host\n" )
+    endforeach()
+    # Host-only setup loads exactly the same coefficient tables without
+    # initializing a device; a device setup can still be performed separately.
+    set( gpu_host_sources "" )
+    foreach( source IN LISTS gpu_host_init_sources )
+        get_filename_component( routine "${source}" NAME_WE )
+        set( source_path "${CMAKE_CURRENT_SOURCE_DIR}/${source}" )
+        set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source_path}" )
+        file( READ "${source_path}" source_text )
+        foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+            string( REPLACE "${directive}" "!${directive}" source_text "${source_text}" )
+        endforeach()
+        set( host_source "${CMAKE_CURRENT_BINARY_DIR}/${routine}_gpu_host.F90" )
+        file( GENERATE OUTPUT "${host_source}" CONTENT "#include \"${gpu_host_names}\"\n${source_text}" )
+        list( APPEND gpu_host_sources "${host_source}" )
+    endforeach()
+    file( GENERATE OUTPUT "${gpu_host_names}" CONTENT "${gpu_host_rename_text}" )
+    foreach( source IN LISTS cpu_rrtmg_sources )
+        string( REGEX REPLACE "\\.F90$" "_gpu.F90" gpu_source "${source}" )
+        get_filename_component( routine "${source}" NAME_WE )
+        set( source_path "${CMAKE_CURRENT_SOURCE_DIR}/${gpu_source}" )
+        set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source_path}" )
+        file( READ "${source_path}" source_text )
+        foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+            string( REPLACE "${directive}" "!${directive}" source_text "${source_text}" )
+        endforeach()
+        set( host_source "${CMAKE_CURRENT_BINARY_DIR}/${routine}_gpu_host.F90" )
+        file( GENERATE OUTPUT "${host_source}" CONTENT "#include \"${gpu_host_names}\"\n${source_text}" )
+        list( APPEND gpu_host_sources "${host_source}" )
+    endforeach()
+    set( source_path "${CMAKE_CURRENT_SOURCE_DIR}/rrtm_utils.F90" )
+    set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source_path}" )
+    file( READ "${source_path}" source_text )
+    foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+        string( REPLACE "${directive}" "!${directive}" source_text "${source_text}" )
+    endforeach()
+    set( host_source "${CMAKE_CURRENT_BINARY_DIR}/rrtm_utils_gpu_host.F90" )
+    file( GENERATE OUTPUT "${host_source}" CONTENT "#include \"${gpu_host_names}\"\n${source_text}" )
+    list( APPEND gpu_host_sources "${host_source}" )
+    ecbuild_add_library(
+        TARGET ifsrrtm_gpu_host.${PREC}
+        TYPE OBJECT
+        SOURCES ${gpu_host_sources}
+        PRIVATE_INCLUDES "${PROJECT_SOURCE_DIR}/include" "${CMAKE_Fortran_MODULE_DIRECTORY}"
+        PRIVATE_LIBS ecrad_base.${PREC} ecrad_utilities.${PREC} ecrad_ifsaux.${PREC}
+                    $<${HAVE_ACC}:OpenACC::OpenACC_Fortran>
+        PRIVATE_DEFINITIONS ${GPU_OFFLOAD}GPU
+    )
 endif()
 
 ecrad_select_gpu_sources( ifsrrtm_SOURCES )
@@ -285,6 +353,7 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
     # Fortran dependency scanner orders the CPU objects correctly in clean,
     # parallel builds as well as incremental ones.
     target_link_libraries( ifsrrtm_cpu.${PREC} PRIVATE ifsrrtm.${PREC} )
+    target_link_libraries( ifsrrtm_gpu_host.${PREC} PRIVATE ifsrrtm.${PREC} )
 endif()
 
 # To ensure device code is generated and all link time dependencies are

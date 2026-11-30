@@ -80,6 +80,49 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
           "#define ECRAD_CPU_COEXISTENCE 1\n#define RADIATION_SCHEME RADIATION_SCHEME_CPU\n#define RADIATION_SETUP RADIATION_SETUP_CPU\n#define RADIATION_INTERFACE RADIATION_INTERFACE_CPU\n#define ICE_EFFECTIVE_RADIUS ICE_EFFECTIVE_RADIUS_CPU\n#define LIQUID_EFFECTIVE_RADIUS LIQUID_EFFECTIVE_RADIUS_CPU\n#define CLOUD_OVERLAP_DECORR_LEN CLOUD_OVERLAP_DECORR_LEN_CPU\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/radiation_scheme.F90\"\n" )
     list( APPEND ifs_SOURCES "${cpu_scheme}" )
 
+    # A host compilation of the GPU IFS source with the same control-flow
+    # branches and helpers. Rename external symbols to coexist with the
+    # original and bind the calculation to the host GPU radiation flow.
+    set( gpu_scheme_source "${CMAKE_CURRENT_SOURCE_DIR}/radiation_scheme_gpu.F90" )
+    set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_scheme_source}" )
+    file( READ "${gpu_scheme_source}" gpu_host_scheme_text )
+    set( gpu_default_acc "#if defined(_OPENACC) || defined(OMPGPU)\nLLACC = .TRUE.\n#else\nLLACC = .FALSE.\n#endif" )
+    string( FIND "${gpu_host_scheme_text}" "${gpu_default_acc}" gpu_default_pos )
+    if( gpu_default_pos LESS 0 )
+        message( FATAL_ERROR "Unable to set GPU scheme host execution" )
+    endif()
+    string( REPLACE "${gpu_default_acc}" "LLACC = .FALSE." gpu_host_scheme_text "${gpu_host_scheme_text}" )
+    foreach( directive "!$ACC" "!$acc" "!$OMP TARGET" "!$omp target" "!$OMP END TARGET" "!$omp end target" "!$OMP&" "!$omp&" )
+        string( REPLACE "${directive}" "!${directive}" gpu_host_scheme_text "${gpu_host_scheme_text}" )
+    endforeach()
+    set( gpu_host_scheme "${CMAKE_CURRENT_BINARY_DIR}/radiation_scheme_gpu_host.F90" )
+    file( GENERATE OUTPUT "${gpu_host_scheme}" CONTENT
+          "#define RADIATION_SCHEME RADIATION_SCHEME_GPU_HOST\n#define RADIATION_INTERFACE RADIATION_INTERFACE_GPU_HOST\n#define SET_SINGLE_LEVEL_FIELDS SET_SINGLE_LEVEL_FIELDS_GPU_HOST\n#define SET_CLOUD_WATER_FIELDS SET_CLOUD_WATER_FIELDS_GPU_HOST\n#define COPY_SCALED_2D COPY_SCALED_2D_GPU_HOST\n${gpu_host_scheme_text}" )
+    list( APPEND ifs_SOURCES "${gpu_host_scheme}" )
+
+    # Host-only initialisation shares the GPU TRADIATION type and its science
+    # choices but loads RRTMG coefficients without any device data operations.
+    set( gpu_setup_source "${CMAKE_CURRENT_SOURCE_DIR}/radiation_setup_gpu.F90" )
+    set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_setup_source}" )
+    file( READ "${gpu_setup_source}" gpu_host_setup_text )
+    string( FIND "${gpu_host_setup_text}" "TYPE :: TRADIATION" type_begin )
+    string( FIND "${gpu_host_setup_text}" "END TYPE TCOMPO" type_end )
+    if( type_begin LESS 0 OR type_end LESS type_begin )
+        message( FATAL_ERROR "Unable to share the GPU radiation setup types" )
+    endif()
+    string( LENGTH "END TYPE TCOMPO" type_end_length )
+    math( EXPR type_length "${type_end} - ${type_begin} + ${type_end_length}" )
+    string( SUBSTRING "${gpu_host_setup_text}" ${type_begin} ${type_length} type_text )
+    string( REPLACE "${type_text}" "! TRADIATION and TCOMPO are imported from RADIATION_SETUP."
+                    gpu_host_setup_text "${gpu_host_setup_text}" )
+    string( REPLACE "MODULE RADIATION_SETUP" "MODULE RADIATION_SETUP_GPU_HOST" gpu_host_setup_text "${gpu_host_setup_text}" )
+    string( REPLACE "IMPLICIT NONE" "USE RADIATION_SETUP, ONLY : TRADIATION, TCOMPO\n\nIMPLICIT NONE"
+                    gpu_host_setup_text "${gpu_host_setup_text}" )
+    set( gpu_host_setup "${CMAKE_CURRENT_BINARY_DIR}/radiation_setup_gpu_host.F90" )
+    file( GENERATE OUTPUT "${gpu_host_setup}" CONTENT
+          "#define RADIATION_INTERFACE RADIATION_INTERFACE_GPU_HOST\n#define RADIATION_AEROSOL_OPTICS RADIATION_AEROSOL_OPTICS_GPU_HOST\n${gpu_host_setup_text}" )
+    list( APPEND ifs_SOURCES "${gpu_host_setup}" )
+
     # Derive the dispatch interface from the maintained IFS interface so the
     # long argument list and optional-argument forwarding cannot drift apart.
     set( scheme_header "${PROJECT_SOURCE_DIR}/include/radiation_scheme.intfb.h" )
@@ -99,13 +142,14 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
                     "implicit none\nTYPE(TRADIATION), INTENT(INOUT), TARGET :: YRADIATION"
                     scheme_declarations "${scheme_declarations}" )
     string( REPLACE "(YRADIATION" "(LDEVICE, YRADIATION" dispatch_args "${scheme_args}" )
+    string( REPLACE "(YRADIATION" "(LACC, YRADIATION" gpu_lacc_args "${scheme_args}" )
     set( dispatch_source "${CMAKE_CURRENT_BINARY_DIR}/radiation_scheme_dispatch.F90" )
     file( GENERATE OUTPUT "${dispatch_source}" CONTENT
 "! Generated from radiation_scheme.intfb.h: the two backend entry points retain their ABI.
 module radiation_scheme_dispatch_mod
   implicit none
   private
-  public :: radiation_scheme_dispatch, radiation_scheme_gpu
+  public :: radiation_scheme_dispatch, radiation_scheme_gpu, radiation_scheme_gpu_lacc
 contains
 subroutine radiation_scheme_gpu &
 ${scheme_args}
@@ -114,6 +158,27 @@ ${scheme_declarations}
   call radiation_scheme &
 ${scheme_args}
 end subroutine radiation_scheme_gpu
+
+! Both branches use the GPU algorithm and setup; the caller owns data
+! residency and must synchronize host inputs before LACC=.false.
+subroutine radiation_scheme_gpu_lacc &
+${gpu_lacc_args}
+${scheme_declarations}
+  logical, intent(in) :: LACC
+  interface
+    subroutine radiation_scheme_gpu_host &
+${scheme_args}
+${scheme_declarations}
+    end subroutine radiation_scheme_gpu_host
+  end interface
+  if (LACC) then
+    call radiation_scheme_gpu &
+${scheme_args}
+  else
+    call radiation_scheme_gpu_host &
+${scheme_args}
+  end if
+end subroutine radiation_scheme_gpu_lacc
 
 ! LDEVICE selects native CPU (.false.) or the existing device implementation
 ! (.true.); device data must already be resident as for RADIATION_SCHEME.
@@ -141,6 +206,8 @@ ecbuild_add_library(
     SOURCES ${ifs_SOURCES}
     PUBLIC_INCLUDES
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/module_ifs>"
+    PRIVATE_INCLUDES
+        "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE_LIBS
         ecrad.${PREC}
         ecrad_base.${PREC}

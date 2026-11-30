@@ -6,6 +6,7 @@ program cpu_surface_mapping
   use radiation_single_level, only : single_level_type
 #if defined(OMPGPU) || defined(ACCGPU)
   use radiation_single_level_cpu, only : get_albedos_cpu
+  use radiation_single_level_gpu_host, only : get_albedos_gpu_host
 #endif
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   implicit none
@@ -13,6 +14,9 @@ program cpu_surface_mapping
   type(config_type) :: config
   type(single_level_type) :: surface
   real(jprb) :: direct(ng,first:last), diffuse(ng,first:last), lw(ng,first:last)
+#if defined(OMPGPU) || defined(ACCGPU)
+  real(jprb) :: gpu_direct(ng,first:last), gpu_diffuse(ng,first:last), gpu_lw(ng,first:last)
+#endif
   character(len=512) :: output_file
   integer :: mode, ninterval, i, j, unit
 
@@ -66,6 +70,18 @@ program cpu_surface_mapping
       call surface%get_albedos(first,last,config,direct,diffuse,lw)
 #endif
     end if
+#if defined(OMPGPU) || defined(ACCGPU)
+    gpu_lw = -1.0_jprb
+    if (mode == 6) then
+      call get_albedos_gpu_host(surface,first,last,config,gpu_direct,gpu_diffuse)
+    else
+      call get_albedos_gpu_host(surface,first,last,config,gpu_direct,gpu_diffuse,gpu_lw)
+    end if
+    if (any(abs(gpu_direct-direct) > 16.0_jprb*epsilon(1.0_jprb)) .or. &
+         & any(abs(gpu_diffuse-diffuse) > 16.0_jprb*epsilon(1.0_jprb)) .or. &
+         & any(abs(gpu_lw-lw) > 16.0_jprb*epsilon(1.0_jprb))) &
+         & error stop 'GPU algorithm host albedo differs'
+#endif
     if (.not. all(ieee_is_finite(direct)) .or. .not. all(ieee_is_finite(diffuse)) .or. &
          & .not. all(ieee_is_finite(lw))) error stop 'Non-finite CPU albedo'
     if (len_trim(output_file) > 0) write(unit) direct, diffuse, lw

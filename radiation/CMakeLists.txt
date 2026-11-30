@@ -105,6 +105,83 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
           CONTENT "#include \"${PROJECT_BINARY_DIR}/ifsrrtm.${PREC}/cpu_rrtmg_names.h\"\n#define radiation_ifs_rrtm radiation_ifs_rrtm_cpu\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/radiation_ifs_rrtm.F90\"\n" )
     list( APPEND radiation_SOURCES "${cpu_rrtmg_adapter}" )
 
+    # Host copy of the GPU adapter: preserve GPU preprocessor branches and
+    # namespaced GPU kernels while removing its accelerator data operations.
+    set( gpu_rrtmg_adapter "${CMAKE_CURRENT_SOURCE_DIR}/radiation_ifs_rrtm_gpu.F90" )
+    set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_rrtmg_adapter}" )
+    file( READ "${gpu_rrtmg_adapter}" gpu_host_adapter_text )
+    foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+        string( REPLACE "${directive}" "!${directive}" gpu_host_adapter_text "${gpu_host_adapter_text}" )
+    endforeach()
+    set( gpu_host_adapter "${CMAKE_CURRENT_BINARY_DIR}/radiation_ifs_rrtm_gpu_host.F90" )
+    file( GENERATE OUTPUT "${gpu_host_adapter}" CONTENT
+          "#include \"${PROJECT_BINARY_DIR}/ifsrrtm.${PREC}/gpu_host_rrtmg_names.h\"\n#define radiation_ifs_rrtm radiation_ifs_rrtm_gpu_host\n${gpu_host_adapter_text}" )
+    list( APPEND radiation_SOURCES "${gpu_host_adapter}" )
+
+    # Compile host copies of the accelerator optics and solver sources with
+    # their original backend preprocessor branches. No mutable global device
+    # selector is involved, and existing device kernels are unchanged.
+    set( gpu_host_modules radiation_cloud_optics radiation_aerosol_optics radiation_cloud_generator_acc )
+    if( HAVE_ACC )
+        list( APPEND gpu_host_modules radiation_mcica_acc_gpoint_sw radiation_mcica_acc_gpoint_lw )
+    else()
+        list( APPEND gpu_host_modules radiation_mcica_omp_sw radiation_mcica_omp_lw )
+    endif()
+    foreach( module IN LISTS gpu_host_modules )
+        set( source "${CMAKE_CURRENT_SOURCE_DIR}/${module}.F90" )
+        set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}" )
+        file( READ "${source}" host_text )
+        foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+            string( REPLACE "${directive}" "!${directive}" host_text "${host_text}" )
+        endforeach()
+        if( module STREQUAL "radiation_aerosol_optics" )
+            set( host_aerosol_acc "#if defined(_OPENACC) || defined(OMPGPU)\n    llacc = .true.\n#else\n    llacc = .false.\n#endif" )
+            string( FIND "${host_text}" "${host_aerosol_acc}" host_aerosol_pos )
+            if( host_aerosol_pos LESS 0 )
+                message( FATAL_ERROR "Unable to disable GPU gas access in host aerosol optics" )
+            endif()
+            string( REPLACE "${host_aerosol_acc}" "    llacc = .false." host_text "${host_text}" )
+        endif()
+        set( host_module "${CMAKE_CURRENT_BINARY_DIR}/${module}_gpu_host.F90" )
+        set( host_module_prefix "#define ${module} ${module}_gpu_host\n" )
+        if( module MATCHES "^radiation_mcica_" )
+            string( APPEND host_module_prefix "#define radiation_cloud_generator_acc radiation_cloud_generator_acc_gpu_host\n" )
+        endif()
+        file( GENERATE OUTPUT "${host_module}" CONTENT "${host_module_prefix}${host_text}" )
+        list( APPEND radiation_SOURCES "${host_module}" )
+    endforeach()
+
+    # Host versions of GPU type-bound methods keep the original public type
+    # and method signatures intact. Extract the GPU branches and their helpers.
+    set( gpu_host_surface_methods "" )
+    foreach( method get_albedos get_lw_albedo_bands_gpu get_albedo_bands_omp get_lw_albedo_omp )
+        ecrad_extract_cpu_method( "${CMAKE_CURRENT_SOURCE_DIR}/radiation_single_level.F90" "${method}" method_text )
+        string( APPEND gpu_host_surface_methods "${method_text}\n" )
+    endforeach()
+    set( gpu_host_surface "${CMAKE_CURRENT_BINARY_DIR}/radiation_single_level_gpu_host.F90" )
+    file( GENERATE OUTPUT "${gpu_host_surface}" CONTENT
+          "#define get_albedos get_albedos_gpu_host\nmodule radiation_single_level_gpu_host\n  use parkind1, only : jprb\n  use radiation_single_level, only : single_level_type\n  use radiation_io, only : nulerr, radiation_abort\n  implicit none\ncontains\n${gpu_host_surface_methods}end module radiation_single_level_gpu_host\n" )
+    list( APPEND radiation_SOURCES "${gpu_host_surface}" )
+
+    ecrad_extract_cpu_method( "${CMAKE_CURRENT_SOURCE_DIR}/radiation_cloud.F90" crop_cloud_fraction gpu_host_crop_method )
+    set( gpu_host_cloud "${CMAKE_CURRENT_BINARY_DIR}/radiation_cloud_gpu_host.F90" )
+    file( GENERATE OUTPUT "${gpu_host_cloud}" CONTENT
+          "#define crop_cloud_fraction crop_cloud_fraction_gpu_host\nmodule radiation_cloud_gpu_host\n  use parkind1, only : jprb\n  use radiation_cloud, only : cloud_type\n  use radiation_io, only : radiation_abort\n  implicit none\ncontains\n${gpu_host_crop_method}\nend module radiation_cloud_gpu_host\n" )
+    list( APPEND radiation_SOURCES "${gpu_host_cloud}" )
+
+    # The spectral flux methods belong to the public flux type. Extract the
+    # same GPU branches into host procedures, preserving summation order.
+    set( gpu_host_flux_methods "" )
+    foreach( method calc_surface_spectral calc_toa_spectral sum_surf_band_omp canopy_sw_weights_omp
+                    sum_surf_lw_band_gpu canopy_lw_nearest_omp canopy_nearest_gpu )
+        ecrad_extract_cpu_method( "${CMAKE_CURRENT_SOURCE_DIR}/radiation_flux.F90" "${method}" method_text )
+        string( APPEND gpu_host_flux_methods "${method_text}\n" )
+    endforeach()
+    set( gpu_host_flux "${CMAKE_CURRENT_BINARY_DIR}/radiation_flux_gpu_host.F90" )
+    file( GENERATE OUTPUT "${gpu_host_flux}" CONTENT
+          "module radiation_flux_gpu_host\n  use parkind1, only : jprb\n  use radiation_flux, only : flux_type, indexed_sum, indexed_sum_vec, use_indexed_sum_vec\n  use radiation_io, only : radiation_abort\n  implicit none\ncontains\n${gpu_host_flux_methods}end module radiation_flux_gpu_host\n" )
+    list( APPEND radiation_SOURCES "${gpu_host_flux}" )
+
     # Reuse the native CPU surface mapping with the shared single-level type.
     # Accelerator directives are comments here and preprocessor selection is
     # forced to the CPU branch, without modifying the existing GPU path.
@@ -184,6 +261,43 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
     file( GENERATE OUTPUT "${cpu_interface}" CONTENT
           "#undef OMPGPU\n#undef ACCGPU\n#undef _OPENACC\n#define radiation_interface radiation_interface_cpu\n#define radiation_ifs_rrtm radiation_ifs_rrtm_cpu\n#define radiation_cloud_optics radiation_cloud_optics_cpu\n#define radiation_aerosol_optics radiation_aerosol_optics_cpu\n${cpu_interface_text}" )
     list( APPEND radiation_SOURCES "${cpu_interface}" )
+
+    # Rebind the shared GPU flow to host copies of its own optics and McICA
+    # kernels. Shared container types remain the same as the device flow.
+    file( READ "${interface_source}" gpu_host_interface_text )
+    set( host_replacements
+        "use radiation_single_level,   only : single_level_type|use radiation_single_level, only : single_level_type\n    use radiation_single_level_gpu_host, only : get_albedos_gpu_host"
+        "use radiation_cloud,          only : cloud_type|use radiation_cloud, only : cloud_type\n    use radiation_cloud_gpu_host, only : crop_cloud_fraction_gpu_host"
+        "use radiation_flux,           only : flux_type|use radiation_flux, only : flux_type\n    use radiation_flux_gpu_host, only : calc_surface_spectral, calc_toa_spectral"
+        "call single_level%get_albedos(&|call get_albedos_gpu_host(single_level, &"
+        "call cloud%crop_cloud_fraction(istartcol, iendcol, &|call crop_cloud_fraction_gpu_host(cloud, istartcol, iendcol, &"
+        "call flux%calc_surface_spectral(config, istartcol, iendcol)|call calc_surface_spectral(flux, config, istartcol, iendcol)"
+        "call flux%calc_toa_spectral    (config, istartcol, iendcol)|call calc_toa_spectral(flux, config, istartcol, iendcol)"
+    )
+    foreach( replacement IN LISTS host_replacements )
+        string( REPLACE "|" ";" pair "${replacement}" )
+        list( GET pair 0 old_text )
+        list( GET pair 1 new_text )
+        string( FIND "${gpu_host_interface_text}" "${old_text}" match_pos )
+        if( match_pos LESS 0 )
+            message( FATAL_ERROR "Unable to rebind GPU host radiation interface: ${old_text}" )
+        endif()
+        string( REPLACE "${old_text}" "${new_text}" gpu_host_interface_text "${gpu_host_interface_text}" )
+    endforeach()
+    foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+        string( REPLACE "${directive}" "!${directive}" gpu_host_interface_text "${gpu_host_interface_text}" )
+    endforeach()
+    set( host_guard "    if (lhook) call dr_hook('radiation_interface:radiation',0,hook_handle)" )
+    string( REPLACE "${host_guard}" "${host_guard}\n    if ((config%do_lw .and. (config%i_gas_model_lw /= IGasModelIFSRRTMG .or. &\n         & config%i_solver_lw /= ISolverMcICAACC)) .or. &\n         & (config%do_sw .and. (config%i_gas_model_sw /= IGasModelIFSRRTMG .or. &\n         & config%i_solver_sw /= ISolverMcICAACC)) .or. config%use_general_cloud_optics .or. &\n         & config%do_save_radiative_properties) then\n      call radiation_abort('GPU host execution supports RRTMG/McICA ACC, standard cloud optics and no property dumps')\n    end if" gpu_host_interface_text "${gpu_host_interface_text}" )
+    set( gpu_host_interface "${CMAKE_CURRENT_BINARY_DIR}/radiation_interface_gpu_host.F90" )
+    if( HAVE_ACC )
+        set( host_solver_names "#define radiation_mcica_acc_sw radiation_mcica_acc_gpoint_sw_gpu_host\n#define radiation_mcica_acc_lw radiation_mcica_acc_gpoint_lw_gpu_host\n#define solver_mcica_acc_sw solver_mcica_acc_gpoint_sw\n#define solver_mcica_acc_lw solver_mcica_acc_gpoint_lw\n" )
+    else()
+        set( host_solver_names "#define radiation_mcica_omp_sw radiation_mcica_omp_sw_gpu_host\n#define radiation_mcica_omp_lw radiation_mcica_omp_lw_gpu_host\n" )
+    endif()
+    file( GENERATE OUTPUT "${gpu_host_interface}" CONTENT
+          "#define radiation_interface radiation_interface_gpu_host\n#define radiation_ifs_rrtm radiation_ifs_rrtm_gpu_host\n#define radiation_cloud_optics radiation_cloud_optics_gpu_host\n#define radiation_aerosol_optics radiation_aerosol_optics_gpu_host\n${host_solver_names}${gpu_host_interface_text}" )
+    list( APPEND radiation_SOURCES "${gpu_host_interface}" )
 endif()
 
 if( HAVE_ACC )
@@ -233,6 +347,7 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
     # Include the private objects in the static archive, rather than exporting
     # a dependency on an experimental build-tree-only object target.
     target_sources( ecrad.${PREC} PRIVATE $<TARGET_OBJECTS:ifsrrtm_cpu.${PREC}> )
+    target_sources( ecrad.${PREC} PRIVATE $<TARGET_OBJECTS:ifsrrtm_gpu_host.${PREC}> )
 endif()
 
 # To ensure device code is generated and all link time dependencies are
