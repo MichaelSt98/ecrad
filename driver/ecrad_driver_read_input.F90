@@ -29,6 +29,7 @@ contains
     use radiation_single_level,   only : single_level_type
     use radiation_thermodynamics, only : thermodynamics_type
     use radiation_gas,            only : gas_type, &
+       &   allocate_gas_host, &
        &   IVolumeMixingRatio, IMassMixingRatio, &
        &   IH2O, ICO2, IO3, IN2O, ICO, ICH4, IO2, ICFC11, ICFC12, &
        &   IHCFC22, ICCl4, INO2, GasName, GasLowerCaseName, NMaxGases
@@ -559,7 +560,11 @@ contains
     ! (kg/kg) and always 2D arrays with dimensions (ncol,nlev), unlike
     ! other gases (see below)
 
+#ifdef ECRAD_CPU_COEXISTENCE
+    call allocate_gas_host(gas, ncol, nlev)
+#else
     call gas%allocate(ncol, nlev)
+#endif
 
     ! Loop through all radiatively important gases
     do jgas = 1,NMaxGases

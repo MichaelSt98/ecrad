@@ -76,6 +76,116 @@ set( radiation_SOURCES
 
 ecrad_select_gpu_sources( radiation_SOURCES )
 
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    # Extract a complete method from a shared-type module, without accelerator
+    # directives. Fail at configure time if the source markers ever change.
+    function( ecrad_extract_cpu_method source method output )
+        set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}" )
+        file( READ "${source}" source_text )
+        set( begin_marker "  subroutine ${method}(" )
+        set( end_marker "  end subroutine ${method}" )
+        string( FIND "${source_text}" "${begin_marker}" begin_pos )
+        string( FIND "${source_text}" "${end_marker}" end_pos )
+        if( begin_pos LESS 0 OR end_pos LESS begin_pos )
+            message( FATAL_ERROR "Unable to extract ${method} from ${source}" )
+        endif()
+        string( LENGTH "${end_marker}" end_length )
+        math( EXPR method_length "${end_pos} - ${begin_pos} + ${end_length}" )
+        string( SUBSTRING "${source_text}" ${begin_pos} ${method_length} method_text )
+        foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+            string( REPLACE "${directive}" "!${directive}" method_text "${method_text}" )
+        endforeach()
+        set( ${output} "${method_text}" PARENT_SCOPE )
+    endfunction()
+
+    # Build the CPU gas-optics adapter against the private CPU RRTMG kernels,
+    # while retaining the public container types shared with the GPU adapter.
+    set( cpu_rrtmg_adapter "${CMAKE_CURRENT_BINARY_DIR}/radiation_ifs_rrtm_cpu.F90" )
+    file( GENERATE OUTPUT "${cpu_rrtmg_adapter}"
+          CONTENT "#include \"${PROJECT_BINARY_DIR}/ifsrrtm.${PREC}/cpu_rrtmg_names.h\"\n#define radiation_ifs_rrtm radiation_ifs_rrtm_cpu\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/radiation_ifs_rrtm.F90\"\n" )
+    list( APPEND radiation_SOURCES "${cpu_rrtmg_adapter}" )
+
+    # Reuse the native CPU surface mapping with the shared single-level type.
+    # Accelerator directives are comments here and preprocessor selection is
+    # forced to the CPU branch, without modifying the existing GPU path.
+    ecrad_extract_cpu_method( "${CMAKE_CURRENT_SOURCE_DIR}/radiation_single_level.F90"
+                              get_albedos single_level_method )
+    set( cpu_surface_source "${CMAKE_CURRENT_BINARY_DIR}/radiation_single_level_cpu.F90" )
+    file( GENERATE OUTPUT "${cpu_surface_source}" CONTENT
+          "#undef OMPGPU\n#undef ACCGPU\n#undef _OPENACC\n#define get_albedos get_albedos_cpu\nmodule radiation_single_level_cpu\n  use parkind1, only : jprb\n  use radiation_single_level, only : single_level_type\n  implicit none\ncontains\n${single_level_method}\nend module radiation_single_level_cpu\n" )
+    list( APPEND radiation_SOURCES "${cpu_surface_source}" )
+
+    # The spectral flux methods belong to the shared flux_type.  Extract their
+    # native CPU branches into a companion module so they do not launch target
+    # kernels when called by a CPU implementation in the same process.  Keep
+    # the original implementation as the single source of arithmetic.
+    set( flux_source "${CMAKE_CURRENT_SOURCE_DIR}/radiation_flux.F90" )
+    set( cpu_flux_methods "" )
+    foreach( method calc_surface_spectral calc_toa_spectral )
+        ecrad_extract_cpu_method( "${flux_source}" "${method}" method_text )
+        string( APPEND cpu_flux_methods "${method_text}\n" )
+    endforeach()
+    set( cpu_flux_source "${CMAKE_CURRENT_BINARY_DIR}/radiation_flux_cpu.F90" )
+    file( GENERATE OUTPUT "${cpu_flux_source}" CONTENT
+          "#undef OMPGPU\n#undef ACCGPU\n#undef _OPENACC\nmodule radiation_flux_cpu\n  use parkind1, only : jprb\n  use radiation_flux, only : flux_type, indexed_sum, indexed_sum_vec, use_indexed_sum_vec\n  use radiation_io, only : radiation_abort\n  implicit none\ncontains\n${cpu_flux_methods}end module radiation_flux_cpu\n" )
+    list( APPEND radiation_SOURCES "${cpu_flux_source}" )
+
+    # Compile CPU optics with the same public config/cloud/aerosol types and
+    # the native branches of their implementations. Device directives in the
+    # generated copies are comments; the original GPU modules are untouched.
+    foreach( module radiation_cloud_optics radiation_aerosol_optics )
+        set( source "${CMAKE_CURRENT_SOURCE_DIR}/${module}.F90" )
+        set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}" )
+        file( READ "${source}" module_text )
+        foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+            string( REPLACE "${directive}" "!${directive}" module_text "${module_text}" )
+        endforeach()
+        set( cpu_module "${CMAKE_CURRENT_BINARY_DIR}/${module}_cpu.F90" )
+        file( GENERATE OUTPUT "${cpu_module}" CONTENT
+              "#undef OMPGPU\n#undef ACCGPU\n#undef _OPENACC\n#define ${module} ${module}_cpu\n${module_text}" )
+        list( APPEND radiation_SOURCES "${cpu_module}" )
+    endforeach()
+
+    # Rebind the calculation flow to the CPU gas, optics and shared-type
+    # helpers. These substitutions are checked so source changes cannot
+    # silently leave an accelerator call in the generated CPU flow.
+    set( interface_source "${CMAKE_CURRENT_SOURCE_DIR}/radiation_interface.F90" )
+    set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${interface_source}" )
+    file( READ "${interface_source}" cpu_interface_text )
+    set( replacements
+        "use radiation_single_level,   only : single_level_type|use radiation_single_level, only : single_level_type\n    use radiation_single_level_cpu, only : get_albedos_cpu"
+        "use radiation_cloud,          only : cloud_type|use radiation_cloud, only : cloud_type, crop_cloud_fraction_host"
+        "use radiation_flux,           only : flux_type|use radiation_flux, only : flux_type\n    use radiation_flux_cpu, only : calc_surface_spectral, calc_toa_spectral"
+        "call single_level%get_albedos(&|call get_albedos_cpu(single_level, &"
+        "call cloud%crop_cloud_fraction(istartcol, iendcol, &|call crop_cloud_fraction_host(cloud, istartcol, iendcol, &"
+        "call flux%calc_surface_spectral(config, istartcol, iendcol)|call calc_surface_spectral(flux, config, istartcol, iendcol)"
+        "call flux%calc_toa_spectral    (config, istartcol, iendcol)|call calc_toa_spectral(flux, config, istartcol, iendcol)"
+    )
+    foreach( replacement IN LISTS replacements )
+        string( REPLACE "|" ";" pair "${replacement}" )
+        list( GET pair 0 old_text )
+        list( GET pair 1 new_text )
+        string( FIND "${cpu_interface_text}" "${old_text}" match_pos )
+        if( match_pos LESS 0 )
+            message( FATAL_ERROR "Unable to rebind CPU radiation interface: ${old_text}" )
+        endif()
+        string( REPLACE "${old_text}" "${new_text}" cpu_interface_text "${cpu_interface_text}" )
+    endforeach()
+    foreach( directive "!$ACC" "!$acc" "!$OMP" "!$omp" )
+        string( REPLACE "${directive}" "!${directive}" cpu_interface_text "${cpu_interface_text}" )
+    endforeach()
+    set( cpu_entry "    if (lhook) call dr_hook('radiation_interface:radiation',0,hook_handle)" )
+    string( FIND "${cpu_interface_text}" "${cpu_entry}" cpu_entry_pos )
+    if( cpu_entry_pos LESS 0 )
+        message( FATAL_ERROR "Unable to guard the experimental CPU radiation entry" )
+    endif()
+    string( REPLACE "${cpu_entry}" "${cpu_entry}\n    if ((config%do_lw .and. config%i_solver_lw == ISolverMcICAACC) .or. &\n         & (config%do_sw .and. config%i_solver_sw == ISolverMcICAACC)) then\n      call radiation_abort('CPU coexistence: McICA ACC host execution is not yet supported')\n    end if" cpu_interface_text "${cpu_interface_text}" )
+    set( cpu_interface "${CMAKE_CURRENT_BINARY_DIR}/radiation_interface_cpu.F90" )
+    file( GENERATE OUTPUT "${cpu_interface}" CONTENT
+          "#undef OMPGPU\n#undef ACCGPU\n#undef _OPENACC\n#define radiation_interface radiation_interface_cpu\n#define radiation_ifs_rrtm radiation_ifs_rrtm_cpu\n#define radiation_cloud_optics radiation_cloud_optics_cpu\n#define radiation_aerosol_optics radiation_aerosol_optics_cpu\n${cpu_interface_text}" )
+    list( APPEND radiation_SOURCES "${cpu_interface}" )
+endif()
+
 if( HAVE_ACC )
     list( APPEND radiation_SOURCES
         radiation_mcica_acc_gpoint_lw.F90
@@ -104,6 +214,8 @@ ecbuild_add_library(
         "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
         "$<BUILD_INTERFACE:${CMAKE_Fortran_MODULE_DIRECTORY}>"
         "$<INSTALL_INTERFACE:${ecrad_${PREC}_INSTALL_INCLUDEDIR}>"
+    PRIVATE_INCLUDES
+        "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE_LIBS
         ecrad_base.${PREC}
         ecrad_ifsaux.${PREC}
@@ -116,6 +228,12 @@ ecbuild_add_library(
         $<${HAVE_ROCTX}:${ROCTX_LIBRARIES}>
     PRIVATE_DEFINITIONS ${GPU_OFFLOAD}GPU
 )
+
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    # Include the private objects in the static archive, rather than exporting
+    # a dependency on an experimental build-tree-only object target.
+    target_sources( ecrad.${PREC} PRIVATE $<TARGET_OBJECTS:ifsrrtm_cpu.${PREC}> )
+endif()
 
 # To ensure device code is generated and all link time dependencies are
 # available with OpenMP target offloading, force the `-mp=gpu` flag for NVHPC

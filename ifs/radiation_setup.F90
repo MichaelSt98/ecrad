@@ -1,4 +1,8 @@
+#ifdef ECRAD_CPU_COEXISTENCE
+MODULE RADIATION_SETUP_CPU
+#else
 MODULE RADIATION_SETUP
+#endif
 
 ! RADIATION_SETUP - Setting up modular radiation scheme
 !
@@ -53,6 +57,11 @@ USE radiation_config, ONLY :   config_type, &
        &                       IOverlapExponential, IOverlapMaximumRandom, &
        &                       IOverlapExponentialRandom, IGasModelECCKD, IGasModelIFSRRTMG
 USE YOERAD, ONLY : TERAD
+#ifdef ECRAD_CPU_COEXISTENCE
+! Share the public object with the accelerator setup, while retaining this
+! module's own CPU aerosol indices and setup procedure.
+USE RADIATION_SETUP, ONLY : TRADIATION, TCOMPO
+#endif
 
 IMPLICIT NONE
 
@@ -66,6 +75,7 @@ SAVE
 INTEGER(KIND=JPIM), PARAMETER :: ITYPE_TROP_BG_AER = 12 ! tropospheric background organic (OPAC)
 INTEGER(KIND=JPIM), PARAMETER :: ITYPE_STRAT_BG_AER=13 ! stratospheric background sulphate (PW1975_LM2003)
 
+#ifndef ECRAD_CPU_COEXISTENCE
 ! This derived type contains configuration information for the
 ! radiation scheme plus a few additional variables and parameters
 ! needed for the IFS interface to it
@@ -97,6 +107,7 @@ TYPE :: TCOMPO
   LOGICAL :: LAERNITRATE = .false.
   LOGICAL :: LAERSOA = .false.
 END TYPE TCOMPO
+#endif
 
 CONTAINS
 
@@ -115,8 +126,13 @@ CONTAINS
     USE YOEPHY,   ONLY : TEPHY
     !USE YOMCOMPO, ONLY : TCOMPO
 
+#ifdef ECRAD_CPU_COEXISTENCE
+    USE RADIATION_INTERFACE_CPU,      ONLY : SETUP_RADIATION
+    USE RADIATION_AEROSOL_OPTICS_CPU, ONLY : DRY_AEROSOL_MASS_EXTINCTION
+#else
     USE RADIATION_INTERFACE,      ONLY : SETUP_RADIATION
     USE RADIATION_AEROSOL_OPTICS, ONLY : DRY_AEROSOL_MASS_EXTINCTION
+#endif
 
     ! Radiation configuration information
     TYPE(TCOMPO) :: YDCOMPO
@@ -594,4 +610,8 @@ CONTAINS
   END SUBROUTINE SETUP_RADIATION_SCHEME
 
 
+#ifdef ECRAD_CPU_COEXISTENCE
+END MODULE RADIATION_SETUP_CPU
+#else
 END MODULE RADIATION_SETUP
+#endif

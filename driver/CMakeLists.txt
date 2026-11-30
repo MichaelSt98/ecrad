@@ -18,6 +18,13 @@ ecrad_select_gpu_sources( driver_standalone )
 ecrad_select_gpu_sources( driver_ifs )
 ecrad_select_gpu_sources( driver_blocked )
 
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    set( cpu_reader "${CMAKE_CURRENT_BINARY_DIR}/ecrad_driver_read_input_cpu.F90" )
+    file( GENERATE OUTPUT "${cpu_reader}" CONTENT
+          "#define ECRAD_CPU_COEXISTENCE 1\n#define ecrad_driver_read_input ecrad_driver_read_input_cpu\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/ecrad_driver_read_input.F90\"\n" )
+    list( APPEND driver_read_input "${cpu_reader}" )
+endif()
+
 ecbuild_add_library(
     TARGET driver_lib.${PREC}
     TYPE OBJECT
@@ -69,6 +76,20 @@ ecbuild_add_executable(
         driver_lib.${PREC}
     LINKER_LANGUAGE Fortran
 )
+
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    # Offline integration harness for the explicit CPU IFS entry in a GPU
+    # build. It deliberately uses native CPU inputs and setup.
+    set( cpu_ifs_driver "${CMAKE_CURRENT_BINARY_DIR}/ecrad_ifs_driver_cpu.F90" )
+    file( GENERATE OUTPUT "${cpu_ifs_driver}" CONTENT
+          "#define radiation_setup radiation_setup_cpu\n#define ecrad_driver_read_input ecrad_driver_read_input_cpu\n#define RADIATION_SCHEME RADIATION_SCHEME_CPU\n#define radiation_scheme radiation_scheme_cpu\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/ecrad_ifs_driver.F90\"\n" )
+    ecbuild_add_executable(
+        TARGET ecrad_ifs_cpu_${PREC}
+        SOURCES "${cpu_ifs_driver}"
+        LIBS ifs.${PREC} driver_lib.${PREC}
+        LINKER_LANGUAGE Fortran
+    )
+endif()
 
 ecbuild_add_executable(
     TARGET ecrad_ifs_blocked_${PREC}

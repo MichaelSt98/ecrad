@@ -143,6 +143,11 @@ ecbuild_add_option( FEATURE GPU
                     DESCRIPTION "Compile GPU version of ECRad (Requires OpenACC or sufficient OpenMP offloading support)"
                     CONDITION (HAVE_ACC OR HAVE_OMP) )
 
+ecbuild_add_option( FEATURE CPU_RRTMG_COEXISTENCE
+                    DEFAULT OFF
+                    DESCRIPTION "Build experimental CPU/GPU coexistence and IFS runtime selection"
+                    CONDITION HAVE_GPU )
+
 if( HAVE_GPU )
   if( HAVE_ACC )
     set( GPU_OFFLOAD "ACC" )

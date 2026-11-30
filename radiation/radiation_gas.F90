@@ -140,6 +140,16 @@ contains
 
   end subroutine allocate_gas
 
+  ! Host execution in an accelerator build must initialize absent gases,
+  ! while the existing allocate binding retains its original device contract.
+  subroutine allocate_gas_host(this, ncol, nlev)
+    class(gas_type), intent(inout) :: this
+    integer, intent(in) :: ncol, nlev
+
+    call this%allocate(ncol, nlev)
+    this%mixing_ratio = 0.0_jprb
+  end subroutine allocate_gas_host
+
 
   !---------------------------------------------------------------------
   ! Deallocate memory and reset arrays

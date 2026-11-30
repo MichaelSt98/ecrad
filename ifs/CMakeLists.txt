@@ -56,6 +56,85 @@ if( HAVE_GPU )
 endif()
 ecrad_select_gpu_sources( ifs_SOURCES )
 
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    # Keep the CPU setup's science choices while sharing the existing public
+    # TRADIATION type with the accelerator setup.
+    set( cpu_setup "${CMAKE_CURRENT_BINARY_DIR}/radiation_setup_cpu.F90" )
+    file( GENERATE OUTPUT "${cpu_setup}"
+          CONTENT "#define ECRAD_CPU_COEXISTENCE 1\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/radiation_setup.F90\"\n" )
+    list( APPEND ifs_SOURCES "${cpu_setup}" )
+
+    # These helpers also have CPU and GPU variants with the same external
+    # names.  Keep the CPU signatures and algorithms under private names for
+    # the CPU IFS entry point; do not redirect the existing GPU path.
+    foreach( routine ice_effective_radius liquid_effective_radius cloud_overlap_decorr_len )
+        string( TOUPPER "${routine}" upper_routine )
+        set( cpu_helper "${CMAKE_CURRENT_BINARY_DIR}/${routine}_cpu.F90" )
+        file( GENERATE OUTPUT "${cpu_helper}"
+              CONTENT "#define ${upper_routine} ${upper_routine}_CPU\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/${routine}.F90\"\n" )
+        list( APPEND ifs_SOURCES "${cpu_helper}" )
+    endforeach()
+
+    set( cpu_scheme "${CMAKE_CURRENT_BINARY_DIR}/radiation_scheme_cpu.F90" )
+    file( GENERATE OUTPUT "${cpu_scheme}" CONTENT
+          "#define ECRAD_CPU_COEXISTENCE 1\n#define RADIATION_SCHEME RADIATION_SCHEME_CPU\n#define RADIATION_SETUP RADIATION_SETUP_CPU\n#define RADIATION_INTERFACE RADIATION_INTERFACE_CPU\n#define ICE_EFFECTIVE_RADIUS ICE_EFFECTIVE_RADIUS_CPU\n#define LIQUID_EFFECTIVE_RADIUS LIQUID_EFFECTIVE_RADIUS_CPU\n#define CLOUD_OVERLAP_DECORR_LEN CLOUD_OVERLAP_DECORR_LEN_CPU\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/radiation_scheme.F90\"\n" )
+    list( APPEND ifs_SOURCES "${cpu_scheme}" )
+
+    # Derive the dispatch interface from the maintained IFS interface so the
+    # long argument list and optional-argument forwarding cannot drift apart.
+    set( scheme_header "${PROJECT_SOURCE_DIR}/include/radiation_scheme.intfb.h" )
+    set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${scheme_header}" )
+    file( READ "${scheme_header}" scheme_interface )
+    string( FIND "${scheme_interface}" " & (YRADIATION" args_begin )
+    string( FIND "${scheme_interface}" "\nuse parkind1" declarations_begin )
+    string( FIND "${scheme_interface}" "END SUBROUTINE RADIATION_SCHEME" declarations_end )
+    if( args_begin LESS 0 OR declarations_begin LESS args_begin OR declarations_end LESS declarations_begin )
+        message( FATAL_ERROR "Unable to extract RADIATION_SCHEME interface for dispatch" )
+    endif()
+    math( EXPR args_length "${declarations_begin} - ${args_begin}" )
+    string( SUBSTRING "${scheme_interface}" ${args_begin} ${args_length} scheme_args )
+    math( EXPR declarations_length "${declarations_end} - ${declarations_begin}" )
+    string( SUBSTRING "${scheme_interface}" ${declarations_begin} ${declarations_length} scheme_declarations )
+    string( REPLACE "TYPE(TRADIATION), INTENT(IN) :: YRADIATION"
+                    "implicit none\nTYPE(TRADIATION), INTENT(INOUT), TARGET :: YRADIATION"
+                    scheme_declarations "${scheme_declarations}" )
+    string( REPLACE "(YRADIATION" "(LDEVICE, YRADIATION" dispatch_args "${scheme_args}" )
+    set( dispatch_source "${CMAKE_CURRENT_BINARY_DIR}/radiation_scheme_dispatch.F90" )
+    file( GENERATE OUTPUT "${dispatch_source}" CONTENT
+"! Generated from radiation_scheme.intfb.h: the two backend entry points retain their ABI.
+module radiation_scheme_dispatch_mod
+  implicit none
+  private
+  public :: radiation_scheme_dispatch, radiation_scheme_gpu
+contains
+subroutine radiation_scheme_gpu &
+${scheme_args}
+${scheme_declarations}
+#include \"radiation_scheme.intfb.h\"
+  call radiation_scheme &
+${scheme_args}
+end subroutine radiation_scheme_gpu
+
+! LDEVICE selects native CPU (.false.) or the existing device implementation
+! (.true.); device data must already be resident as for RADIATION_SCHEME.
+subroutine radiation_scheme_dispatch &
+${dispatch_args}
+${scheme_declarations}
+  logical, intent(in) :: LDEVICE
+#include \"radiation_scheme_cpu.intfb.h\"
+  if (LDEVICE) then
+    call radiation_scheme_gpu &
+${scheme_args}
+  else
+    call radiation_scheme_cpu &
+${scheme_args}
+  end if
+end subroutine radiation_scheme_dispatch
+end module radiation_scheme_dispatch_mod
+" )
+    list( APPEND ifs_SOURCES "${dispatch_source}" )
+endif()
+
 ecbuild_add_library(
     TARGET ifs.${PREC}
     TYPE OBJECT

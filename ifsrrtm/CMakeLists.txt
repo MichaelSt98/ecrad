@@ -217,6 +217,48 @@ set( ifsrrtm_HEADERS
         ${PROJECT_SOURCE_DIR}/include/srtm_init.intfb.h
 )
 
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    # Compile the CPU versions of the routines replaced by accelerator sources
+    # under private names.  Both versions share the main-layout coefficient
+    # modules, but their intermediate arrays and interfaces are not the same.
+    # The CPU radiation flow calls these private names through its adapter.
+    set( cpu_rrtmg_sources "" )
+    set( cpu_rrtmg_names "" )
+    foreach( source IN LISTS ifsrrtm_SOURCES )
+        string( REGEX REPLACE "\\.F90$" "_gpu.F90" gpu_source "${source}" )
+        if( EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${gpu_source}" )
+            get_filename_component( routine "${source}" NAME_WE )
+            list( APPEND cpu_rrtmg_names "${routine}" )
+            list( APPEND cpu_rrtmg_sources "${source}" )
+        endif()
+    endforeach()
+
+    set( cpu_rename_header "${CMAKE_CURRENT_BINARY_DIR}/cpu_rrtmg_names.h" )
+    set( cpu_rename_text "! CPU-only private RRTMG names\n#undef OMPGPU\n#undef ACCGPU\n" )
+    foreach( routine IN LISTS cpu_rrtmg_names )
+        string( TOUPPER "${routine}" upper_routine )
+        string( APPEND cpu_rename_text
+                "#define ${upper_routine} ${upper_routine}_CPU\n#define ${routine} ${routine}_cpu\n" )
+    endforeach()
+    file( GENERATE OUTPUT "${cpu_rename_header}" CONTENT "${cpu_rename_text}" )
+    set( cpu_wrappers "" )
+    foreach( source IN LISTS cpu_rrtmg_sources )
+        get_filename_component( routine "${source}" NAME_WE )
+        set( wrapper "${CMAKE_CURRENT_BINARY_DIR}/${routine}_cpu.F90" )
+        file( GENERATE OUTPUT "${wrapper}"
+              CONTENT "#include \"${cpu_rename_header}\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/${source}\"\n" )
+        list( APPEND cpu_wrappers "${wrapper}" )
+    endforeach()
+
+    ecbuild_add_library(
+        TARGET ifsrrtm_cpu.${PREC}
+        TYPE OBJECT
+        SOURCES ${cpu_wrappers}
+        PRIVATE_INCLUDES "${PROJECT_SOURCE_DIR}/include" "${CMAKE_Fortran_MODULE_DIRECTORY}"
+        PRIVATE_LIBS ecrad_base.${PREC} ecrad_utilities.${PREC} ecrad_ifsaux.${PREC}
+    )
+endif()
+
 ecrad_select_gpu_sources( ifsrrtm_SOURCES )
 
 ecbuild_add_library(
@@ -237,6 +279,13 @@ ecbuild_add_library(
         $<${HAVE_ROCTX}:${ROCTX_LIBRARIES}>
     PRIVATE_DEFINITIONS ${GPU_OFFLOAD}GPU
 )
+
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    # Register the module-producing target as a link dependency so CMake's
+    # Fortran dependency scanner orders the CPU objects correctly in clean,
+    # parallel builds as well as incremental ones.
+    target_link_libraries( ifsrrtm_cpu.${PREC} PRIVATE ifsrrtm.${PREC} )
+endif()
 
 # To ensure device code is generated and all link time dependencies are
 # available with OpenMP target offloading, force the `-mp=gpu` flag for NVHPC

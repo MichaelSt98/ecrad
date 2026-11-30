@@ -498,7 +498,7 @@ contains
       ! top-of-atmosphere to surface). In case pressure_hl(:,1)=0, we
       ! don't take the logarithm of the first pressure in each column.
 #if defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(LLACC)
 #endif
       !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) IF(LLACC)
       !$ACC LOOP GANG(STATIC:1) VECTOR
@@ -513,7 +513,7 @@ contains
 #endif
 
 #if defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)
 #endif
       !$ACC LOOP SEQ
       do jlev = 2,nlev-1
@@ -535,7 +535,7 @@ contains
        ! to top-of-atmosphere).  In case pressure_hl(:,nlev+1)=0, we
        ! don't take the logarithm of the last pressure in each column.
 #if defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)
 #endif
       !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) IF(LLACC)
       !$ACC LOOP SEQ
@@ -553,7 +553,7 @@ contains
 #endif
 
 #if defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(LLACC)
 #endif
       !$ACC LOOP GANG(STATIC:1) VECTOR
       do jcol = istartcol,iendcol
@@ -713,7 +713,7 @@ contains
     integer :: jcol, jlev
 
 #if defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)
 #endif
     !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) IF(LLACC)
     !$ACC LOOP GANG VECTOR COLLAPSE(2)
@@ -1018,6 +1018,32 @@ contains
     end select
 
   end subroutine crop_cloud_fraction
+
+  ! Native host counterpart for accelerator builds.  The existing type-bound
+  ! procedure and its device execution contract are intentionally unchanged.
+  subroutine crop_cloud_fraction_host(this, istartcol, iendcol, &
+       & cloud_fraction_threshold, cloud_mixing_ratio_threshold)
+    class(cloud_type), intent(inout) :: this
+    integer, intent(in) :: istartcol, iendcol
+    real(jprb), intent(in) :: cloud_fraction_threshold, cloud_mixing_ratio_threshold
+    real(jprb) :: sum_mixing_ratio(istartcol:iendcol)
+    integer :: jcol, jlev, jh
+
+    do jlev=1,size(this%fraction,2)
+      do jcol=istartcol,iendcol
+        sum_mixing_ratio(jcol) = 0.0_jprb
+      end do
+      do jh=1,this%ntype
+        do jcol=istartcol,iendcol
+          sum_mixing_ratio(jcol) = sum_mixing_ratio(jcol) + this%mixing_ratio(jcol,jlev,jh)
+        end do
+      end do
+      do jcol=istartcol,iendcol
+        if (this%fraction(jcol,jlev) < cloud_fraction_threshold .or. &
+             & sum_mixing_ratio(jcol) < cloud_mixing_ratio_threshold) this%fraction(jcol,jlev) = 0.0_jprb
+      end do
+    end do
+  end subroutine crop_cloud_fraction_host
 
 
   !---------------------------------------------------------------------
