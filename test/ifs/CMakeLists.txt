@@ -24,6 +24,97 @@ ecbuild_add_test(
 )
 set_target_properties( ecrad_${PREC}_mix_initialization PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mix-module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_seed_host
+    SOURCES seed_host.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+)
+set_target_properties( ecrad_${PREC}_seed_host PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/seed-host-module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_gas_allocate_host
+    SOURCES gas_allocate_host.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+)
+set_target_properties( ecrad_${PREC}_gas_allocate_host PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/gas-allocate-host-module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_cloud_helper_runtime
+    SOURCES cloud_helper_runtime.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+)
+set_target_properties( ecrad_${PREC}_cloud_helper_runtime PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cloud-helper-runtime-module" )
+
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_rrtmg_coexistence
+        SOURCES rrtmg_coexistence.F90
+        LIBS ifsrrtm_cpu.${PREC} ifsrrtm.${PREC} ecrad_base.${PREC}
+             ecrad_ifsaux.${PREC} ecrad_utilities.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_rrtmg_coexistence PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/rrtmg-coexistence-module" )
+endif()
+
+if( NOT HAVE_GPU OR HAVE_CPU_RRTMG_COEXISTENCE )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_cpu_gas_optics
+        SOURCES cpu_gas_optics.F90
+        ARGS "${PROJECT_SOURCE_DIR}/data"
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_cpu_gas_optics PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-gas-optics-module" )
+
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_cpu_ifs_setup
+        SOURCES cpu_ifs_setup.F90
+        ARGS "${PROJECT_SOURCE_DIR}/test/ifs/configCY50R1.nam"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/test/ifs"
+        LIBS ifs.${PREC} ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_cpu_ifs_setup PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-ifs-setup-module" )
+
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_cpu_overlap
+        SOURCES cpu_overlap.F90
+        LIBS ifs.${PREC} ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_cpu_overlap PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-overlap-module" )
+
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_cpu_surface_mapping
+        SOURCES cpu_surface_mapping.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_cpu_surface_mapping PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-surface-mapping-module" )
+
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_cpu_flux_mapping
+        SOURCES cpu_flux_mapping.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_cpu_flux_mapping PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-flux-mapping-module" )
+
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_cpu_radiation_flow
+        SOURCES cpu_radiation_flow.F90
+        ARGS "${PROJECT_SOURCE_DIR}/test/ifs/configCY50R1.nam" "${TEST_IFS_INPUT}"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/test/ifs"
+        LIBS driver_lib.${PREC} ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_cpu_radiation_flow PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-radiation-flow-module" )
+endif()
+
 set( TEST_IFS_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/configCY50R1.nam" )
 set( TEST_ECCKD_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/configCY50R1_ecckd.nam" )
 
@@ -252,6 +343,51 @@ add_ecrad_ifs_test(
     ENABLED ON
     REFERENCE_FILE ${CMAKE_CURRENT_SOURCE_DIR}/ecrad_meridian_default_out_REFERENCE.nc
 )
+
+if( HAVE_CPU_RRTMG_COEXISTENCE )
+    add_dependencies( ecrad_ifs_cpu_${PREC} config_default_${PREC}_net )
+    ecbuild_add_test(
+        TARGET ecrad_ifs_cpu_${PREC}_default_net
+        COMMAND ecrad_ifs_cpu_${PREC}
+        ARGS "${CMAKE_CURRENT_BINARY_DIR}/config_default_net.nam" "${TEST_IFS_INPUT}"
+             "output_ecrad_ifs_cpu_${PREC}_default_net.nc"
+    )
+    if( HAVE_BITIDENTITY_TESTING )
+        set( switch_config "${CMAKE_CURRENT_BINARY_DIR}/config_switch_gpu.nam" )
+        set( switch_cpu_config "${CMAKE_CURRENT_BINARY_DIR}/config_switch_cpu.nam" )
+        add_custom_command(
+            OUTPUT "${switch_config}"
+            COMMAND change_namelist.sh "${CMAKE_CURRENT_BINARY_DIR}/config_default_net.nam" "${switch_config}"
+                    "sw_solver_name=\"McICA ACC\"" "lw_solver_name=\"McICA ACC\""
+                    "istartcol=5" "iendcol=29" "nblocksize=7"
+            DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/config_default_net.nam"
+                    "${PROJECT_SOURCE_DIR}/test/common/change_namelist.sh"
+            VERBATIM
+        )
+        add_custom_command(
+            OUTPUT "${switch_cpu_config}"
+            COMMAND change_namelist.sh "${CMAKE_CURRENT_BINARY_DIR}/config_default_net.nam" "${switch_cpu_config}"
+                    "istartcol=5" "iendcol=29" "nblocksize=7"
+            DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/config_default_net.nam"
+                    "${PROJECT_SOURCE_DIR}/test/common/change_namelist.sh"
+            VERBATIM
+        )
+        add_custom_target( config_switch_${PREC} DEPENDS "${switch_config}" "${switch_cpu_config}" )
+        ecbuild_add_test(
+            TARGET ecrad_ifs_${PREC}_backend_switch
+            SOURCES "${PROJECT_SOURCE_DIR}/driver/ecrad_ifs_driver_gpu.F90"
+            ARGS "${switch_config}" "${TEST_IFS_INPUT}" "output_switch_${PREC}.nc"
+                 "${switch_cpu_config}"
+            LIBS ifs.${PREC} driver_lib.${PREC}
+        )
+        target_compile_definitions( ecrad_ifs_${PREC}_backend_switch PRIVATE ECRAD_SWITCH_TEST )
+        set_target_properties( ecrad_ifs_${PREC}_backend_switch PROPERTIES
+            Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/backend-switch-module" )
+        add_dependencies( ecrad_ifs_${PREC}_backend_switch config_switch_${PREC} )
+        set_tests_properties( ecrad_ifs_${PREC}_backend_switch PROPERTIES
+            ENVIRONMENT "OMP_NUM_THREADS=1;ECRAD_FULL_BATCH_SIZE=0" )
+    endif()
+endif()
 
 if( NOT HAVE_GPU )
     # The accelerator sampler has its own per-g-point random streams. Its

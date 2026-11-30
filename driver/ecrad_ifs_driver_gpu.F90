@@ -63,6 +63,12 @@ program ecrad_ifs_driver
   use radiation_flux,           only : flux_type
   use radiation_save,           only : save_net_fluxes
   use radiation_setup,          only : tradiation, setup_radiation_scheme
+#ifdef ECRAD_SWITCH_TEST
+  use radiation_setup_cpu,      only : setup_radiation_scheme_cpu => setup_radiation_scheme
+  use radiation_scheme_dispatch_mod, only : radiation_scheme_dispatch
+  use radiation_gas,            only : nmaxgases
+  use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+#endif
   use radiation_constants,      only : Pi
   use ecrad_driver_config,      only : driver_config_type
   use ecrad_driver_read_input,  only : read_input
@@ -78,12 +84,21 @@ program ecrad_ifs_driver
   implicit none
 
 #include "radiation_scheme.intfb.h"
+#ifdef ECRAD_SWITCH_TEST
+#include "radiation_scheme_cpu.intfb.h"
+#endif
 
   ! The NetCDF file containing the input profiles
   type(netcdf_file)         :: file
 
   ! Configuration for the radiation scheme, IFS style
   type(tradiation)          :: yradiation
+#ifdef ECRAD_SWITCH_TEST
+  type(tradiation)          :: yradiation_cpu
+  real(jprb), allocatable   :: switch_lw(:,:,:), switch_sw(:,:,:), switch_lwc(:,:,:), switch_swc(:,:,:)
+  integer :: backend, jgas, switch_unit
+  character(len=512) :: cpu_config_file
+#endif
 
   ! Derived types for the inputs to the radiation scheme
   type(single_level_type)   :: single_level
@@ -213,6 +228,15 @@ program ecrad_ifs_driver
   ! Setup the radiation scheme: load the coefficients for gas and
   ! cloud optics, currently from RRTMG
   call setup_radiation_scheme(yradiation, .true., file_name=file_name)
+#ifdef ECRAD_SWITCH_TEST
+  call get_command_argument(4, cpu_config_file, status=istatus)
+  if (istatus /= 0 .or. len_trim(cpu_config_file) == 0) error stop 'Supply CPU configuration as argument 4'
+  call yradiation_cpu%rad_config%read(file_name=cpu_config_file)
+  if (yradiation_cpu%rad_config%use_aerosols) yradiation_cpu%yrerad%naermacc = 1
+  call setup_radiation_scheme_cpu(yradiation_cpu, .true., file_name=cpu_config_file)
+  driver_config%nrepeat = 4
+  driver_config%nwarmup = 0
+#endif
   ! Or call without specifying the namelist filename, in which case
   ! the default settings are from yoerad.F90
   !call setup_radiation_scheme(yradiation, .true.)
@@ -257,6 +281,14 @@ program ecrad_ifs_driver
   call read_input(file, yradiation%rad_config, driver_config, ncol, nlev, &
        &          single_level, thermodynamics, &
        &          gas, cloud, aerosol)
+#ifdef ECRAD_SWITCH_TEST
+  ! GPU allocation defers zeroing absent gases until device creation.
+  do jgas = 1, nmaxgases
+    if (.not. gas%is_present(jgas)) gas%mixing_ratio(:,:,jgas) = 0.0_jprb
+  end do
+  allocate(switch_lw(ncol,nlev+1,2), switch_sw(ncol,nlev+1,2), &
+       &   switch_lwc(ncol,nlev+1,2), switch_swc(ncol,nlev+1,2))
+#endif
 
   ! Latitude is used for cloud overlap and ice effective radius
   if (file%exists('lat')) then
@@ -452,6 +484,9 @@ program ecrad_ifs_driver
   ! Option of repeating calculation multiple time for more accurate
   ! profiling
   do jrepeat = 1,driver_config%nrepeat
+#ifdef ECRAD_SWITCH_TEST
+    backend = 1 + mod(jrepeat+1,2) ! CPU, GPU, CPU, GPU
+#endif
 
 #ifndef NO_OPENMP
     if (jrepeat == driver_config%nwarmup + 1) then
@@ -489,6 +524,13 @@ program ecrad_ifs_driver
         ! Call the ECRAD radiation scheme; note that we are simply
         ! passing arrays in rather than ecRad structures, which are
         ! used here just for convenience
+#ifdef ECRAD_SWITCH_TEST
+        if (backend == 1) then
+          call run_selected(yradiation_cpu, .false., istartcol, iendcol)
+        else
+          call run_selected(yradiation, .true., istartcol, iendcol)
+        end if
+#else
         call radiation_scheme(yradiation, istartcol, iendcol, ncol, nlev, size(aerosol%mixing_ratio,3), &
              &  single_level%solar_irradiance, single_level%cos_sza, single_level%skin_temperature, &
              &  single_level%sw_albedo, single_level%sw_albedo_direct, single_level%lw_emissivity, &
@@ -513,8 +555,43 @@ program ecrad_ifs_driver
              &  iseed=single_level%iseed &
 #endif
              & )
+#endif
       end do
       !$OMP END PARALLEL DO
+#ifdef ECRAD_SWITCH_TEST
+      if (backend == 2) then
+        call flux%update_host()
+        !$ACC WAIT(1)
+      end if
+      if (.not. all(ieee_is_finite(flux%lw_up(driver_config%istartcol:driver_config%iendcol,:))) .or. &
+          & .not. all(ieee_is_finite(flux%sw_up(driver_config%istartcol:driver_config%iendcol,:)))) &
+          & error stop 'Non-finite switch-test flux'
+      if (jrepeat <= 2) then
+        switch_lw(:,:,backend) = flux%lw_up
+        switch_sw(:,:,backend) = flux%sw_up
+        switch_lwc(:,:,backend) = flux%lw_up_clear
+        switch_swc(:,:,backend) = flux%sw_up_clear
+        if (backend == 1) then
+          open(newunit=switch_unit, file='switch_cpu_flux.bin', status='replace', &
+               & access='stream', form='unformatted')
+          write(switch_unit) flux%lw_up(driver_config%istartcol:driver_config%iendcol,:), &
+               & flux%sw_up(driver_config%istartcol:driver_config%iendcol,:), &
+               & flux%lw_up_clear(driver_config%istartcol:driver_config%iendcol,:), &
+               & flux%sw_up_clear(driver_config%istartcol:driver_config%iendcol,:)
+          close(switch_unit)
+        end if
+      else
+        if (any(switch_lw(driver_config%istartcol:driver_config%iendcol,:,backend) /= &
+             & flux%lw_up(driver_config%istartcol:driver_config%iendcol,:)) .or. &
+            & any(switch_sw(driver_config%istartcol:driver_config%iendcol,:,backend) /= &
+             & flux%sw_up(driver_config%istartcol:driver_config%iendcol,:)) .or. &
+            & any(switch_lwc(driver_config%istartcol:driver_config%iendcol,:,backend) /= &
+             & flux%lw_up_clear(driver_config%istartcol:driver_config%iendcol,:)) .or. &
+            & any(switch_swc(driver_config%istartcol:driver_config%iendcol,:,backend) /= &
+             & flux%sw_up_clear(driver_config%istartcol:driver_config%iendcol,:))) &
+             & error stop 'Backend output changed after switching'
+      end if
+#endif
 #ifdef HAVE_NVTX
          call nvtxEndRange
 #endif
@@ -626,4 +703,61 @@ program ecrad_ifs_driver
   call mpl_end(ldmeminfo=.false.)
 #endif
 
+#ifdef ECRAD_SWITCH_TEST
+contains
+  subroutine run_selected(rad, device, first, last)
+    type(tradiation), intent(inout), target :: rad
+    logical, intent(in) :: device
+    integer, intent(in) :: first, last
+    procedure(radiation_scheme), pointer :: direct_scheme
+    if (jrepeat <= 2) then
+      if (device) then
+        direct_scheme => radiation_scheme
+      else
+        direct_scheme => radiation_scheme_cpu
+      end if
+      call direct_scheme(rad, first, last, ncol, nlev, size(aerosol%mixing_ratio,3), &
+         &  single_level%solar_irradiance, single_level%cos_sza, single_level%skin_temperature, &
+         &  single_level%sw_albedo, single_level%sw_albedo_direct, single_level%lw_emissivity, &
+         &  ccn_land, ccn_sea, longitude_rad, sin_latitude, land_frac, pressure_fl, temperature_fl, &
+         &  thermodynamics%pressure_hl, thermodynamics%temperature_hl, &
+         &  gas%mixing_ratio(:,:,IH2O), gas%mixing_ratio(:,:,ICO2), &
+         &  gas%mixing_ratio(:,:,ICH4), gas%mixing_ratio(:,:,IN2O), gas%mixing_ratio(:,:,INO2), &
+         &  gas%mixing_ratio(:,:,ICFC11), gas%mixing_ratio(:,:,ICFC12), gas%mixing_ratio(:,:,IHCFC22), &
+         &  gas%mixing_ratio(:,:,ICCl4), gas%mixing_ratio(:,:,IO3), cloud_fraction, cloud_q_liq, &
+         &  cloud_q_ice, zeros, zeros, tegen_aerosol, aerosol%mixing_ratio, flux%sw_up, flux%lw_up, &
+         &  flux%sw_up_clear, flux%lw_up_clear, flux%sw_dn(:,nlev+1), flux%lw_dn(:,nlev+1), &
+         &  flux%sw_dn_clear(:,nlev+1), flux%lw_dn_clear(:,nlev+1), &
+         &  flux%sw_dn_direct(:,nlev+1), flux%sw_dn_direct_clear(:,nlev+1), flux_sw_direct_normal, &
+         &  flux_uv, flux_par, flux_par_clear, flux%sw_dn(:,1), emissivity_out, flux%lw_derivatives, &
+         &  flux_diffuse_band, flux_direct_band &
+#ifdef BITIDENTITY_TESTING
+         &  ,pre_liq=cloud%re_liq, pre_ice=cloud%re_ice, &
+         &  pcloud_overlap=cloud%overlap_param, iseed=single_level%iseed &
+#endif
+         & )
+    else
+      call radiation_scheme_dispatch(device, rad, first, last, ncol, nlev, size(aerosol%mixing_ratio,3), &
+         &  single_level%solar_irradiance, single_level%cos_sza, single_level%skin_temperature, &
+         &  single_level%sw_albedo, single_level%sw_albedo_direct, single_level%lw_emissivity, &
+         &  ccn_land, ccn_sea, longitude_rad, sin_latitude, land_frac, pressure_fl, temperature_fl, &
+         &  thermodynamics%pressure_hl, thermodynamics%temperature_hl, &
+         &  gas%mixing_ratio(:,:,IH2O), gas%mixing_ratio(:,:,ICO2), &
+         &  gas%mixing_ratio(:,:,ICH4), gas%mixing_ratio(:,:,IN2O), gas%mixing_ratio(:,:,INO2), &
+         &  gas%mixing_ratio(:,:,ICFC11), gas%mixing_ratio(:,:,ICFC12), gas%mixing_ratio(:,:,IHCFC22), &
+         &  gas%mixing_ratio(:,:,ICCl4), gas%mixing_ratio(:,:,IO3), cloud_fraction, cloud_q_liq, &
+         &  cloud_q_ice, zeros, zeros, tegen_aerosol, aerosol%mixing_ratio, flux%sw_up, flux%lw_up, &
+         &  flux%sw_up_clear, flux%lw_up_clear, flux%sw_dn(:,nlev+1), flux%lw_dn(:,nlev+1), &
+         &  flux%sw_dn_clear(:,nlev+1), flux%lw_dn_clear(:,nlev+1), &
+         &  flux%sw_dn_direct(:,nlev+1), flux%sw_dn_direct_clear(:,nlev+1), flux_sw_direct_normal, &
+         &  flux_uv, flux_par, flux_par_clear, flux%sw_dn(:,1), emissivity_out, flux%lw_derivatives, &
+         &  flux_diffuse_band, flux_direct_band &
+#ifdef BITIDENTITY_TESTING
+         &  ,pre_liq=cloud%re_liq, pre_ice=cloud%re_ice, &
+         &  pcloud_overlap=cloud%overlap_param, iseed=single_level%iseed &
+#endif
+         & )
+    end if
+  end subroutine run_selected
+#endif
 end program ecrad_ifs_driver
