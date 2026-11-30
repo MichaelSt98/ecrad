@@ -217,6 +217,22 @@ if( HAVE_INLIB )
 
 endif()
 
+# Keep this after inline-library setup, which sets source COMPILE_OPTIONS.
+# Include the target architecture in these suboptions: an additional -gpu
+# option may otherwise replace the architecture selected by an earlier flag.
+set( ECRAD_NVHPC_SW_GPU_OPTIONS "" CACHE STRING
+    "Opt-in NVHPC SW/helper -gpu suboptions, e.g. cc80,maxregcount:128" )
+if( ECRAD_NVHPC_SW_GPU_OPTIONS )
+    if( NOT HAVE_GPU OR NOT HAVE_ACC OR NOT CMAKE_Fortran_COMPILER_ID MATCHES "NVHPC" )
+        message( FATAL_ERROR "ECRAD_NVHPC_SW_GPU_OPTIONS requires NVHPC OpenACC GPU support" )
+    endif()
+    # Device callers and callees must obey the same register cap. The
+    # two-stream helpers are shared with other solvers; validate those too.
+    set_property( SOURCE radiation_mcica_acc_gpoint_sw.F90
+        radiation_adding_ica_sw.F90 radiation_two_stream.F90 APPEND
+        PROPERTY COMPILE_OPTIONS "-gpu=${ECRAD_NVHPC_SW_GPU_OPTIONS}" )
+endif()
+
 add_library( ecrad::ecrad.${PREC} ALIAS ecrad.${PREC} )
 install(
     FILES

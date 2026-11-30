@@ -199,3 +199,39 @@ Next: controlled McICA ACC runs with explicit global seeds and finite/exact
 gates for both precisions, RRTMG/ecCKD, delta scaling, no aerosols and LW
 scattering; standalone/IFS/blocked drivers, partial tiles and changed input
 files. Retain all existing scientific thresholds and reference files.
+
+## Controlled validation: 35276116
+
+27/40 finite/exact baseline/candidate cases passed. The 24/24 RRTMG cases
+all pass: SP/DP, standard/delta-scaling/no-aerosol configurations,
+standalone and IFS drivers plus blocked NPROMA15 and resident32/tile64,
+97 columns (partial blocks/tiles), three repeats, original and changed
+input files in separate processes. Input `iseed` values are preserved.
+
+The other 13 cases are not passes:
+
+- Eight LW aerosol scattering cases abort in baseline with the explicit
+  message `No support for longwave aerosol scattering on GPU`.
+- Five ecCKD IFS/blocked cases fail in baseline with segfault/nonfinite
+  output. Three ecCKD cases pass exactly, but this is not general ecCKD
+  validation. No baseline failure was reclassified as a candidate pass.
+
+## Opt-in A100 tuning
+
+Defaults remain unchanged. NVHPC OpenACC builds may explicitly enable:
+
+```
+-DECRAD_NVHPC_SW_GPU_OPTIONS=cc80,maxregcount:128
+```
+
+This applies the matching compiler suboptions to the SW caller and shared
+adding/two-stream helpers, after inline-library setup. It does not alter
+physics, sampling, data residency, or CPU compile options. Other GPU
+architectures and compiler versions are not validated. The option is
+rejected without NVHPC OpenACC GPU support.
+
+Reconfiguring the tested candidate through this cache option leaves the
+SP/DP blocked executable hashes unchanged. The option is exposed for the
+validated RRTMG workload, not enabled globally: full-suite and ecCKD
+limitations above remain unresolved. Refresh CPU timings at this milestone
+before making an updated node-speedup claim.
