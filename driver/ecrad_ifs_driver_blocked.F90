@@ -77,6 +77,10 @@ program ecrad_ifs_driver
   implicit none
 #ifdef ECRAD_BENCHMARK
   integer(int64) :: benchmark_count(2), benchmark_rate
+  integer :: benchmark_threads
+#ifndef NO_OPENMP
+  integer, external :: omp_get_num_threads
+#endif
 #endif
 
 #include "radiation_scheme.intfb.h"
@@ -396,9 +400,22 @@ program ecrad_ifs_driver
 #ifndef NO_OPENMP
   tstart = omp_get_wtime()
 #endif
+#ifdef ECRAD_BENCHMARK
+  benchmark_threads=1
+  !$omp parallel default(shared)
+  !$omp single
+#ifndef NO_OPENMP
+  benchmark_threads=omp_get_num_threads()
+#endif
+  !$omp end single
+  !$omp end parallel
+  write(nulout,'(a,i0)') 'PERF_CPU_THREADS ',benchmark_threads
+  write(nulout,'(a,i0)') 'PERF_REAL_BYTES ',storage_size(0.0_jprb)/8
+#endif
   do jrepeat = 1,driver_config%nrepeat
 #ifdef ECRAD_BENCHMARK
-    call system_clock(benchmark_count(1), benchmark_rate)
+    call benchmark_barrier(jrepeat)
+    call benchmark_clock(benchmark_count(1), benchmark_rate)
 #endif
 
 !    if (driver_config%do_parallel) then
@@ -481,9 +498,10 @@ program ecrad_ifs_driver
 !    end if
 
 #ifdef ECRAD_BENCHMARK
-    call system_clock(benchmark_count(2))
+    call benchmark_clock(benchmark_count(2))
     write(nulout,'(a,i0,1x,f16.9)') 'PERF_ITER ', jrepeat, &
          & real(benchmark_count(2)-benchmark_count(1),jprd)/real(benchmark_rate,jprd)
+    write(nulout,'(a,i0,3(1x,i0))') 'PERF_BOUNDS ',jrepeat,benchmark_count(1),benchmark_count(2),benchmark_rate
 #endif
   end do
 
@@ -561,4 +579,8 @@ program ecrad_ifs_driver
   call mpl_end(ldmeminfo=.false.)
 #endif
 
+#ifdef ECRAD_BENCHMARK
+contains
+#include "ecrad_benchmark.h"
+#endif
 end program ecrad_ifs_driver

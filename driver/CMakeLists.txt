@@ -74,12 +74,18 @@ ecbuild_add_executable(
     TARGET ecrad_ifs_blocked_${PREC}
     SOURCES
         ${driver_blocked}
+        ecrad_benchmark.h
     LIBS
         $<${HAVE_GPU}:driver_blocking.${PREC}>
         ifs.${PREC}
         driver_lib.${PREC}
     LINKER_LANGUAGE Fortran
 )
+
+option( ECRAD_ENABLE_BENCHMARK "Enable synchronized blocked-driver timing diagnostics" OFF )
+if( ECRAD_ENABLE_BENCHMARK )
+    target_compile_definitions( ecrad_ifs_blocked_${PREC} PRIVATE ECRAD_BENCHMARK )
+endif()
 
 
 if( HAVE_FIELD_API AND NOT HAVE_GPU )

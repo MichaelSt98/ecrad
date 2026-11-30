@@ -70,6 +70,9 @@ program ecrad_ifs_driver
   use easy_netcdf
   use ifs_blocking
   use iso_fortran_env,          only : int64
+#if defined(ECRAD_BENCHMARK) && defined(_OPENACC)
+  use openacc, only : acc_on_device, acc_device_host, acc_get_device_num, acc_get_device_type
+#endif
 #ifdef HAVE_NVTX
   use nvtx
 #endif
@@ -146,7 +149,10 @@ program ecrad_ifs_driver
   integer(kind=int64) :: count_rate, t(4)
   real(kind=jprd) :: total_dt, kernel_dt
 #ifdef ECRAD_BENCHMARK
-  integer(kind=int64) :: benchmark_start, benchmark_stop
+  integer(kind=int64) :: benchmark_start, benchmark_stop, benchmark_rate
+#ifdef _OPENACC
+  integer :: benchmark_execution
+#endif
 #endif
 
   ! Loop index
@@ -458,6 +464,15 @@ program ecrad_ifs_driver
 
   ! Option of repeating calculation multiple time for more accurate
   ! profiling
+#if defined(ECRAD_BENCHMARK) && defined(_OPENACC)
+  !$acc serial copyout(benchmark_execution)
+  benchmark_execution=0
+  if (acc_on_device(acc_device_host)) benchmark_execution=1
+  !$acc end serial
+  if (benchmark_execution /= 0) error stop 'GPU benchmark requires device execution'
+  write(nulout,'(a,i0)') 'PERF_GPU_DEVICE ',acc_get_device_num(acc_get_device_type())
+  write(nulout,'(a,i0)') 'PERF_REAL_BYTES ',storage_size(0.0_jprb)/8
+#endif
   do jrepeat = 1,driver_config%nrepeat
      total_dt = 0.0_jprd
      kernel_dt = 0.0_jprd
@@ -498,7 +513,8 @@ program ecrad_ifs_driver
     if (do_batch) then
 #ifdef ECRAD_BENCHMARK
       !$acc wait
-      call system_clock(count=benchmark_start)
+      call benchmark_barrier(jrepeat)
+      call benchmark_clock(benchmark_start,benchmark_rate)
 #endif
       call system_clock(count=t(1))
       if (do_acc_resident) then
@@ -576,7 +592,8 @@ program ecrad_ifs_driver
     else
 #ifdef ECRAD_BENCHMARK
       !$acc wait
-      call system_clock(count=benchmark_start)
+      call benchmark_barrier(jrepeat)
+      call benchmark_clock(benchmark_start,benchmark_rate)
 #endif
 #ifndef OMPGPU
       !$OMP PARALLEL DO SCHEDULE(DYNAMIC,1) REDUCTION(+:total_dt,kernel_dt)&
@@ -725,9 +742,10 @@ program ecrad_ifs_driver
     endif
 #ifdef ECRAD_BENCHMARK
     !$acc wait
-    call system_clock(count=benchmark_stop)
+    call benchmark_clock(benchmark_stop)
     write(nulout,'(a,i0,1x,f16.9)') 'PERF_ITER ', jrepeat, &
-         & real(benchmark_stop-benchmark_start,jprd)/real(count_rate,jprd)
+         & real(benchmark_stop-benchmark_start,jprd)/real(benchmark_rate,jprd)
+    write(nulout,'(a,i0,3(1x,i0))') 'PERF_BOUNDS ',jrepeat,benchmark_start,benchmark_stop,benchmark_rate
 #endif
 !    else
       ! Run radiation scheme serially
@@ -823,6 +841,9 @@ program ecrad_ifs_driver
 #endif
 
 contains
+#ifdef ECRAD_BENCHMARK
+#include "ecrad_benchmark.h"
+#endif
 
   ! In bounded mode, release source staging before radiation scratch.
   subroutine gather_execution_tile(kproma, kfields, kblocks, kcol, kactive, pblocks, pfields, ld_source_resident)
