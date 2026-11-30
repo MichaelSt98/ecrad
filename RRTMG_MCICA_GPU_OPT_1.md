@@ -137,3 +137,19 @@ run. Next isolated trial assigns a column to each gang and g-points to
 vector lanes, retaining 128 lanes and explicitly lane-private temporaries.
 This avoids a collapsed gang spanning columns with different cloud/daylight
 conditions, at the cost of idle lanes when the g-point count is below 128.
+
+## SW column-per-gang mapping: 35267684 — not adopted
+
+Both dominant SW sweeps use one gang per column and vectorize g-points,
+with explicitly lane-private scalar temporaries. Saved SP outputs are exact.
+
+| Execution tile | Baseline ms | Column/gang ms | Baseline repeat ms |
+|---|---:|---:|---:|
+| 1536 | 102.070 | 103.116 | 102.062 |
+| full4240 | 85.940 | 87.331 | 85.924 |
+
+This is slower; DP validation of the rejected candidate was not run.
+The next isolated trial caps registers at 128 for the SW g-point source
+only, using an NVHPC-specific source compile option. The baseline remains
+unchanged. Check paired times and exact output gates before considering
+adoption; register caps can trade occupancy for expensive spills.
