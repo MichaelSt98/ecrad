@@ -84,3 +84,40 @@ Same-node baseline/fusion/baseline runs give:
 All candidate saved SP outputs are exact against the frozen ordinary
 baseline. There is no measurable benefit; no physics change is adopted.
 DP validation of this rejected candidate was not run.
+
+## DP full-node baseline: 35262991
+
+Same compiler/configuration and measurement protocol, DP execution probes:
+
+| Case | Median ms |
+|---|---:|
+| CPU native McICA, NPROMA 8 | 407.439 |
+| CPU native McICA, NPROMA 32 | 538.088 |
+| CPU McICA ACC, NPROMA 32 (numerical reference only) | 727.011 |
+| GPU logical32, ordinary | 1256.583 |
+| GPU logical32, tile1024 | 161.146 |
+| GPU logical32, tile1536 | 141.553 |
+| GPU logical32, full4240 shard | 121.432 |
+
+All saved tiled DP GPU outputs are exact against ordinary GPU32.
+Full-shard speedup versus this run's native CPU8 is 3.355x; CPU baselines
+are precision-specific and should not be substituted for one another.
+
+## SP profiling: 35263359
+
+Four independent profilers, NVTX-enabled baseline, full4240 shards. Saved
+outputs remain exact against the frozen ordinary baseline. Profile times
+are attribution only, not production benchmark samples.
+
+Rank 0 kernel-time shares (including warm-up):
+
+- SW total-sky sweep, source line520: 22.0%, median 16.303 ms.
+- SW clear-sky sweep, source line450: 18.0%, median 13.357 ms.
+- LW sweeps, lines501/477: 11.3%/7.8%.
+- Cloud generator: 5.6%; SW broadband reduction: 2.2%.
+
+The same four sweep kernels dominate on all ranks. Both SW kernels launch
+128 threads/block with 182 registers/thread and no reported local storage.
+The next isolated candidate tests 64 lanes for these two kernels only.
+No arithmetic, recurrence, random-state or input-lifetime change is involved.
+Do not adopt until paired performance and DP/SP correctness checks pass.
