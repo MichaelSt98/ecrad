@@ -153,3 +153,49 @@ The next isolated trial caps registers at 128 for the SW g-point source
 only, using an NVHPC-specific source compile option. The baseline remains
 unchanged. Check paired times and exact output gates before considering
 adoption; register caps can trade occupancy for expensive spills.
+
+## Register-cap trial — promising, adoption pending
+
+The first trial (35269553) did not apply the cap: later inline-library
+source options overwrote it. Discard those timings as a cap experiment.
+Moving the flag after inline setup exposed device-link failures because
+uncapped callees exceeded the kernel register limit. The working candidate
+applies `-gpu=cc80,maxregcount:128` to the SW g-point source,
+`radiation_adding_ica_sw.F90` and `radiation_two_stream.F90`, after inline
+setup. Shared helper coverage means this is not strictly McICA-local.
+It remains in the isolated `sw-reg128-source` worktree, not adopted here.
+
+SP paired run 35271493:
+
+| Tile | Baseline ms | Cap128 ms | Baseline repeat ms |
+|---|---:|---:|---:|
+| 1536 | 101.878 | 91.264 | 101.850 |
+| full4240 | 85.822 | 74.301 | 85.717 |
+
+DP paired run 35273264:
+
+| Tile | Baseline ms | Cap128 ms | Baseline repeat ms |
+|---|---:|---:|---:|
+| 1536 | 141.138 | 128.304 | 141.149 |
+| full4240 | 121.469 | 107.337 | 121.412 |
+
+All saved benchmark outputs in both precisions are exact against their
+frozen ordinary GPU references. Binary inspection confirms sm80 sweep
+register counts 128/127 rather than 182. Full-shard improvements are
+approximately 13.4% SP and 11.6% DP.
+
+### Validation blocker
+
+Full CTest on 35273264: baseline 112/180 pass, candidate 113/180 pass.
+Both have many failures, including nonfinite fields, large cross-driver
+differences, solver execution failures and baseline SP ecCKD/SPARTACUS
+segfault. These are not explained away as Monte Carlo noise. Direct
+baseline/candidate comparison finds only 49/87 produced output files fully
+finite and exact; other files contain differences or invalid fields.
+This suite does not establish a clean regression result, nor do matching
+failure counts prove candidate safety.
+
+Next: controlled McICA ACC runs with explicit global seeds and finite/exact
+gates for both precisions, RRTMG/ecCKD, delta scaling, no aerosols and LW
+scattering; standalone/IFS/blocked drivers, partial tiles and changed input
+files. Retain all existing scientific thresholds and reference files.
