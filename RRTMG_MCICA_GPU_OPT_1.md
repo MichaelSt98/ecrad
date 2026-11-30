@@ -235,3 +235,33 @@ SP/DP blocked executable hashes unchanged. The option is exposed for the
 validated RRTMG workload, not enabled globally: full-suite and ecCKD
 limitations above remain unresolved. Refresh CPU timings at this milestone
 before making an updated node-speedup claim.
+
+## Confirmed full-node milestone: 35277613
+
+NVHPC 24.5, Release `-O3 -Mrecursive`, A100 OpenACC, opt-in
+`cc80,maxregcount:128`, both precisions and bitidentity testing enabled.
+128 physical CPU cores versus four A100s, 16,960 columns, five process
+groups with nine measured iterations each. CPU timings were refreshed.
+
+| Case | SP ms | DP ms |
+|---|---:|---:|
+| CPU native McICA, NPROMA8 | 159.381 | 404.342 |
+| CPU native McICA, NPROMA32 | 243.233 | 521.869 |
+| CPU McICA ACC, NPROMA32 (numerical reference only) | 355.287 | 722.089 |
+| GPU logical32, execution tile1536 | 91.166 | 128.453 |
+| GPU logical32, full4240 execution shard | 74.166 | 107.154 |
+| Full-shard speedup versus native CPU8 | **2.149x** | **3.773x** |
+
+All candidate saved GPU fields are finite and exact against the frozen
+same-seed, same-precision ordinary GPU references. Repeated CPU outputs
+are exact within their respective cases. Binary/library fingerprints
+remain unchanged. Do not interpret this as native CPU/GPU sampling identity.
+The SP 2x target is reached for full-shard execution, not tile1536
+(approximately 1.748x). Logical GPU NPROMA remains 32 in both cases.
+
+Adopted tuning interface: `beed0da`; default compiler options remain
+unchanged unless explicitly enabled. No physics or RNG changes were
+adopted. Remaining validation limitations are the full-suite/ecCKD baseline
+failures documented above; do not claim a clean complete regression suite.
+No branch push has been performed. Preserve frozen builds/results for
+subsequent experiments, and use GPU-only paired runs between milestones.
