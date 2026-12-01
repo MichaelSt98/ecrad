@@ -10,7 +10,7 @@ SUBROUTINE SRTM_GAS_OPTICAL_DEPTH &
  &   PFAC00  , PFAC01   , PFAC10  , PFAC11 ,&
  &   KJP     , KJT      , KJT1 ,&
  !-- output arrays
- &   POD, PSSA, PINCSOL)
+ &   POD, PSSA, PINCSOL, LACC)
 
 
 !**** *SRTM_GAS_OPTICAL_DEPTH* - SPECTRAL LOOP TO COMPUTE THE SHORTWAVE RADIATION FLUXES.
@@ -94,6 +94,7 @@ INTEGER(KIND=JPIM),INTENT(IN)    :: KJT1(KIDIA:KFDIA,KLEV)
 REAL(KIND=JPRB)   ,INTENT(INOUT) :: POD(KIDIA:KFDIA,KLEV,JPGPT) ! Optical depth
 REAL(KIND=JPRB)   ,INTENT(INOUT) :: PSSA(KIDIA:KFDIA,KLEV,JPGPT) ! Single scattering albedo
 REAL(KIND=JPRB)   ,INTENT(INOUT) :: PINCSOL(KIDIA:KFDIA,JPGPT) ! Incoming solar flux
+LOGICAL, OPTIONAL, INTENT(IN) :: LACC
 
 
 !     ------------------------------------------------------------------
@@ -101,6 +102,7 @@ REAL(KIND=JPRB)   ,INTENT(INOUT) :: PINCSOL(KIDIA:KFDIA,JPGPT) ! Incoming solar 
 INTEGER(KIND=JPIM) :: IB1, IB2, IBM, IGT, IW(KIDIA:KFDIA), JB, JG, JK, JL, ICOUNT
 INTEGER(KIND=JPIM) :: IWOFFSET
 INTEGER(KIND=JPIM) :: laytrop_min, laytrop_max, iplon
+LOGICAL :: LLACC
 
 !-- Output of SRTM_TAUMOLn routines
 REAL(KIND=JPRB) :: ZTAUG(KIDIA:KFDIA,KLEV,16) ! Absorption optical depth
@@ -128,30 +130,34 @@ REAL(KIND=JPHOOK) :: ZHOOK_HANDLE
 
 !     ------------------------------------------------------------------
 
+LLACC = .TRUE.
+IF (PRESENT(LACC)) LLACC = LACC
 IF (LHOOK) CALL DR_HOOK('SRTM_GAS_OPTICAL_DEPTH',0,ZHOOK_HANDLE)
 
-!$OMP TARGET ENTER DATA MAP(ALLOC:IW, ZTAUG, ZTAUR, ZSFLXZEN)
+!$OMP TARGET ENTER DATA MAP(ALLOC:IW, ZTAUG, ZTAUR, ZSFLXZEN) IF(LLACC)
 #ifndef __NVCOMPILER
 !$OMP TARGET DATA MAP(PRESENT, ALLOC:PONEMINUS, PRMU0, KLAYTROP, PCOLCH4, PCOLCO2, PCOLH2O, &
 !$OMP             PCOLMOL, PCOLO2, PCOLO3, PFORFAC, PFORFRAC, KINDFOR, PSELFFAC, &
 !$OMP             PSELFFRAC, KINDSELF, PFAC00, PFAC01, PFAC10, PFAC11, KJP, &
-!$OMP             KJT, KJT1, POD, PSSA, PINCSOL)
+!$OMP             KJT, KJT1, POD, PSSA, PINCSOL) IF(LLACC)
 #endif
 
 !$ACC DATA CREATE(IW, ZTAUG, ZTAUR, ZSFLXZEN) &
 !$ACC     PRESENT(PONEMINUS, PRMU0, KLAYTROP, PCOLCH4, PCOLCO2, PCOLH2O, &
 !$ACC             PCOLMOL, PCOLO2, PCOLO3, PFORFAC, PFORFRAC, KINDFOR, PSELFFAC, &
 !$ACC             PSELFFRAC, KINDSELF, PFAC00, PFAC01, PFAC10, PFAC11, KJP, &
-!$ACC             KJT, KJT1, POD, PSSA, PINCSOL)
+!$ACC             KJT, KJT1, POD, PSSA, PINCSOL) IF(LLACC)
 
 IB1=JPB1
 IB2=JPB2
 
 ICOUNT=0
 
-!$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO REDUCTION(+:ICOUNT)
-!$ACC WAIT
-!$ACC PARALLEL LOOP GANG VECTOR DEFAULT(NONE) REDUCTION(+:ICOUNT)
+IF (LLACC) THEN
+  !$ACC WAIT
+END IF
+!$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO REDUCTION(+:ICOUNT) IF(LLACC)
+!$ACC PARALLEL LOOP GANG VECTOR DEFAULT(NONE) REDUCTION(+:ICOUNT) IF(LLACC)
 DO JL = KIDIA, KFDIA
   IF (PRMU0(JL) > 0.0_JPRB) THEN
     ICOUNT=ICOUNT+1
@@ -161,7 +167,7 @@ ENDDO
 !$ACC END PARALLEL LOOP
 !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, KLAYTROP, laytrop_min, laytrop_max)
+CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, KLAYTROP, laytrop_min, laytrop_max, lacc=LLACC)
 
 IF (ICOUNT/=0) THEN
 
@@ -182,7 +188,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLCH4  , PCOLMOL  ,&
       &   KLAYTROP, PSELFFAC , PSELFFRAC, KINDSELF, PFORFAC  , PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG    , ZTAUR    , PRMU0,     &
-      &   laytrop_min, laytrop_max)
+      &   laytrop_min, laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 17) THEN
       CALL SRTM_TAUMOL17 &
@@ -192,7 +198,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLCO2 , PCOLMOL  ,&
       &   KLAYTROP, PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 18) THEN
       CALL SRTM_TAUMOL18 &
@@ -202,7 +208,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLCH4 , PCOLMOL  ,&
       &   KLAYTROP, PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 19) THEN
       CALL SRTM_TAUMOL19 &
@@ -212,7 +218,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLCO2 , PCOLMOL  ,&
       &   KLAYTROP, PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 20) THEN
       CALL SRTM_TAUMOL20 &
@@ -222,7 +228,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLCH4 , PCOLMOL  ,&
       &   KLAYTROP, PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 21) THEN
       CALL SRTM_TAUMOL21 &
@@ -232,7 +238,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLCO2 , PCOLMOL  ,&
       &   KLAYTROP, PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 22) THEN
       CALL SRTM_TAUMOL22 &
@@ -242,7 +248,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLMOL , PCOLO2   ,&
       &   KLAYTROP, PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 23) THEN
       CALL SRTM_TAUMOL23 &
@@ -252,7 +258,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLMOL ,&
       &   KLAYTROP, PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 24) THEN
       CALL SRTM_TAUMOL24 &
@@ -262,7 +268,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O , PCOLMOL , PCOLO2   , PCOLO3 ,&
       &   KLAYTROP, PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 25) THEN
       !--- visible 16000-22650 cm-1   0.4415 - 0.6250 um
@@ -273,7 +279,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O  , PCOLMOL , PCOLO3 ,&
       &   KLAYTROP ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR   , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 26) THEN
       !--- UV-A 22650-29000 cm-1   0.3448 - 0.4415 um
@@ -281,7 +287,7 @@ IF (ICOUNT/=0) THEN
       & ( KIDIA   , KFDIA   , KLEV    ,&
       &   PCOLMOL ,KLAYTROP,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 27) THEN
       !--- UV-B 29000-38000 cm-1   0.2632 - 0.3448 um
@@ -292,7 +298,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLMOL , PCOLO3 ,&
       &   KLAYTROP ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 28) THEN
       !--- UV-C 38000-50000 cm-1   0.2000 - 0.2632 um
@@ -303,7 +309,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLMOL , PCOLO2  , PCOLO3 ,&
       &   KLAYTROP ,&
       &   ZSFLXZEN, ZTAUG   , ZTAUR  , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ELSEIF (JB == 29) THEN
       CALL SRTM_TAUMOL29 &
@@ -313,7 +319,7 @@ IF (ICOUNT/=0) THEN
       &   PCOLH2O  , PCOLCO2 , PCOLMOL  ,&
       &   KLAYTROP , PSELFFAC, PSELFFRAC, KINDSELF  , PFORFAC, PFORFRAC, KINDFOR ,&
       &   ZSFLXZEN , ZTAUG   , ZTAUR    , PRMU0,     &
-      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max)
+      &   laytrop_min=laytrop_min, laytrop_max=laytrop_max, lacc=LLACC)
 
     ENDIF
 
@@ -324,8 +330,8 @@ IF (ICOUNT/=0) THEN
     ! offset. Tracking that offset in a host scalar removes the sequential
     ! dependency that forced JG to stay on the host, which was costing one
     ! kernel launch per g-point, 112 of them per call.
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(LLACC)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)
     DO JG=1,IGT
       DO JL = KIDIA, KFDIA
         IF (PRMU0(JL) > 0.0_JPRB) THEN
@@ -336,8 +342,8 @@ IF (ICOUNT/=0) THEN
     ENDDO
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(3) DEFAULT(PRESENT) ASYNC(1)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(3) DEFAULT(PRESENT) ASYNC(1) IF(LLACC)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(LLACC)
     DO JG=1,IGT
       DO JK=1,KLEV
         DO JL = KIDIA, KFDIA
@@ -351,7 +357,7 @@ IF (ICOUNT/=0) THEN
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
     IWOFFSET = IWOFFSET + IGT
 #else
-    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(LLACC)
     !$ACC LOOP SEQ
     DO JG=1,IGT
 ! Added for DWD (2020)
@@ -383,11 +389,13 @@ IF (ICOUNT/=0) THEN
 
 ENDIF
 
-!$ACC WAIT
+IF (LLACC) THEN
+  !$ACC WAIT
+END IF
 !$ACC END DATA
 
-!$OMP TARGET EXIT DATA MAP(DELETE:laytrop_min,laytrop_max)
-!$OMP TARGET EXIT DATA MAP(DELETE: IW, ZTAUG, ZTAUR, ZSFLXZEN)
+!$OMP TARGET EXIT DATA MAP(DELETE:laytrop_min,laytrop_max) IF(LLACC)
+!$OMP TARGET EXIT DATA MAP(DELETE: IW, ZTAUG, ZTAUR, ZSFLXZEN) IF(LLACC)
 #ifndef __NVCOMPILER
 !$OMP END TARGET DATA
 #endif

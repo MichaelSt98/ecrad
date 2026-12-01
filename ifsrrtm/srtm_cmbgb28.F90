@@ -1,4 +1,4 @@
-SUBROUTINE SRTM_CMBGB28
+SUBROUTINE SRTM_CMBGB28(LACC)
 
 !     BAND 28:  38000-50000 cm-1 (low - O3,O2; high - O3,O2)
 !-----------------------------------------------------------------------
@@ -13,6 +13,8 @@ USE YOESRTA28, ONLY : KA, KB, SFLUXREF, &
                     & KAC, KBC, SFLUXREFC
 
 IMPLICIT NONE
+LOGICAL, OPTIONAL, INTENT(IN) :: LACC
+LOGICAL :: LLACC
 
 ! Local variables
 INTEGER(KIND=JPIM) :: JN, JT, JP, IGC, IPR, IPRSM
@@ -20,6 +22,8 @@ REAL(KIND=JPRB)    :: ZSUMK, ZSUMF
 
 REAL(KIND=JPHOOK) :: ZHOOK_HANDLE
 !     ------------------------------------------------------------------
+LLACC = .TRUE.
+IF (PRESENT(LACC)) LLACC = LACC
 IF (LHOOK) CALL DR_HOOK('SRTM_CMBGB28',0,ZHOOK_HANDLE)
 
 DO JN = 1,9
@@ -66,12 +70,13 @@ DO JP = 1,5
   ENDDO
 ENDDO
 
+IF (LLACC) THEN
 !$ACC UPDATE DEVICE(KAC, KBC, SFLUXREFC)
 !$OMP TARGET UPDATE TO(SFLUXREFC)
 !$OMP TARGET ENTER DATA MAP(TO: KAC, KBC)
+END IF
 
 
 !     -----------------------------------------------------------------
 IF (LHOOK) CALL DR_HOOK('SRTM_CMBGB28',1,ZHOOK_HANDLE)
 END SUBROUTINE SRTM_CMBGB28
-

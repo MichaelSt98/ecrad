@@ -34,7 +34,7 @@ contains
   !---------------------------------------------------------------------
   ! Load the look-up-tables and data describing how gas and
   ! hydrometeor absorption/scattering are to be represented
-  subroutine setup_radiation(config)
+  subroutine setup_radiation(config, lacc)
 
     use parkind1,         only : jprb
     use yomhook,          only : lhook, dr_hook, jphook
@@ -57,6 +57,7 @@ contains
 
 
     type(config_type), intent(inout) :: config
+    logical, optional, intent(in) :: lacc
 
     real(jphook) :: hook_handle
 
@@ -66,6 +67,19 @@ contains
     ! names
     call config%consolidate()
 
+#if defined(_OPENACC) || defined(OMPGPU)
+    if (present(lacc)) then
+      if (.not. lacc) then
+        if (config%i_gas_model_lw /= IGasModelIFSRRTMG .or. config%i_gas_model_sw /= IGasModelIFSRRTMG .or. &
+             & (config%do_lw .and. config%i_solver_lw /= ISolverMcICAACC) .or. &
+             & (config%do_sw .and. config%i_solver_sw /= ISolverMcICAACC) .or. &
+             & config%use_general_cloud_optics .or. config%do_save_radiative_properties) then
+          call radiation_abort('GPU host execution supports RRTMG/McICA ACC, standard cloud optics and no property dumps')
+        end if
+      end if
+    end if
+#endif
+
     ! Load the look-up tables from files in the specified directory
     if (config%i_gas_model_sw == IGasModelMonochromatic) then
       call setup_gas_optics_mono(config, trim(config%directory_name))
@@ -74,7 +88,7 @@ contains
       ! the spectrum: the setup routines only configure the relevant
       ! part.
       if (config%i_gas_model_sw == IGasModelIFSRRTMG .or. config%i_gas_model_lw == IGasModelIFSRRTMG) then
-        call setup_gas_optics_rrtmg(config, trim(config%directory_name))
+        call setup_gas_optics_rrtmg(config, trim(config%directory_name), lacc=lacc)
       end if
       if (config%i_gas_model_sw == IGasModelECCKD .or. config%i_gas_model_lw == IGasModelECCKD) then
         call setup_gas_optics_ecckd(config)
@@ -201,7 +215,7 @@ contains
   ! to reverse the order for the computation and then reverse the
   ! order of the output fluxes to match the inputs.
   subroutine radiation(ncol, nlev, istartcol, iendcol, config, &
-       &  single_level, thermodynamics, gas, cloud, aerosol, flux)
+       &  single_level, thermodynamics, gas, cloud, aerosol, flux, lacc)
 
     use parkind1,                 only : jprb
     use yomhook,                  only : lhook, dr_hook, jphook
@@ -225,6 +239,10 @@ contains
     use radiation_mcica_lw,       only : solver_mcica_lw
     use radiation_mcica_acc_sw,   only : solver_mcica_acc_sw
     use radiation_mcica_acc_lw,   only : solver_mcica_acc_lw
+#ifdef _OPENACC
+    use radiation_mcica_acc_gpoint_sw, only : solver_mcica_acc_gpoint_sw
+    use radiation_mcica_acc_gpoint_lw, only : solver_mcica_acc_gpoint_lw
+#endif
     use radiation_mcica_omp_sw,   only : solver_mcica_omp_sw
     use radiation_mcica_omp_lw,   only : solver_mcica_omp_lw
     use radiation_cloudless_sw,   only : solver_cloudless_sw
@@ -264,6 +282,8 @@ contains
     type(aerosol_type),       intent(in)   :: aerosol
     ! Output
     type(flux_type),          intent(inout):: flux
+    logical, optional, intent(in) :: lacc
+    logical :: llacc
 
 
     ! Local variables
@@ -322,24 +342,42 @@ contains
 
     real(jphook) :: hook_handle
 
+#if defined(_OPENACC) || defined(OMPGPU)
+    llacc = .true.
+#else
+    llacc = .false.
+#endif
+    if (present(lacc)) llacc = lacc
     if (lhook) call dr_hook('radiation_interface:radiation',0,hook_handle)
+#if defined(_OPENACC) || defined(OMPGPU)
+    if (.not. llacc) then
+      ! The gas dispatch examines both configured models even when one
+      ! spectrum is disabled, so neither may select an unsupported model.
+      if (config%i_gas_model_lw /= IGasModelIFSRRTMG .or. config%i_gas_model_sw /= IGasModelIFSRRTMG .or. &
+           & (config%do_lw .and. config%i_solver_lw /= ISolverMcICAACC) .or. &
+           & (config%do_sw .and. config%i_solver_sw /= ISolverMcICAACC) .or. config%use_general_cloud_optics .or. &
+           & config%do_save_radiative_properties) then
+        call radiation_abort('GPU host execution supports RRTMG/McICA ACC, standard cloud optics and no property dumps')
+      end if
+    end if
+#endif
 
     !$ACC DATA CREATE(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
     !$ACC             od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
     !$ACC             planck_hl, lw_emission, lw_albedo, sw_albedo_direct, &
-    !$ACC             sw_albedo_diffuse, incoming_sw)
+    !$ACC             sw_albedo_diffuse, incoming_sw) IF(llacc)
 
     !$OMP TARGET ENTER DATA MAP(ALLOC: od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
     !$OMP                       od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
     !$OMP                       planck_hl, lw_emission, lw_albedo, sw_albedo_direct, &
-    !$OMP                       sw_albedo_diffuse, incoming_sw)
+    !$OMP                       sw_albedo_diffuse, incoming_sw) IF(llacc)
     ! ifs/radiation_scheme.F90 fills pressure_hl inside a target region, so on
     ! GPU builds the host copy is whatever the allocation happened to contain
     ! and the ordering test below cannot be trusted without this update. Only
     ! the first two levels are needed, and being the leading 2*ncol elements
     ! of a column-major array they are contiguous.
-    !$ACC UPDATE HOST(thermodynamics%pressure_hl(:,1:2))
-    !$OMP TARGET UPDATE FROM(thermodynamics%pressure_hl(:,1:2))
+    !$ACC UPDATE HOST(thermodynamics%pressure_hl(:,1:2)) IF(llacc)
+    !$OMP TARGET UPDATE FROM(thermodynamics%pressure_hl(:,1:2)) IF(llacc)
     if (thermodynamics%pressure_hl(istartcol,2) &
          &  < thermodynamics%pressure_hl(istartcol,1)) then
       ! Input arrays are arranged in order of decreasing pressure /
@@ -363,10 +401,12 @@ contains
       call single_level%get_albedos(&
            &                        istartcol, iendcol, config, &
            &                        sw_albedo_direct, sw_albedo_diffuse, &
-           &                        lw_albedo)
+           &                        lw_albedo, lacc=llacc)
 
 #ifdef HAVE_NVTX
-      !$ACC WAIT(1)
+      if (llacc) then
+        !$ACC WAIT(1)
+      end if
       call nvtxEndRange
       call nvtxStartRange("radiation::gas_optics")
 #endif
@@ -391,7 +431,7 @@ contains
                &  single_level, thermodynamics, gas, &
                &  od_lw, od_sw, ssa_sw, lw_albedo=lw_albedo, &
                &  planck_hl=planck_hl, lw_emission=lw_emission, &
-               &  incoming_sw=incoming_sw)
+               &  incoming_sw=incoming_sw, lacc=llacc)
         end if
         if (config%i_gas_model_sw == IGasModelECCKD &
              &   .or. config%i_gas_model_lw == IGasModelECCKD) then
@@ -403,7 +443,9 @@ contains
         end if
       end if
 #ifdef HAVE_NVTX
-      !$ACC WAIT(1)
+      if (llacc) then
+        !$ACC WAIT(1)
+      end if
       call nvtxEndRange
       call nvtxStartRange("radiation::cloud_optics")
 #endif
@@ -419,7 +461,7 @@ contains
         ! WARNING: not 100% tested on GPU as it has no effect on result
         call cloud%crop_cloud_fraction(istartcol, iendcol, &
              &            config%cloud_fraction_threshold, &
-             &            config%cloud_mixing_ratio_threshold)
+             &            config%cloud_mixing_ratio_threshold, lacc=llacc)
 
         ! Compute hydrometeor absorption/scattering properties in each
         ! shortwave and longwave band
@@ -437,12 +479,14 @@ contains
           call cloud_optics(nlev, istartcol, iendcol, &
                &  config, thermodynamics, cloud, &
                &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
-               &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
+               &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud, lacc=llacc)
         end if
       end if ! do_clouds
 
 #ifdef HAVE_NVTX
-      !$ACC WAIT(1)
+      if (llacc) then
+        !$ACC WAIT(1)
+      end if
       call nvtxEndRange
       call nvtxStartRange("radiation::aerosol_optics")
 #endif
@@ -458,11 +502,11 @@ contains
         else
           call add_aerosol_optics(nlev,istartcol,iendcol, &
                &  config, thermodynamics, gas, aerosol, &
-               &  od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw)
+               &  od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw, lacc=llacc)
         end if
       else
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
-        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
+        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR COLLAPSE(2)
         do jcol = istartcol,iendcol
           do jlev = 1,nlev
@@ -484,7 +528,9 @@ contains
       end if
 
 #ifdef HAVE_NVTX
-      !$ACC WAIT(1)
+      if (llacc) then
+        !$ACC WAIT(1)
+      end if
       call nvtxEndRange
 #endif
 #ifdef HAVE_ROCTX
@@ -529,7 +575,9 @@ contains
           write(nulout,'(a)') 'Computing longwave fluxes'
         end if
 
-        !$ACC WAIT
+        if (llacc) then
+          !$ACC WAIT
+        end if
         if (config%i_solver_lw == ISolverMcICA) then
 #if defined(_OPENACC) || defined(OMPGPU)
           !$OMP TARGET UPDATE FROM(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, planck_hl, &
@@ -556,7 +604,19 @@ contains
           call solver_mcica_omp_lw(nlev,istartcol,iendcol, &
                &  config, single_level, cloud, &
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, &
-               &  g_lw_cloud, planck_hl, lw_emission, lw_albedo, flux)
+               &  g_lw_cloud, planck_hl, lw_emission, lw_albedo, flux, lacc=llacc)
+#elif defined(_OPENACC)
+          if (llacc) then
+            call solver_mcica_acc_lw(nlev,istartcol,iendcol, &
+                 &  config, single_level, cloud, &
+                 &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, &
+                 &  g_lw_cloud, planck_hl, lw_emission, lw_albedo, flux)
+          else
+            call solver_mcica_acc_gpoint_lw(nlev,istartcol,iendcol, &
+                 &  config, single_level, cloud, &
+                 &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, &
+                 &  g_lw_cloud, planck_hl, lw_emission, lw_albedo, flux, lacc=llacc)
+          end if
 #else
           call solver_mcica_acc_lw(nlev,istartcol,iendcol, &
                &  config, single_level, cloud, &
@@ -594,7 +654,9 @@ contains
           write(nulout,'(a)') 'Computing shortwave fluxes'
         end if
 
-        !$ACC WAIT
+        if (llacc) then
+          !$ACC WAIT
+        end if
         if (config%i_solver_sw == ISolverMcICA) then
 #if defined(_OPENACC) || defined(OMPGPU)
           !$OMP TARGET UPDATE FROM(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
@@ -623,7 +685,21 @@ contains
                &  config, single_level, cloud, &
                &  od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, &
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
-               &  incoming_sw, flux)
+               &  incoming_sw, flux, lacc=llacc)
+#elif defined(_OPENACC)
+          if (llacc) then
+            call solver_mcica_acc_sw(nlev,istartcol,iendcol, &
+                 &  config, single_level, cloud, &
+                 &  od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, &
+                 &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
+                 &  incoming_sw, flux)
+          else
+            call solver_mcica_acc_gpoint_sw(nlev,istartcol,iendcol, &
+                 &  config, single_level, cloud, &
+                 &  od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, &
+                 &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
+                 &  incoming_sw, flux, lacc=llacc)
+          end if
 #else
           call solver_mcica_acc_sw(nlev,istartcol,iendcol, &
                &  config, single_level, cloud, &
@@ -663,18 +739,20 @@ contains
 
       ! Store surface downwelling, and TOA, fluxes in bands from
       ! fluxes in g points
-      call flux%calc_surface_spectral(config, istartcol, iendcol)
-      call flux%calc_toa_spectral    (config, istartcol, iendcol)
+      call flux%calc_surface_spectral(config, istartcol, iendcol, lacc=llacc)
+      call flux%calc_toa_spectral    (config, istartcol, iendcol, lacc=llacc)
 
     end if
 
-    !$ACC WAIT
+    if (llacc) then
+      !$ACC WAIT
+    end if
     !$ACC END DATA
 
     !$OMP TARGET EXIT DATA MAP(DELETE:od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
     !$OMP                      od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
     !$OMP                      planck_hl, lw_emission, lw_albedo, sw_albedo_direct, &
-    !$OMP                      sw_albedo_diffuse, incoming_sw)
+    !$OMP                      sw_albedo_diffuse, incoming_sw) IF(llacc)
     if (lhook) call dr_hook('radiation_interface:radiation',1,hook_handle)
 
   end subroutine radiation

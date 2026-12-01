@@ -498,7 +498,7 @@ contains
        & mass_ext_lw_philic, ssa_lw_philic, g_lw_philic, &
        & od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw, &
        & od_sw_aerosol, scat_sw_aerosol, scat_g_sw_aerosol, &
-       & od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs)
+       & od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs, lacc)
 
     use parkind1, only : jprb
     use radiation_aerosol_optics_data, only : &
@@ -515,6 +515,7 @@ contains
     integer, intent(in) :: n_aerosol_types, nrh, n_type_phobic, n_type_philic
     logical, intent(in) :: do_lw_aerosol_scattering, do_sw_delta_scaling_with_gases
     logical, intent(in) :: do_cloud_aerosol_per_sw_g_point, do_cloud_aerosol_per_lw_g_point, use_hydrophilic
+    logical, intent(in) :: lacc
     integer, intent(in) :: i_band_from_reordered_g_sw(n_g_sw)
     integer, intent(in) :: i_band_from_reordered_g_lw(n_g_lw)
     integer, intent(in) :: ao_iclass(n_aerosol_types), ao_itype(n_aerosol_types)
@@ -558,11 +559,11 @@ contains
     !$OMP   mass_ext_sw_phobic, ssa_sw_phobic, g_sw_phobic, mass_ext_lw_phobic, ssa_lw_phobic, g_lw_phobic, &
     !$OMP   mass_ext_sw_philic, ssa_sw_philic, g_sw_philic, mass_ext_lw_philic, ssa_lw_philic, g_lw_philic, &
     !$OMP   od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw, od_sw_aerosol, scat_sw_aerosol, scat_g_sw_aerosol, &
-    !$OMP   od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs)
+    !$OMP   od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs) IF(lacc)
 #endif
       ! Set variables to zero that may not have been previously
-      !$acc parallel loop gang vector collapse(3) default(present) async(1)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(lacc)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(lacc)
       do jcol = istartcol,iendcol
          do jlev = 1,nlev
             do jg = 1,n_g_sw
@@ -572,8 +573,8 @@ contains
       end do
 
       if (do_lw_aerosol_scattering) then
-          !$acc parallel loop gang vector collapse(3) default(present) async(1)
-         !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+          !$acc parallel loop gang vector collapse(3) default(present) async(1) if(lacc)
+         !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(lacc)
          do jcol = istartcol,iendcol
             do jlev = 1,nlev
                do jg = 1,n_g_lw
@@ -585,8 +586,8 @@ contains
          !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
       end if
 
-      !$acc parallel loop gang vector collapse(2) default(present) private(rh) async(1)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(rh)
+      !$acc parallel loop gang vector collapse(2) default(present) private(rh) async(1) if(lacc)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(rh) IF(lacc)
       do jcol = istartcol,iendcol
          do jlev = istartlev,iendlev
             ! Compute relative humidity with respect to liquid
@@ -616,8 +617,8 @@ contains
       ! that the following expressions are array-wise, the
       ! dimension being spectral band.
 
-      !$acc parallel loop gang vector collapse(3) default(present) async(1)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(lacc)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(lacc)
       do jcol = istartcol,iendcol
          do jlev = istartlev,iendlev
             do jband = 1,n_bands_sw
@@ -629,9 +630,9 @@ contains
       enddo
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$acc parallel loop gang vector collapse(3) default(present) async(1) &
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(lacc) &
       !$acc& private(itype,mixing_ratio,irh,local_od_sw)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(itype, mixing_ratio, irh, local_od_sw)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(itype, mixing_ratio, irh, local_od_sw) IF(lacc)
       do jcol = istartcol,iendcol
          do jlev = istartlev,iendlev
             do jband = 1,n_bands_sw
@@ -679,9 +680,9 @@ contains
 
       ! Scattering tensors have zero extent in non-scattering configurations.
       ! Name their actual shapes rather than NVHPC's inferred full-band slice.
-      !$acc parallel loop gang vector collapse(3) default(present) async(1) &
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(lacc) &
       !$acc& present(scat_lw_aerosol,scat_g_lw_aerosol)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(lacc)
       do jcol = istartcol,iendcol
          do jlev = istartlev,iendlev
             do jband = 1,n_bands_lw
@@ -695,10 +696,10 @@ contains
       enddo
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$acc parallel loop gang vector collapse(3) default(present) async(1) &
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(lacc) &
       !$acc& private(itype,mixing_ratio,irh,local_od_lw) &
       !$acc& present(scat_lw_aerosol,scat_g_lw_aerosol)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(itype, mixing_ratio, irh, local_od_lw)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(itype, mixing_ratio, irh, local_od_lw) IF(lacc)
       do jcol = istartcol,iendcol
          do jlev = istartlev,iendlev
             do jband = 1,n_bands_lw
@@ -758,8 +759,8 @@ contains
       ! properties (noting that any gas scattering will have an
       ! asymmetry factor of zero)
       if (do_cloud_aerosol_per_sw_g_point) then
-         !$acc parallel loop gang vector collapse(3) default(present) private(local_scat) async(1)
-         !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(local_scat)
+         !$acc parallel loop gang vector collapse(3) default(present) private(local_scat) async(1) if(lacc)
+         !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(local_scat) IF(lacc)
          do jcol = istartcol,iendcol
             ! We can assume the band and g-point indices are the same
             do jlev = 1,nlev
@@ -773,8 +774,8 @@ contains
          end do
          !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
       else
-         !$acc parallel loop gang vector collapse(3) default(present) private(iband,local_od,local_scat) async(1)
-         !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(iband, local_od, local_scat)
+         !$acc parallel loop gang vector collapse(3) default(present) private(iband,local_od,local_scat) async(1) if(lacc)
+         !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(iband, local_od, local_scat) IF(lacc)
          do jcol = istartcol,iendcol
             do jlev = 1,nlev
                do jg = 1,n_g_sw
@@ -803,8 +804,8 @@ contains
       ! properties, noting that in the longwave, gases do not
       ! scatter at all
       if (do_lw_aerosol_scattering) then
-         !$acc parallel loop gang vector collapse(3) default(present) private(iband,local_od) async(1)
-         !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(iband, local_od)
+         !$acc parallel loop gang vector collapse(3) default(present) private(iband,local_od) async(1) if(lacc)
+         !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(iband, local_od) IF(lacc)
          do jcol = istartcol,iendcol
             do jlev = istartlev,iendlev
                do jg = 1,n_g_lw
@@ -826,9 +827,9 @@ contains
          !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
       else
          if (do_cloud_aerosol_per_lw_g_point) then
-            !$acc parallel loop gang vector collapse(3) default(present) async(1)
+            !$acc parallel loop gang vector collapse(3) default(present) async(1) if(lacc)
             ! We can assume band and g-point indices are the same
-            !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+            !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(lacc)
             do jcol = istartcol,iendcol
                do jlev = istartlev,iendlev
                   do jg = 1,n_g_lw
@@ -838,8 +839,8 @@ contains
             end do
             !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
          else
-            !$acc parallel loop gang vector collapse(3) default(present) async(1)
-            !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+            !$acc parallel loop gang vector collapse(3) default(present) async(1) if(lacc)
+            !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(lacc)
             do jcol = istartcol,iendcol
                do jlev = istartlev,iendlev
                   do jg = 1,n_g_lw
@@ -861,7 +862,7 @@ contains
 
   subroutine add_aerosol_optics(nlev,istartcol,iendcol, &
        &  config, thermodynamics, gas, aerosol, &
-       &  od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw)
+       &  od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw, lacc)
 
     use parkind1,                      only : jprb
     use radiation_io,                  only : nulout, nulerr, radiation_abort
@@ -884,6 +885,7 @@ contains
     type(thermodynamics_type),intent(in)  :: thermodynamics
     type(gas_type),           intent(in)  :: gas
     type(aerosol_type),       intent(in)  :: aerosol
+    logical, optional,        intent(in)  :: lacc
     ! Optical depth, single scattering albedo and asymmetry factor of
     ! the atmosphere (gases on input, gases and aerosols on output)
     ! for each g point. Note that longwave ssa and asymmetry and
@@ -946,6 +948,7 @@ contains
 #else
     llacc = .false.
 #endif
+    if (present(lacc)) llacc = lacc
 
     if (lhook) call dr_hook('radiation_aerosol_optics:add_aerosol_optics',0,hook_handle)
 
@@ -954,7 +957,7 @@ contains
       ! directly by the user
       call add_aerosol_optics_direct(nlev,istartcol,iendcol, &
            &  config, aerosol, &
-           &  od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw)
+           &  od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw, lacc=llacc)
     else
       ! Aerosol mixing ratios have been provided
 
@@ -981,10 +984,10 @@ contains
       !$ACC           config%aerosol_optics%ssa_sw_philic, config%aerosol_optics%g_sw_philic, &
       !$ACC           config%aerosol_optics%ssa_lw_philic, config%aerosol_optics%g_lw_philic, &
       !$ACC           config%aerosol_optics%rh_lower) &
-      !$ACC   ASYNC(1)
+      !$ACC   ASYNC(1) IF(llacc)
 
       !$OMP TARGET ENTER DATA MAP(ALLOC:h2o_mmr, od_sw_aerosol, scat_sw_aerosol, scat_g_sw_aerosol, &
-      !$OMP             od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs)
+      !$OMP             od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs) IF(llacc)
 #if defined(OMPGPU) && defined(__amdflang__)
       !
       !"The PRESENT, ALLOC check below breaks with nvhpc and perhaps other omp offload compilers."
@@ -998,7 +1001,7 @@ contains
       !$OMP           config%aerosol_optics%mass_ext_sw_philic, config%aerosol_optics%mass_ext_lw_philic, &
       !$OMP           config%aerosol_optics%ssa_sw_philic, config%aerosol_optics%g_sw_philic, &
       !$OMP           config%aerosol_optics%ssa_lw_philic, config%aerosol_optics%g_lw_philic, &
-      !$OMP           config%aerosol_optics%rh_lower)
+      !$OMP           config%aerosol_optics%rh_lower) IF(llacc)
 #endif
       istartlev = lbound(aerosol%mixing_ratio,2)
       iendlev   = ubound(aerosol%mixing_ratio,2)
@@ -1032,7 +1035,7 @@ contains
            & config%aerosol_optics%mass_ext_lw_philic, config%aerosol_optics%ssa_lw_philic, config%aerosol_optics%g_lw_philic, &
            & od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw, &
            & od_sw_aerosol, scat_sw_aerosol, scat_g_sw_aerosol, &
-           & od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs)
+           & od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs, llacc)
 #else
       ! Set variables to zero that may not have been previously
       !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
@@ -1300,7 +1303,7 @@ contains
       !$ACC END DATA
 
       !$OMP TARGET EXIT DATA MAP(DELETE: h2o_mmr, od_sw_aerosol, scat_sw_aerosol, scat_g_sw_aerosol, &
-      !$OMP             od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs)
+      !$OMP             od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs) IF(llacc)
 #if defined(OMPGPU) && defined(__amdflang__)
       !$OMP END TARGET DATA
 #endif
@@ -1317,7 +1320,7 @@ contains
   ! scattering properties
   subroutine add_aerosol_optics_direct(nlev,istartcol,iendcol, &
        &  config, aerosol, &
-       &  od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw)
+       &  od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw, lacc)
 
     use parkind1,                      only : jprb
     use radiation_io,                  only : nulerr, radiation_abort
@@ -1329,6 +1332,7 @@ contains
     integer, intent(in) :: istartcol, iendcol ! range of columns to process
     type(config_type), intent(in), target :: config
     type(aerosol_type),       intent(in)  :: aerosol
+    logical, optional,        intent(in)  :: lacc
     ! Optical depth, single scattering albedo and asymmetry factor of
     ! the atmosphere (gases on input, gases and aerosols on output)
     ! for each g point. Note that longwave ssa and asymmetry and
@@ -1367,10 +1371,18 @@ contains
     integer :: iband
 
     real(jphook) :: hook_handle
+    logical :: llacc
+
+#if defined(_OPENACC) || defined(OMPGPU)
+    llacc = .true.
+#else
+    llacc = .false.
+#endif
+    if (present(lacc)) llacc = lacc
 
     if (lhook) call dr_hook('radiation_aerosol_optics:add_aerosol_optics_direct',0,hook_handle)
 
-    !$ACC DATA PRESENT(config, aerosol)
+    !$ACC DATA PRESENT(config, aerosol) IF(llacc)
 
     if (config%do_sw) then
       ! Check array dimensions
@@ -1384,10 +1396,10 @@ contains
       istartlev = lbound(aerosol%od_sw,2)
       iendlev   = ubound(aerosol%od_sw,2)
 
-      !$ACC DATA PRESENT(od_sw, ssa_sw, g_sw)
+      !$ACC DATA PRESENT(od_sw, ssa_sw, g_sw) IF(llacc)
 
       ! Set variables to zero that may not have been previously
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(3)
       do jcol = istartcol,iendcol
         do jlev = 1,nlev
@@ -1401,7 +1413,7 @@ contains
       ! Loop over position
       !$ACC PARALLEL DEFAULT(NONE) PRIVATE(od_sw_aerosol, scat_sw_aerosol, scat_g_sw_aerosol) &
       !$ACC   NUM_GANGS(iendcol-istartcol+1) &
-      !$ACC   VECTOR_LENGTH(((config%n_g_sw-1)/32+1)*32) ASYNC(1)
+      !$ACC   VECTOR_LENGTH(((config%n_g_sw-1)/32+1)*32) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG
       do jcol = istartcol,iendcol
 ! Added for DWD (2020)
@@ -1510,11 +1522,13 @@ contains
 
       else ! No longwave scattering
 
-        !$ACC WAIT
+        if (llacc) then
+          !$ACC WAIT
+        end if
         ! Loop over position
         !$ACC PARALLEL DEFAULT(NONE) PRESENT(od_lw) PRIVATE(od_lw_aerosol) &
         !$ACC   NUM_GANGS(iendcol-istartcol+1) &
-        !$ACC   VECTOR_LENGTH(((config%n_g_lw-1)/32+1)*32) ASYNC(1)
+        !$ACC   VECTOR_LENGTH(((config%n_g_lw-1)/32+1)*32) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG
         do jcol = istartcol,iendcol
           !$ACC LOOP WORKER

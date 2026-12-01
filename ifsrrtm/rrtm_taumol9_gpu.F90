@@ -5,7 +5,7 @@ RECURSIVE &
 SUBROUTINE RRTM_TAUMOL9 (KIDIA,KFDIA,KLEV,taug,&
  & P_TAUAERL,fac00,fac01,fac10,fac11,forfac,forfrac,indfor,jp,jt,jt1,oneminus,&
  & colh2o,coln2o,colch4,coldry,laytrop,K_LAYSWTCH,K_LAYLOW,selffac,selffrac,indself,fracs, &
- & rat_h2och4,rat_h2och4_1,minorfrac,indminor,laytrop_min,laytrop_max)
+ & rat_h2och4,rat_h2och4_1,minorfrac,indminor,laytrop_min,laytrop_max,lacc)
 
 !     BAND 9:  1180-1390 cm-1 (low - H2O,CH4; high - CH4)
 
@@ -76,6 +76,7 @@ REAL(KIND=JPRB)   ,INTENT(IN)   :: forfrac(KIDIA:KFDIA,KLEV)
 REAL(KIND=JPRB)   ,INTENT(IN)   :: minorfrac(KIDIA:KFDIA,KLEV)
 INTEGER(KIND=JPIM),INTENT(IN)   :: indminor(KIDIA:KFDIA,KLEV)
 INTEGER(KIND=JPIM), OPTIONAL, INTENT(INOUT) :: laytrop_min, laytrop_max
+LOGICAL, OPTIONAL, INTENT(IN) :: lacc
 
 
 
@@ -105,27 +106,30 @@ REAL(KIND=JPRB) :: taufor,tauself,n2om1,n2om2,absn2o
     integer(KIND=JPIM) :: ixc(KLEV), ixlow(KFDIA,KLEV), ixhigh(KFDIA,KLEV)
     INTEGER(KIND=JPIM) :: ich, icl, ixc0, ixp, jc, jl
 INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
+LOGICAL :: llacc
 
 #define MOD1(x) ((x) - AINT((x)))
 
 #include "rrtm_utils.intfb.h"
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
     if (present(laytrop_min) .AND. present(laytrop_max)) then
        llaytrop_min = laytrop_min
        llaytrop_max = laytrop_max
     else
-       CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, LAYTROP, llaytrop_min, llaytrop_max)
+       CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, LAYTROP, llaytrop_min, llaytrop_max, lacc=llacc)
     endif
 
     !$ACC DATA PRESENT(taug, P_TAUAERL, fac00, fac01, fac10, fac11, jp, jt, jt1, &
     !$ACC             colh2o, coln2o, colch4, coldry, laytrop, K_LAYSWTCH, &
     !$ACC             K_LAYLOW, selffac, selffrac, indself, fracs, rat_h2och4, &
-    !$ACC             rat_h2och4_1, indfor, forfac, forfrac, minorfrac, indminor)
+    !$ACC             rat_h2och4_1, indfor, forfac, forfrac, minorfrac, indminor) IF(llacc)
 #ifndef __NVCOMPILER
     !$OMP TARGET DATA MAP(PRESENT, ALLOC: taug, P_TAUAERL, fac00, fac01, fac10, fac11, jp, jt, jt1, &
     !$OMP             colh2o, coln2o, colch4, coldry, laytrop, K_LAYSWTCH, &
     !$OMP             K_LAYLOW, selffac, selffrac, indself, fracs, rat_h2och4, &
-    !$OMP             rat_h2och4_1, indfor, forfac, forfrac, minorfrac, indminor)
+    !$OMP             rat_h2och4_1, indfor, forfac, forfrac, minorfrac, indminor) IF(llacc)
 #endif
 
 #if !defined(_OPENACC) && !defined(OMPGPU)
@@ -162,13 +166,16 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
       ! (in temperature) separately.
 
       ! Lower atmosphere loop
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, indm, js, js1, jmn2o, jpl, speccomb, &
+      if (llacc) then
+        !$ACC WAIT
+      end if
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) &
+      !$OMP PRIVATE(ind0, ind1, inds, indf, indm, js, js1, jmn2o, jpl, speccomb, &
       !$OMP   speccomb1, speccomb_mn2o, speccomb_planck, fs, specmult, specparm, fs1, specmult1, specparm1, fmn2o, &
       !$OMP   specmult_mn2o, specparm_mn2o, fpl, specmult_planck, specparm_planck, adjfac, adjcoln2o, ratn2o, &
       !$OMP   chi_n2o, fac000, fac100, fac200, fac010, fac110, fac210, fac001, fac101, fac201, fac011, fac111, &
       !$OMP   fac211, p, p4, fk0, fk1, fk2, tau_major, tau_major1, taufor, tauself, n2om1, n2om2, absn2o) THREAD_LIMIT(128)
-      !$ACC WAIT
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, indm, js, js1, jmn2o, jpl, speccomb, &
       !$ACC   speccomb1, speccomb_mn2o, speccomb_planck, fs, specmult, specparm, fs1, specmult1, specparm1, fmn2o, &
       !$ACC   specmult_mn2o, specparm_mn2o, fpl, specmult_planck, specparm_planck, adjfac, adjcoln2o, ratn2o, &
@@ -433,8 +440,9 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
       ! Upper atmosphere loop
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, indm, adjfac, adjcoln2o, ratn2o, chi_n2o, absn2o)
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) &
+      !$OMP PRIVATE(ind0, ind1, indm, adjfac, adjcoln2o, ratn2o, chi_n2o, absn2o)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1, indm, adjfac, adjcoln2o, ratn2o, chi_n2o)
       do lay = llaytrop_max+1, KLEV
         do jl = KIDIA, KFDIA
@@ -476,12 +484,13 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
       IF (llaytrop_max /= llaytrop_min) THEN
         ! Mixed loop
         ! Lower atmosphere part
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(speccomb, specparm, specmult, js, fs, speccomb1, specparm1, &
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) &
+        !$OMP PRIVATE(speccomb, specparm, specmult, js, fs, speccomb1, specparm1, &
         !$OMP   specmult1, js1, fs1, speccomb_mn2o, specparm_mn2o, specmult_mn2o, jmn2o, fmn2o, chi_n2o, ratn2o, &
         !$OMP   adjfac, adjcoln2o, speccomb_planck, specparm_planck, specmult_planck, jpl, fpl, ind0, ind1, inds, &
         !$OMP   indf, indm, p, p4, fk0, fk1, fk2, fac000, fac100, fac200, fac010, fac110, fac210, fac001, fac101, &
         !$OMP   fac201, fac011, fac111, fac211, tau_major, tau_major1, tauself, taufor, n2om1, n2om2, absn2o)
-        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(speccomb, specparm, specmult, js, fs, speccomb1, specparm1, &
         !$ACC   specmult1, js1, fs1, speccomb_mn2o, specparm_mn2o, specmult_mn2o, jmn2o, fmn2o, chi_n2o, ratn2o, &
         !$ACC   adjfac, adjcoln2o, speccomb_planck, specparm_planck, specmult_planck, jpl, fpl, ind0, ind1, inds, &

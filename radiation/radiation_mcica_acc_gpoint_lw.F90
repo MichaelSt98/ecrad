@@ -59,7 +59,7 @@ contains
        &  config, single_level, cloud, &
        &  od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, &
        &  emission, albedo, &
-       &  flux)
+       &  flux, lacc)
 
     use parkind1, only           : jprb
     use yomhook,  only           : lhook, dr_hook, jphook
@@ -114,6 +114,7 @@ contains
 
     ! Output
     type(flux_type), intent(inout):: flux
+    logical, optional, intent(in) :: lacc
 
     real(jphook) :: hook_handle
 
@@ -140,7 +141,7 @@ contains
            & cloud%fraction, cloud%fractional_std, cloud%overlap_param, &
            & od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, emission, albedo, &
            & flux%cloud_cover_lw, flux%lw_dn_surf_clear_g, flux%lw_dn_surf_g, &
-           & flux%lw_up_clear, flux%lw_dn_clear, flux%lw_up, flux%lw_dn, flux%lw_derivatives)
+           & flux%lw_up_clear, flux%lw_dn_clear, flux%lw_up, flux%lw_dn, flux%lw_derivatives, lacc=lacc)
     else
       call solver_mcica_acc_gpoint_lw_impl(nlev, size(cloud%fraction,1), istartcol, iendcol, config%n_g_lw, &
            & config%pdf_sampler%ncdf, config%pdf_sampler%nfsd, &
@@ -153,7 +154,7 @@ contains
            & cloud%fraction, cloud%fractional_std, cloud%overlap_param, &
            & od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, emission, albedo, &
            & flux%cloud_cover_lw, flux%lw_dn_surf_clear_g, flux%lw_dn_surf_g, &
-           & flux%lw_up_clear, flux%lw_dn_clear, flux%lw_up, flux%lw_dn)
+           & flux%lw_up_clear, flux%lw_dn_clear, flux%lw_up, flux%lw_dn, lacc=lacc)
     end if
 
 #ifdef HAVE_ROCTX
@@ -175,7 +176,7 @@ contains
        & i_band_from_reordered_g_lw, pdf_val, iseed, cloud_fraction, cloud_fractional_std, &
        & cloud_overlap_param, od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, &
        & emission, albedo, cloud_cover_lw, lw_dn_surf_clear_g, lw_dn_surf_g, &
-       & lw_up_clear, lw_dn_clear, lw_up, lw_dn, lw_derivatives)
+       & lw_up_clear, lw_dn_clear, lw_up, lw_dn, lw_derivatives, lacc)
 
     use parkind1, only           : jprb
     use radiation_two_stream, only     : calc_ref_trans_lw_single_level_acc_gpoint, &
@@ -220,6 +221,7 @@ contains
     real(jprb), intent(inout) :: lw_up(ncol,nlev+1)
     real(jprb), intent(inout) :: lw_dn(ncol,nlev+1)
     real(jprb), intent(inout), optional :: lw_derivatives(ncol,nlev+1)
+    logical, optional, intent(in) :: lacc
 
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     ! Local variables : Mapped into Global Memory
@@ -297,6 +299,7 @@ contains
 
     ! Loop indices for level, column and g point
     integer(jpim) :: jlev, jcol, jg
+    logical :: llacc
 #ifdef __NVCOMPILER
     ! nvfortran launches these kernels one team per SM (grid=148 on B200)
     ! whatever THREAD_LIMIT asks for, which leaves the GPU ~6% occupied. Sizing
@@ -310,6 +313,9 @@ contains
     !real(jprb)  totalMem
     integer(jpim) :: file_idx, fidx1, fidx2, fidx3
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
+
     !totalMem = 6*ng * nlev
     !totalMem = totalMem+5*(ng)*(nlev+1) !flux_up,dn,up_clear,dn_clear,source
     !totalmem = totalMem*(iendcol-istartcol)*SIZEOF((real(jprb)))/1.e9
@@ -321,23 +327,23 @@ contains
 
     !$ACC ENTER DATA CREATE(flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
     !$ACC& is_clear_sky_layer, sample_val, frac, frac_std, overlap_param, cum_cloud_cover, &
-    !$ACC& pair_cloud_cover, cum_product, ibegin, iend) ASYNC(1)
+    !$ACC& pair_cloud_cover, cum_product, ibegin, iend) ASYNC(1) IF(llacc)
 
     !
     ! These allocations need to moved into a TEAMS PRIVATE clause, I think.
     !
 
     !$ACC ENTER DATA CREATE(trans_clear, od_scaling, reflectance, transmittance, &
-    !$ACC& source_up, source_dn, tmp_work_source) ASYNC(1)
+    !$ACC& source_up, source_dn, tmp_work_source) ASYNC(1) IF(llacc)
 
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(llacc)
     do jlev = 1,nfsd
       do jcol = 1,ncdf
         sample_val(jcol,jlev) = pdf_val(jcol,jlev)
       end do
     end do
 
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(llacc)
     do jcol = istartcol,iendcol
       do jlev = 1, nlev
         frac(jlev, jcol) = cloud_fraction(jcol,jlev)
@@ -351,14 +357,14 @@ contains
       end do
     end do
 
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(llacc)
     do jcol = istartcol,iendcol
       do jlev = 1, nlev-1
         overlap_param(jlev, jcol) = cloud_overlap_param(jcol,jlev)
       end do
     end do
 
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(overlap_alpha)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(overlap_alpha) IF(llacc)
     do jcol = istartcol,iendcol
       !---------------------------------------------------------------------
       ! manual inline from cum_cloud_cover_exp_ran >>>>>>>>>>>>>>>>>>>>>>>>
@@ -380,7 +386,7 @@ contains
       end do
     end do
 
-    !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1)
+    !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) IF(llacc)
     do jcol = istartcol,iendcol
       cum_cloud_cover(1, jcol) = frac(1,jcol)
       cum_product(jcol) = 1.0_jprb - frac(1,jcol)
@@ -399,7 +405,7 @@ contains
       end if
     end do
 
-    !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1)
+    !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) IF(llacc)
     do jcol = istartcol,iendcol
       if (cloud_cover_lw(jcol) >= cloud_fraction_threshold) then
         ! Cloud is present: need to calculate od_scaling
@@ -420,7 +426,7 @@ contains
       end if
     end do
 
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(3) DEFAULT(PRESENT) ASYNC(1)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(3) DEFAULT(PRESENT) ASYNC(1) IF(llacc)
     do jcol = istartcol,iendcol
       do jlev = 1, nlev+1
          do jg = 1, ng
@@ -450,9 +456,9 @@ contains
          &  iseed, 997, cloud_fraction_threshold, frac, overlap_param, &
          &  cloud_inhom_decorr_scaling, frac_std, ncdf, nfsd, fsd1, &
          &  inv_fsd_interval, sample_val, od_scaling, cloud_cover_lw, &
-         &  ibegin, iend, cum_cloud_cover, pair_cloud_cover, 256)
+         &  ibegin, iend, cum_cloud_cover, pair_cloud_cover, 256, lacc=llacc)
 #else
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(llacc)
     do jcol = istartcol,iendcol
        do jg = 1, ng
           call cloud_generator_acc_gpoint(jg, ng, nlev, &
@@ -474,7 +480,7 @@ contains
     ! Split the former combined kernel so the always-on clear-sky path is not
     ! compiled together with cloudy two-stream/adding (high VGPR/scratch).
     ! Revert: restore radiation_mcica_acc_gpoint_lw.F90.pre_split_l435
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) VECTOR_LENGTH(128)
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) VECTOR_LENGTH(128) IF(llacc)
 #ifdef __NVCOMPILER
 #else
 #endif
@@ -498,7 +504,7 @@ contains
        end do
     end do
 
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) VECTOR_LENGTH(128) &
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) VECTOR_LENGTH(128) IF(llacc) &
     !$ACC& PRESENT(ssa_cloud, g_cloud) &
     !$ACC& PRIVATE(od_cloud_new, od_total, ssa_total, g_total, scat_od, jlev, i_cloud_top)
 #ifdef __NVCOMPILER
@@ -631,7 +637,7 @@ contains
     ! Revert: restore radiation_mcica_acc_gpoint_lw.F90.pre_deriv_twopass
     !
     if (do_lw_derivatives) then
-      !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, sum_up_clr)
+      !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, sum_up_clr) IF(llacc)
 #ifdef __NVCOMPILER
 #else
 #endif
@@ -651,7 +657,7 @@ contains
         end if
       end do
 
-      !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, jlev)
+      !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, jlev) IF(llacc)
 #ifdef __NVCOMPILER
 #else
 #endif
@@ -673,7 +679,7 @@ contains
         end do
       end do
 
-      !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up)
+      !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up) IF(llacc)
 #ifdef __NVCOMPILER
 #else
 #endif
@@ -691,7 +697,7 @@ contains
         end do
       end do
 
-      !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up_clr)
+      !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up_clr) IF(llacc)
 #ifdef __NVCOMPILER
 #else
 #endif
@@ -706,7 +712,7 @@ contains
         end if
       end do
 
-      !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, jlev)
+      !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, jlev) IF(llacc)
 #ifdef __NVCOMPILER
 #else
 #endif
@@ -723,7 +729,7 @@ contains
         end do
       end do
 
-      !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, weight)
+      !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, weight) IF(llacc)
 #ifdef __NVCOMPILER
 #else
 #endif
@@ -744,7 +750,7 @@ contains
     endif
 
     ! Loop through columns
-    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) &
+    !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(llacc) &
     !$ACC& PRIVATE(total_cloud_cover, sum_up, sum_dn, sum_up_clr, sum_dn_clr)
 #ifdef __NVCOMPILER
 #else
@@ -784,12 +790,14 @@ contains
     end do
 
     !$ACC EXIT DATA DELETE(trans_clear, od_scaling, reflectance, transmittance, &
-    !$ACC& source_up, source_dn, tmp_work_source) ASYNC(1)
+    !$ACC& source_up, source_dn, tmp_work_source) ASYNC(1) IF(llacc)
     !$ACC EXIT DATA DELETE(flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
     !$ACC& is_clear_sky_layer, sample_val, frac, frac_std, overlap_param, cum_cloud_cover, &
-    !$ACC& pair_cloud_cover, cum_product, ibegin, iend) ASYNC(1)
+    !$ACC& pair_cloud_cover, cum_product, ibegin, iend) ASYNC(1) IF(llacc)
     ! Automatic host scratch must remain alive until queued work completes.
-    !$ACC WAIT(1)
+    if (llacc) then
+      !$ACC WAIT(1)
+    end if
 
 
   end subroutine solver_mcica_acc_gpoint_lw_impl

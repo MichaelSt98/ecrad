@@ -68,6 +68,13 @@ endif()
 
 if( HAVE_CPU_RRTMG_COEXISTENCE )
     ecbuild_add_test(
+        TARGET ecrad_${PREC}_laytrop_host
+        SOURCES laytrop_host.F90
+        LIBS ifsrrtm.${PREC} ecrad_base.${PREC} ecrad_ifsaux.${PREC} ecrad_utilities.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_laytrop_host PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/laytrop-host-module" )
+    ecbuild_add_test(
         TARGET ecrad_${PREC}_gpu_host_gas_optics
         SOURCES gpu_host_gas_optics.F90
         ARGS "${PROJECT_SOURCE_DIR}/data"
@@ -442,9 +449,20 @@ if( HAVE_CPU_RRTMG_COEXISTENCE )
                         host_driver_text "${host_driver_text}" )
         string( REPLACE "  integer :: jrepeat" "  integer :: gpu_host_jgas\n  integer :: jrepeat"
                         host_driver_text "${host_driver_text}" )
+        string( REPLACE "call setup_radiation_scheme(yradiation, .true., file_name=file_name)"
+                        "call setup_radiation_scheme(yradiation, .true., file_name=file_name, lacc=.false.)"
+                        host_driver_text "${host_driver_text}" )
+        string( REPLACE "  use radiation_constants,"
+                        "  use radiation_scheme_dispatch_mod, only : radiation_scheme_gpu_lacc\n  use radiation_constants,"
+                        host_driver_text "${host_driver_text}" )
+        string( REPLACE "#include \"radiation_scheme.intfb.h\"" ""
+                        host_driver_text "${host_driver_text}" )
+        string( REPLACE "call radiation_scheme(yradiation,"
+                        "call radiation_scheme_gpu_lacc(.false., yradiation,"
+                        host_driver_text "${host_driver_text}" )
         set( host_driver "${CMAKE_CURRENT_BINARY_DIR}/gpu_host_only_driver.F90" )
         file( GENERATE OUTPUT "${host_driver}" CONTENT
-              "#define radiation_setup radiation_setup_gpu_host\n#define RADIATION_SETUP RADIATION_SETUP_GPU_HOST\n#define radiation_scheme radiation_scheme_gpu_host\n#define RADIATION_SCHEME RADIATION_SCHEME_GPU_HOST\n${host_driver_text}" )
+              "${host_driver_text}" )
         set( host_only_test_dir "${CMAKE_CURRENT_BINARY_DIR}/gpu-host-only-test" )
         file( MAKE_DIRECTORY "${host_only_test_dir}" )
         file( CREATE_LINK "${PROJECT_SOURCE_DIR}/data" "${host_only_test_dir}/data" SYMBOLIC )

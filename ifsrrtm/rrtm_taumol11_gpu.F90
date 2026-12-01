@@ -2,7 +2,7 @@
 SUBROUTINE RRTM_TAUMOL11 (KIDIA,KFDIA,KLEV,taug,&
  & P_TAUAERL,fac00,fac01,fac10,fac11,forfac,forfrac,indfor,jp,jt,jt1,&
  & colh2o,colo2,laytrop,selffac,selffrac,indself,fracs,minorfrac, &
- & indminor,scaleminor,laytrop_min,laytrop_max)
+ & indminor,scaleminor,laytrop_min,laytrop_max,lacc)
 
 !     BAND 11:  1480-1800 cm-1 (low - H2O; high - H2O)
 
@@ -59,6 +59,7 @@ REAL(KIND=JPRB)   ,INTENT(IN)   :: minorfrac(KIDIA:KFDIA,KLEV)
 INTEGER(KIND=JPIM),INTENT(IN)   :: indminor(KIDIA:KFDIA,KLEV)
 REAL(KIND=JPRB)   ,INTENT(IN)   :: scaleminor(KIDIA:KFDIA,KLEV)
 INTEGER(KIND=JPIM), OPTIONAL, INTENT(INOUT) :: laytrop_min, laytrop_max
+LOGICAL, OPTIONAL, INTENT(IN) :: lacc
 ! ---------------------------------------------------------------------------
 
 INTEGER(KIND=JPIM) :: ind0,ind1
@@ -70,23 +71,26 @@ REAL(KIND=JPRB) :: taufor,tauself,scaleO2, tauO2
     integer(KIND=JPIM) :: ixc(KLEV), ixlow(KFDIA,KLEV), ixhigh(KFDIA,KLEV)
     INTEGER(KIND=JPIM) :: ich, icl, ixc0, ixp, jc, jl
 INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
+LOGICAL :: llacc
 
 #include "rrtm_utils.intfb.h"
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
     if (present(laytrop_min) .AND. present(laytrop_max)) then
        llaytrop_min = laytrop_min
        llaytrop_max = laytrop_max
     else
-       CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, LAYTROP, llaytrop_min, llaytrop_max)
+        CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, LAYTROP, llaytrop_min, llaytrop_max, lacc=llacc)
     endif
 
     !$ACC DATA PRESENT(taug, P_TAUAERL, fac00, fac01, fac10, fac11, jp, jt, jt1, &
     !$ACC             colh2o, colo2, laytrop, selffac, selffrac, indself, fracs, &
-    !$ACC             indfor, forfac, forfrac, minorfrac, indminor, scaleminor)
+    !$ACC             indfor, forfac, forfrac, minorfrac, indminor, scaleminor) IF(llacc)
 #ifndef __NVCOMPILER
     !$OMP TARGET DATA MAP(PRESENT, ALLOC: taug, P_TAUAERL, fac00, fac01, fac10, fac11, jp, jt, jt1, &
     !$OMP             colh2o, colo2, laytrop, selffac, selffrac, indself, fracs, &
-    !$OMP             indfor, forfac, forfrac, minorfrac, indminor, scaleminor)
+    !$OMP             indfor, forfac, forfrac, minorfrac, indminor, scaleminor) IF(llacc)
 #endif
 
 #if !defined(_OPENACC) && !defined(OMPGPU)
@@ -120,9 +124,12 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
 !     is interpolated (in temperature) separately.
 
       ! Lower atmosphere loop
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, indm, taufor, tauself, tauo2)
-      !$ACC WAIT
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      if (llacc) then
+        !$ACC WAIT
+      end if
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) &
+      !$OMP PRIVATE(ind0, ind1, inds, indf, indm, taufor, tauself, tauo2)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, indm)
       do lay = 1, llaytrop_min
         do jl = KIDIA, KFDIA
@@ -158,8 +165,9 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
       ! Upper atmosphere loop
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, indf, indm, scaleo2, taufor, tauo2)
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) &
+      !$OMP PRIVATE(ind0, ind1, indf, indm, scaleo2, taufor, tauo2)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1, indf, indm, scaleo2)
       do lay = llaytrop_max+1, KLEV
         do jl = KIDIA, KFDIA
@@ -194,8 +202,9 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
       IF (llaytrop_max /= llaytrop_min) THEN
         ! Mixed loop
         ! Lower atmosphere part
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, indm, scaleo2, tauself, taufor, tauo2)
-        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) &
+        !$OMP PRIVATE(ind0, ind1, inds, indf, indm, scaleo2, tauself, taufor, tauo2)
+        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, indm, scaleo2)
         do lay = llaytrop_min+1, llaytrop_max
 #if defined(_OPENACC) || defined(OMPGPU)

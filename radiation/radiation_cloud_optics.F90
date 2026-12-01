@@ -218,7 +218,7 @@ contains
   subroutine cloud_optics(nlev,istartcol,iendcol, &
        &  config, thermodynamics, cloud, &
        &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
-       &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
+       &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud, lacc)
 
     use parkind1, only           : jprb
     use yomhook,  only           : lhook, dr_hook, jphook
@@ -250,6 +250,7 @@ contains
     type(config_type), intent(in), target :: config
     type(thermodynamics_type),intent(in)  :: thermodynamics
     type(cloud_type),   intent(in)        :: cloud
+    logical, optional, intent(in)         :: lacc
 
     ! Layer optical depth, single scattering albedo and g factor of
     ! clouds in each longwave band, where the latter two
@@ -300,10 +301,14 @@ contains
     integer    :: nband_sw, nband_lw, nband_lw_if_scattering, i_liq_model
     logical    :: is_homogeneous, do_lw_cloud_scattering
     logical    :: do_fu_lw_ice_optics_bug, do_sw_delta_scaling_with_gases
+    logical    :: llacc
 
     real(jphook) :: hook_handle
 
     if (lhook) call dr_hook('radiation_cloud_optics:cloud_optics',0,hook_handle)
+
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
     nband_sw               = config%n_bands_sw
     nband_lw               = config%n_bands_lw
@@ -322,8 +327,8 @@ contains
 
 #if defined(OMPGPU) || defined(_OPENACC)
       ! Array-wise assignment
-      !$acc parallel loop gang vector collapse(3) default(present) async(1)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(llacc)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
       do jcol=istartcol, iendcol
         do jlev=1, nlev
           do jb=1, nband_sw
@@ -335,8 +340,8 @@ contains
       end do
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$acc parallel loop gang vector collapse(3) default(present) async(1)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(llacc)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
       do jcol=istartcol, iendcol
         do jlev=1, nlev
           do jb=1, nband_lw
@@ -346,8 +351,8 @@ contains
       end do
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$acc parallel loop gang vector collapse(3) default(present) async(1)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(llacc)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
       do jcol=istartcol, iendcol
         do jlev=1, nlev
           do jb=1, nband_lw_if_scattering
@@ -361,11 +366,11 @@ contains
       !
       ! LONGWAVE
       !
-      !$acc parallel loop gang vector collapse(3) default(present) async(1) &
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(llacc) &
       !$acc& present(ssa_lw_cloud,g_lw_cloud) &
       !$acc& private(factor,lwp_in_cloud,iwp_in_cloud,od_lw_liq,scat_od_lw_liq, &
       !$acc& g_lw_liq,od_lw_ice,scat_od_lw_ice,g_lw_ice)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
       do jlev = 1,nlev
          do jcol = istartcol,iendcol
             do jb = 1, nband_lw
@@ -456,10 +461,10 @@ contains
       !
       ! SHORTWAVE
       !
-      !$acc parallel loop gang vector collapse(3) default(present) async(1) &
+      !$acc parallel loop gang vector collapse(3) default(present) async(1) if(llacc) &
       !$acc& private(factor,lwp_in_cloud,iwp_in_cloud,od_sw_liq,scat_od_sw_liq, &
       !$acc& g_sw_liq,od_sw_ice,scat_od_sw_ice,g_sw_ice)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
       do jlev = 1,nlev
          do jcol = istartcol,iendcol
             do jb = 1, nband_sw

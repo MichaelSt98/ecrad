@@ -4,7 +4,7 @@ SUBROUTINE RRTM_PREPARE_GASES &
  &  PTH  , PT  , &
  &  PQ   , PCO2 , PCH4, PN2O  , PNO2, PC11, PC12, PC22, PCL4, POZN, &
  &  PCOLDRY, PWBRODL, PWKL, PWX , &
- &  PAVEL  , PTAVEL , PZ  , PTZ , KREFLECT)  
+ &  PAVEL  , PTAVEL , PZ  , PTZ , KREFLECT, LACC)
 
 !----compiled for Cray with -h nopattern----
 
@@ -56,6 +56,8 @@ REAL(KIND=JPRB)   ,INTENT(OUT)   :: PTAVEL(KIDIA:KFDIA,KLEV)
 REAL(KIND=JPRB)   ,INTENT(OUT)   :: PZ(KIDIA:KFDIA,0:KLEV) 
 REAL(KIND=JPRB)   ,INTENT(OUT)   :: PTZ(KIDIA:KFDIA,0:KLEV) 
 INTEGER(KIND=JPIM),INTENT(OUT)   :: KREFLECT(KIDIA:KFDIA) 
+! Accepted for interface compatibility; the native CPU routine never offloads.
+LOGICAL, OPTIONAL, INTENT(IN) :: LACC
 
 !      real rch4                       ! CH4 mass mixing ratio
 !      real rn2o                       ! N2O mass mixing ratio

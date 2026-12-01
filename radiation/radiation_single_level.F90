@@ -250,7 +250,7 @@ contains
   !---------------------------------------------------------------------
   ! Extract the shortwave and longwave surface albedos in each g-point
   subroutine get_albedos(this, istartcol, iendcol, config, &
-       &                 sw_albedo_direct, sw_albedo_diffuse, lw_albedo)
+       &                 sw_albedo_direct, sw_albedo_diffuse, lw_albedo, lacc)
 
     use radiation_config, only : config_type
     use radiation_io,     only : nulerr, radiation_abort
@@ -259,6 +259,7 @@ contains
     class(single_level_type),  intent(in) :: this
     type(config_type),        intent(in) :: config
     integer,                  intent(in) :: istartcol, iendcol
+    logical, optional,        intent(in) :: lacc
 
     ! The longwave albedo of the surface in each longwave g-point;
     ! note that these are weighted averages of the values from
@@ -281,12 +282,17 @@ contains
 
     ! Loop indices for ecRad bands and albedo bands
     integer :: jband, jalbedoband, jg, jcol
+    logical :: llacc
 
     real(jphook) :: hook_handle
 
     select type (this)
     type is (single_level_type)
     if (lhook) call dr_hook('radiation_single_level:get_albedos',0,hook_handle)
+
+    ! Existing callers in accelerator builds retain device execution.
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
     ! Accelerator weighted mappings accumulate in scalars. The band arrays
     ! below are used only by the native CPU path and need no device mapping.
@@ -318,18 +324,18 @@ contains
         call get_albedo_bands_omp(istartcol, iendcol, config%n_g_sw, &
              &  config%n_bands_sw, nalbedoband, size(this%sw_albedo,1), &
              &  config%sw_albedo_weights, config%i_band_from_reordered_g_sw, &
-             &  this%sw_albedo, sw_albedo_diffuse)
+             &  this%sw_albedo, sw_albedo_diffuse, llacc)
 
         if (associated(this%sw_albedo_direct)) then
           call get_albedo_bands_omp(istartcol, iendcol, config%n_g_sw, &
                &  config%n_bands_sw, nalbedoband, size(this%sw_albedo_direct,1), &
                &  config%sw_albedo_weights, config%i_band_from_reordered_g_sw, &
-               &  this%sw_albedo_direct, sw_albedo_direct)
+               &  this%sw_albedo_direct, sw_albedo_direct, llacc)
         else
 #if defined(OMPGPU)
-          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
 #endif
-          !$acc parallel loop gang vector collapse(2) default(present) async(1)
+          !$acc parallel loop gang vector collapse(2) default(present) async(1) if(llacc)
           do jcol = istartcol,iendcol
             do jg = 1,config%n_g_sw
               sw_albedo_direct(jg,jcol) = sw_albedo_diffuse(jg,jcol)
@@ -504,9 +510,9 @@ contains
         end if
 #if defined(_OPENACC) || defined(OMPGPU)
 #if defined(OMPGPU)
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
 #endif
-        !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
+        !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(llacc)
         do jcol = istartcol,iendcol
           do jg = 1,config%n_g_sw
             sw_albedo_diffuse(jg,jcol) = this%sw_albedo(jcol, &
@@ -519,9 +525,9 @@ contains
 #endif
         if (associated(this%sw_albedo_direct)) then
 #if defined(OMPGPU)
-          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
 #endif
-          !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
+          !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(llacc)
           do jcol = istartcol,iendcol
             do jg = 1,config%n_g_sw
               sw_albedo_direct(jg,jcol) = this%sw_albedo_direct(jcol, &
@@ -534,9 +540,9 @@ contains
 #endif
         else
 #if defined(OMPGPU)
-          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
 #endif
-          !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
+          !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) IF(llacc)
           do jcol = istartcol,iendcol
             do jg = 1,config%n_g_sw
               sw_albedo_direct(jg,jcol) = sw_albedo_diffuse(jg,jcol)
@@ -581,7 +587,7 @@ contains
         call get_lw_albedo_bands_gpu(istartcol, iendcol, config%n_g_lw, &
              & config%n_bands_lw, nalbedoband, size(this%lw_emissivity,1), &
              & config%lw_emiss_weights, config%i_band_from_reordered_g_lw, &
-             & this%lw_emissivity, lw_albedo)
+             & this%lw_emissivity, lw_albedo, llacc)
 #else
         do jband = 1,config%n_bands_lw
           do jcol = istartcol,iendcol
@@ -618,10 +624,10 @@ contains
         call get_lw_albedo_omp(istartcol, iendcol, config%n_g_lw, &
              &  config%n_bands_lw, size(this%lw_emissivity,1), &
              &  size(this%lw_emissivity,2), config%i_emiss_from_band_lw, &
-             &  config%i_band_from_reordered_g_lw, this%lw_emissivity, lw_albedo)
+             &  config%i_band_from_reordered_g_lw, this%lw_emissivity, lw_albedo, llacc)
 #else
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
-        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
+        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR COLLAPSE(2)
         do jcol = istartcol,iendcol
           do jg = 1,config%n_g_lw
@@ -635,7 +641,9 @@ contains
       end if
     end if
 
-    !$ACC WAIT
+    if (llacc) then
+      !$ACC WAIT
+    end if
 
     if (lhook) call dr_hook('radiation_single_level:get_albedos',1,hook_handle)
     class default
@@ -649,20 +657,25 @@ contains
   ! inputs and albedo output live. Retain the CPU's emissivity-band sum order
   ! and form (1-emissivity) before weighting, rather than subtracting a sum.
   subroutine get_lw_albedo_bands_gpu(istartcol, iendcol, ng, nband, nemiss, ncol, &
-       & weights, i_band_from_g, emissivity, albedo_out)
+       & weights, i_band_from_g, emissivity, albedo_out, lacc)
     use parkind1, only : jpim
     integer(jpim), intent(in) :: istartcol, iendcol, ng, nband, nemiss, ncol
     real(jprb), intent(in) :: weights(nemiss,nband)
     integer(jpim), intent(in) :: i_band_from_g(ng)
     real(jprb), intent(in) :: emissivity(ncol,nemiss)
     real(jprb), intent(out) :: albedo_out(ng,istartcol:iendcol)
+    logical, optional, intent(in) :: lacc
     integer(jpim) :: jcol, jg, jband, jemiss
     real(jprb) :: albedo
+    logical :: llacc
+
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
 #if defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jband,jemiss,albedo)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jband,jemiss,albedo) IF(llacc)
 #endif
-    !$acc parallel loop gang vector collapse(2) default(present) async(1) &
+    !$acc parallel loop gang vector collapse(2) default(present) async(1) if(llacc) &
     !$acc& private(jband,jemiss,albedo)
     do jcol = istartcol, iendcol
       do jg = 1, ng
@@ -691,7 +704,7 @@ contains
   ! solver_mcica_omp_sw_impl for the same pattern.
   ! ACC shares this OMP helper, retaining its original zero-weight skip.
   subroutine get_albedo_bands_omp(istartcol, iendcol, ng, nband, nalbedoband, ncol, &
-       &  albedo_weights, i_band_from_reordered_g, albedo_in, albedo_out)
+       &  albedo_weights, i_band_from_reordered_g, albedo_in, albedo_out, lacc)
 
     use parkind1, only : jprb
 
@@ -702,13 +715,18 @@ contains
     integer,    intent(in)    :: i_band_from_reordered_g(ng)
     real(jprb), intent(in)    :: albedo_in(ncol, nalbedoband)
     real(jprb), intent(out)   :: albedo_out(ng, istartcol:iendcol)
+    logical, optional, intent(in) :: lacc
 
     integer :: jband, jalbedoband, jg, jcol
     real(jprb) :: albedo
+    logical :: llacc
+
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
 #if defined(__amdflang__)
     !$OMP TARGET DATA MAP(PRESENT, ALLOC: albedo_weights, i_band_from_reordered_g, &
-    !$OMP             albedo_in, albedo_out)
+    !$OMP             albedo_in, albedo_out) IF(llacc)
 #endif
 
     ! The band-averaged albedo is accumulated in a scalar rather than in a
@@ -719,9 +737,9 @@ contains
     ! extra work is repeating a sum of nalbedoband terms per g-point rather
     ! than per band.
 #if defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jband, jalbedoband, albedo)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jband, jalbedoband, albedo) IF(llacc)
 #endif
-    !$acc parallel loop gang vector collapse(2) default(present) async(1) &
+    !$acc parallel loop gang vector collapse(2) default(present) async(1) if(llacc) &
     !$acc& private(jband,jalbedoband,albedo)
     do jcol = istartcol,iendcol
       do jg = 1,ng
@@ -755,7 +773,7 @@ contains
   ! Longwave albedo from emissivity via the nearest spectral band, on the
   ! device. Explicit-shape dummies for the same reason as above.
   subroutine get_lw_albedo_omp(istartcol, iendcol, ng, nband, ncol, nemiss, &
-       &  i_emiss_from_band, i_band_from_reordered_g, lw_emissivity, lw_albedo)
+       &  i_emiss_from_band, i_band_from_reordered_g, lw_emissivity, lw_albedo, lacc)
 
     use parkind1, only : jprb
 
@@ -766,15 +784,20 @@ contains
     integer,    intent(in)  :: i_band_from_reordered_g(ng)
     real(jprb), intent(in)  :: lw_emissivity(ncol, nemiss)
     real(jprb), intent(out) :: lw_albedo(ng, istartcol:iendcol)
+    logical, optional, intent(in) :: lacc
 
     integer :: jg, jcol
+    logical :: llacc
+
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
 #if defined(__amdflang__)
     !$OMP TARGET DATA MAP(PRESENT, ALLOC: i_emiss_from_band, &
-    !$OMP             i_band_from_reordered_g, lw_emissivity, lw_albedo)
+    !$OMP             i_band_from_reordered_g, lw_emissivity, lw_albedo) IF(llacc)
 #endif
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
     do jcol = istartcol,iendcol
       do jg = 1,ng
         lw_albedo(jg,jcol) = 1.0_jprb - lw_emissivity(jcol, &

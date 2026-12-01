@@ -6,7 +6,6 @@ program cpu_surface_mapping
   use radiation_single_level, only : single_level_type
 #if defined(OMPGPU) || defined(ACCGPU)
   use radiation_single_level_cpu, only : get_albedos_cpu
-  use radiation_single_level_gpu_host, only : get_albedos_gpu_host
 #endif
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   implicit none
@@ -73,9 +72,9 @@ program cpu_surface_mapping
 #if defined(OMPGPU) || defined(ACCGPU)
     gpu_lw = -1.0_jprb
     if (mode == 6) then
-      call get_albedos_gpu_host(surface,first,last,config,gpu_direct,gpu_diffuse)
+      call surface%get_albedos(first,last,config,gpu_direct,gpu_diffuse,lacc=.false.)
     else
-      call get_albedos_gpu_host(surface,first,last,config,gpu_direct,gpu_diffuse,gpu_lw)
+      call surface%get_albedos(first,last,config,gpu_direct,gpu_diffuse,gpu_lw,lacc=.false.)
     end if
     if (any(abs(gpu_direct-direct) > 16.0_jprb*epsilon(1.0_jprb)) .or. &
          & any(abs(gpu_diffuse-diffuse) > 16.0_jprb*epsilon(1.0_jprb)) .or. &

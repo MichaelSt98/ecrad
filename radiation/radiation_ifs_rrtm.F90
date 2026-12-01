@@ -31,7 +31,7 @@ contains
 
   !---------------------------------------------------------------------
   ! Setup the IFS implementation of RRTM-G gas absorption model
-  subroutine setup_gas_optics(config, directory)
+  subroutine setup_gas_optics(config, directory, lacc)
 
     use yoerrtm,   only : jpglw
     use yoesrtm,   only : jpgsw
@@ -45,6 +45,8 @@ contains
 
     type(config_type), intent(inout), target :: config
     character(len=*), intent(in)     :: directory
+    ! Interface compatibility with the accelerator adapter; native CPU never offloads.
+    logical, optional, intent(in) :: lacc
 
     integer :: irep ! For implied do
 
@@ -89,13 +91,13 @@ contains
     if (config%do_setup_ifsrrtm) then
       !call SURDI
       call SURRTAB
-      call SURRTPK
-      call SURRTRF
+      call SURRTPK(lacc=.false.)
+      call SURRTRF(lacc=.false.)
       if (do_lw) then
-        call RRTM_INIT_140GP(directory)
+        call RRTM_INIT_140GP(directory, lacc=.false.)
       end if
       if (do_sw) then
-        call SRTM_INIT(directory)
+        call SRTM_INIT(directory, lacc=.false.)
       end if
     end if
 
@@ -217,7 +219,7 @@ contains
   subroutine gas_optics(ncol,nlev,istartcol,iendcol, &
        &  config, single_level, thermodynamics, gas, &
        &  od_lw, od_sw, ssa_sw, lw_albedo, planck_hl, lw_emission, &
-       &  incoming_sw)
+       &  incoming_sw, lacc)
 
     use parkind1,                 only : jprb, jpim
 
@@ -264,6 +266,7 @@ contains
     ! g-points
     real(jprb), dimension(config%n_g_sw,istartcol:iendcol), &
          &   intent(out), optional :: incoming_sw
+    logical, optional, intent(in) :: lacc
 
     real(jprb) :: incoming_sw_scale(istartcol:iendcol)
 

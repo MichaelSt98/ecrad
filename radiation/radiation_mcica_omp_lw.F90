@@ -77,7 +77,7 @@ contains
        &  config, single_level, cloud, &
        &  od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, &
        &  emission, albedo, &
-       &  flux)
+       &  flux, lacc)
 
     use parkind1, only           : jprb
     use yomhook,  only           : lhook, dr_hook, jphook
@@ -132,6 +132,7 @@ contains
 
     ! Output
     type(flux_type), intent(inout):: flux
+    logical, optional, intent(in) :: lacc
 
     real(jphook) :: hook_handle
 
@@ -158,7 +159,7 @@ contains
            & cloud%fraction, cloud%fractional_std, cloud%overlap_param, &
            & od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, emission, albedo, &
            & flux%cloud_cover_lw, flux%lw_dn_surf_clear_g, flux%lw_dn_surf_g, &
-           & flux%lw_up_clear, flux%lw_dn_clear, flux%lw_up, flux%lw_dn, flux%lw_derivatives)
+           & flux%lw_up_clear, flux%lw_dn_clear, flux%lw_up, flux%lw_dn, flux%lw_derivatives, lacc=lacc)
     else
       call solver_mcica_omp_lw_impl(nlev, size(cloud%fraction,1), istartcol, iendcol, config%n_g_lw, &
            & config%pdf_sampler%ncdf, config%pdf_sampler%nfsd, &
@@ -171,7 +172,7 @@ contains
            & cloud%fraction, cloud%fractional_std, cloud%overlap_param, &
            & od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, emission, albedo, &
            & flux%cloud_cover_lw, flux%lw_dn_surf_clear_g, flux%lw_dn_surf_g, &
-           & flux%lw_up_clear, flux%lw_dn_clear, flux%lw_up, flux%lw_dn)
+           & flux%lw_up_clear, flux%lw_dn_clear, flux%lw_up, flux%lw_dn, lacc=lacc)
     end if
 
 #ifdef HAVE_ROCTX
@@ -193,7 +194,7 @@ contains
        & i_band_from_reordered_g_lw, pdf_val, iseed, cloud_fraction, cloud_fractional_std, &
        & cloud_overlap_param, od, ssa, g, od_cloud, ssa_cloud, g_cloud, planck_hl, &
        & emission, albedo, cloud_cover_lw, lw_dn_surf_clear_g, lw_dn_surf_g, &
-       & lw_up_clear, lw_dn_clear, lw_up, lw_dn, lw_derivatives)
+       & lw_up_clear, lw_dn_clear, lw_up, lw_dn, lw_derivatives, lacc)
 
     use parkind1, only           : jprb
     use radiation_two_stream, only     : calc_ref_trans_lw_single_level_omp, &
@@ -238,6 +239,7 @@ contains
     real(jprb), intent(inout) :: lw_up(ncol,nlev+1)
     real(jprb), intent(inout) :: lw_dn(ncol,nlev+1)
     real(jprb), intent(inout), optional :: lw_derivatives(ncol,nlev+1)
+    logical, optional, intent(in) :: lacc
 
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     ! Local variables : Mapped into Global Memory
@@ -315,6 +317,7 @@ contains
 
     ! Loop indices for level, column and g point
     integer :: jlev, jcol, jg
+    logical :: llacc
 #ifdef __NVCOMPILER
     ! nvfortran launches these kernels one team per SM (grid=148 on B200)
     ! whatever THREAD_LIMIT asks for, which leaves the GPU ~6% occupied. Sizing
@@ -328,6 +331,9 @@ contains
     !real(jprb)  totalMem
     integer :: file_idx, fidx1, fidx2, fidx3
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
+
     !totalMem = 6*ng * nlev
     !totalMem = totalMem+5*(ng)*(nlev+1) !flux_up,dn,up_clear,dn_clear,source
     !totalmem = totalMem*(iendcol-istartcol)*SIZEOF((real(jprb)))/1.e9
@@ -337,12 +343,12 @@ contains
     nteams = ((iendcol-istartcol+1)*ng + 127) / 128
 #endif
 
-    !$OMP TARGET ENTER DATA MAP(ALLOC: flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
+    !$OMP TARGET ENTER DATA IF(llacc) MAP(ALLOC: flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
     !$OMP             is_clear_sky_layer, &
     !$OMP             sample_val, frac, frac_std, overlap_param, cum_cloud_cover, &
     !$OMP             pair_cloud_cover, cum_product, ibegin, iend)
 #if defined(__amdflang__)
-    !$OMP TARGET DATA MAP(PRESENT, ALLOC: i_band_from_reordered_g_lw, pdf_val, iseed, &
+    !$OMP TARGET DATA IF(llacc) MAP(PRESENT, ALLOC: i_band_from_reordered_g_lw, pdf_val, iseed, &
     !$OMP             cloud_fraction, cloud_fractional_std, cloud_overlap_param, od, ssa, g, &
     !$OMP             od_cloud, ssa_cloud, g_cloud, planck_hl, emission, albedo, cloud_cover_lw, &
     !$OMP             lw_dn_surf_clear_g, lw_dn_surf_g, lw_up_clear, lw_dn_clear, lw_up, lw_dn)
@@ -352,10 +358,10 @@ contains
     ! These allocations need to moved into a TEAMS PRIVATE clause, I think.
     !
 
-    !$OMP TARGET ENTER DATA MAP(ALLOC: trans_clear, od_scaling, &
+    !$OMP TARGET ENTER DATA IF(llacc) MAP(ALLOC: trans_clear, od_scaling, &
     !$OMP   reflectance, transmittance, source_up, source_dn, tmp_work_source)
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
     do jlev = 1,nfsd
       do jcol = 1,ncdf
         sample_val(jcol,jlev) = pdf_val(jcol,jlev)
@@ -363,7 +369,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
     do jcol = istartcol,iendcol
       do jlev = 1, nlev
         frac(jlev, jcol) = cloud_fraction(jcol,jlev)
@@ -373,7 +379,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
     do jcol = istartcol,iendcol
       do jlev = 1, nlev-1
         overlap_param(jlev, jcol) = cloud_overlap_param(jcol,jlev)
@@ -381,7 +387,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(overlap_alpha)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(overlap_alpha) IF(llacc)
     do jcol = istartcol,iendcol
       !---------------------------------------------------------------------
       ! manual inline from cum_cloud_cover_exp_ran >>>>>>>>>>>>>>>>>>>>>>>>
@@ -404,7 +410,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(llacc)
     do jcol = istartcol,iendcol
       cum_cloud_cover(1, jcol) = frac(1,jcol)
       cum_product(jcol) = 1.0_jprb - frac(1,jcol)
@@ -424,7 +430,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(llacc)
     do jcol = istartcol,iendcol
       if (cloud_cover_lw(jcol) >= cloud_fraction_threshold) then
         ! Cloud is present: need to calculate od_scaling
@@ -446,7 +452,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
     do jcol = istartcol,iendcol
       do jlev = 1, nlev+1
          do jg = 1, ng
@@ -477,9 +483,9 @@ contains
          &  iseed, 997, cloud_fraction_threshold, frac, overlap_param, &
          &  cloud_inhom_decorr_scaling, frac_std, ncdf, nfsd, fsd1, &
          &  inv_fsd_interval, sample_val, od_scaling, cloud_cover_lw, &
-         &  ibegin, iend, cum_cloud_cover, pair_cloud_cover, 256)
+         &  ibegin, iend, cum_cloud_cover, pair_cloud_cover, 256, lacc=llacc)
 #else
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) PRIVATE(jcol, jg) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
     !$OMP& THREAD_LIMIT(256)
     do jcol = istartcol,iendcol
        do jg = 1, ng
@@ -502,7 +508,7 @@ contains
     ! Split the former combined kernel so the always-on clear-sky path is not
     ! compiled together with cloudy two-stream/adding (high VGPR/scratch).
     ! Revert: restore radiation_mcica_omp_lw.F90.pre_split_l435
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg) &
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) PRIVATE(jcol, jg) &
 #ifdef __NVCOMPILER
     !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
     !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
@@ -530,7 +536,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(od_cloud_new, od_total, ssa_total, g_total, scat_od, &
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) PRIVATE(od_cloud_new, od_total, ssa_total, g_total, scat_od, &
 #ifdef __NVCOMPILER
     !$OMP& jcol, jg, jlev, i_cloud_top) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
     !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
@@ -661,7 +667,7 @@ contains
     ! Revert: restore radiation_mcica_omp_lw.F90.pre_deriv_twopass
     !
     if (do_lw_derivatives) then
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jcol, jg, sum_up, sum_up_clr) &
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(llacc) PRIVATE(jcol, jg, sum_up, sum_up_clr) &
 #ifdef __NVCOMPILER
       !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(128)
 #else
@@ -684,7 +690,7 @@ contains
       end do
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg, jlev, sum_up) &
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) PRIVATE(jcol, jg, jlev, sum_up) &
 #ifdef __NVCOMPILER
       !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
       !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
@@ -710,7 +716,7 @@ contains
       end do
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jlev, jg, sum_up) &
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) PRIVATE(jcol, jlev, jg, sum_up) &
 #ifdef __NVCOMPILER
       !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(128)
 #else
@@ -731,7 +737,7 @@ contains
       end do
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jcol, jg, sum_up_clr) &
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(llacc) PRIVATE(jcol, jg, sum_up_clr) &
 #ifdef __NVCOMPILER
       !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(128)
 #else
@@ -749,7 +755,7 @@ contains
       end do
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg, jlev, sum_up) &
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) PRIVATE(jcol, jg, jlev, sum_up) &
 #ifdef __NVCOMPILER
       !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
       !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
@@ -770,7 +776,7 @@ contains
       end do
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jlev, jg, sum_up, weight) &
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) PRIVATE(jcol, jlev, jg, sum_up, weight) &
 #ifdef __NVCOMPILER
       !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(128)
 #else
@@ -794,7 +800,7 @@ contains
     endif
 
     ! Loop through columns
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) &
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc) &
 #ifdef __NVCOMPILER
     !$OMP& PRIVATE(total_cloud_cover, sum_up, sum_dn, sum_up_clr, sum_dn_clr) THREAD_LIMIT(128)
 #else
@@ -835,10 +841,10 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET EXIT DATA MAP(DELETE: trans_clear, od_scaling, &
+    !$OMP TARGET EXIT DATA IF(llacc) MAP(DELETE: trans_clear, od_scaling, &
     !$OMP   reflectance, transmittance, source_up, source_dn, tmp_work_source)
 
-    !$OMP TARGET EXIT DATA MAP(DELETE: flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
+    !$OMP TARGET EXIT DATA IF(llacc) MAP(DELETE: flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
     !$OMP             is_clear_sky_layer, &
     !$OMP             sample_val, frac, frac_std, overlap_param, cum_cloud_cover, &
     !$OMP             pair_cloud_cover, cum_product, ibegin, iend)

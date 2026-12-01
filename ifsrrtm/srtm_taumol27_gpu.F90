@@ -5,7 +5,7 @@ SUBROUTINE SRTM_TAUMOL27 &
  & P_COLMOL  , P_COLO3,&
  & K_LAYTROP,&
  & P_SFLUXZEN, P_TAUG   , P_TAUR    , PRMU0,   &
- & laytrop_min, laytrop_max)
+ & laytrop_min, laytrop_max, lacc)
 
 !     Written by Eli J. Mlawer, Atmospheric & Environmental Research.
 
@@ -46,6 +46,7 @@ REAL(KIND=JPRB)   ,INTENT(INOUT) :: P_TAUG(KIDIA:KFDIA,KLEV,JPG)
 REAL(KIND=JPRB)   ,INTENT(INOUT) :: P_TAUR(KIDIA:KFDIA,KLEV,JPG)
 REAL(KIND=JPRB)   ,INTENT(IN)    :: PRMU0(KIDIA:KFDIA)
 INTEGER(KIND=JPIM), OPTIONAL, INTENT(INOUT) :: laytrop_min, laytrop_max
+LOGICAL, OPTIONAL, INTENT(IN) :: lacc
 !- from INTFAC
 !- from INTIND
 !- from PRECISE
@@ -55,30 +56,33 @@ INTEGER(KIND=JPIM) :: IG, IND0, IND1, I_LAY, I_LAYSOLFR(KIDIA:KFDIA), I_NLAYERS,
 REAL(KIND=JPRB) ::  &
  & Z_TAURAY
 INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
+LOGICAL :: llacc
 
 #include "rrtm_utils.intfb.h"
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
     if (present(laytrop_min) .AND. present(laytrop_max)) then
        llaytrop_min = laytrop_min
        llaytrop_max = laytrop_max
     else
-       CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, K_LAYTROP, llaytrop_min, llaytrop_max)
+       CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, K_LAYTROP, llaytrop_min, llaytrop_max, lacc=llacc)
     endif
 
     !$ACC DATA CREATE(i_laysolfr) &
     !$ACC   PRESENT(P_FAC00, P_FAC01, P_FAC10, P_FAC11, K_JP, K_JT, K_JT1, &
     !$ACC           P_COLMOL, P_COLO3, K_LAYTROP, P_SFLUXZEN, P_TAUG, P_TAUR, &
-    !$ACC           PRMU0)
-    !$OMP TARGET ENTER DATA MAP(ALLOC: i_laysolfr)
+    !$ACC           PRMU0) IF(llacc)
+    !$OMP TARGET ENTER DATA MAP(ALLOC: i_laysolfr) IF(llacc)
 #ifndef __NVCOMPILER
     !$OMP TARGET DATA MAP(PRESENT, ALLOC: P_FAC00, P_FAC01, P_FAC10, P_FAC11, K_JP, K_JT, K_JT1, &
     !$OMP           P_COLMOL, P_COLO3, K_LAYTROP, P_SFLUXZEN, P_TAUG, P_TAUR, &
-    !$OMP           PRMU0)
+    !$OMP           PRMU0) IF(llacc)
 #endif
 
     i_nlayers = klev
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
-    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(llacc)
+    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
     !$ACC LOOP GANG(STATIC:1) VECTOR
     DO iplon = KIDIA,KFDIA
       i_laysolfr(iplon) = i_nlayers
@@ -86,9 +90,11 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
     !$ACC END PARALLEL
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, z_tauray)
-    !$ACC WAIT
-    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+    if (llacc) then
+      !$ACC WAIT
+    end if
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, z_tauray) IF(llacc)
+    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
     !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1)
     DO i_lay = 1, llaytrop_min
        DO iplon = KIDIA, KFDIA
@@ -110,8 +116,8 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
     !$ACC END PARALLEL
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, z_tauray)
-    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, z_tauray) IF(llacc)
+    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
     !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1)
     DO i_lay = llaytrop_min+1, llaytrop_max
        DO iplon = KIDIA, KFDIA
@@ -153,8 +159,8 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
     !$ACC END PARALLEL
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, z_tauray)
-    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, z_tauray) IF(llacc)
+    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
     !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1)
     DO i_lay = llaytrop_max+1, i_nlayers
        DO iplon = KIDIA, KFDIA
@@ -180,10 +186,12 @@ INTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max
     !$ACC END PARALLEL
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$ACC WAIT
+    if (llacc) then
+      !$ACC WAIT
+    end if
     !$ACC END DATA
 
-    !$OMP TARGET EXIT DATA MAP(DELETE: i_laysolfr)
+    !$OMP TARGET EXIT DATA MAP(DELETE: i_laysolfr) IF(llacc)
 #ifndef __NVCOMPILER
     !$OMP END TARGET DATA
 #endif

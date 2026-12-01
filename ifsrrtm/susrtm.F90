@@ -1,4 +1,4 @@
-SUBROUTINE SUSRTM
+SUBROUTINE SUSRTM(LACC)
 
 !     Adapted from E.J. Mlawer, J. Delamere, Atmospheric & Environmental Research.
 !     by JJMorcrette, ECMWF
@@ -20,6 +20,8 @@ USE YOESRTWN , ONLY : NG      , NSPA, NSPB   , NMPSRTM, &
 !     ------------------------------------------------------------------
 
 IMPLICIT NONE
+LOGICAL, OPTIONAL, INTENT(IN) :: LACC
+LOGICAL :: LLACC
 
 INTEGER(KIND=JPIM) :: IGC56(14), IGC112(14) , IGC224(14)
 INTEGER(KIND=JPIM) :: IGS56(14), IGS112(14) , IGS224(14)
@@ -31,6 +33,8 @@ INTEGER(KIND=JPIM) :: IGB56(56), IGB112(112), IGB224(224)
 
 REAL(KIND=JPHOOK) :: ZHOOK_HANDLE
 !-----------------------------------------------------------------------
+LLACC = .TRUE.
+IF (PRESENT(LACC)) LLACC = LACC
 IF (LHOOK) CALL DR_HOOK('SUSRTM',0,ZHOOK_HANDLE)
 
 NG(:)     =(/ 16,16,16,16,16,16,16,16,16,16,16,16,16,16 /)
@@ -318,10 +322,9 @@ ELSEIF (JPGPT == 224) THEN
 
 ENDIF
 
-!$ACC UPDATE DEVICE(NSPA, NSPB, PREFLOG, TREF, NGC)
-!$OMP TARGET UPDATE TO(NSPA, NSPB, PREFLOG, TREF, NGC)
+!$ACC UPDATE DEVICE(NSPA, NSPB, PREFLOG, TREF, NGC) IF(LLACC)
+!$OMP TARGET UPDATE TO(NSPA, NSPB, PREFLOG, TREF, NGC) IF(LLACC)
 
 !     -----------------------------------------------------------------
 IF (LHOOK) CALL DR_HOOK('SUSRTM',1,ZHOOK_HANDLE)
 END SUBROUTINE SUSRTM
-

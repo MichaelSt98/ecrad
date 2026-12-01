@@ -469,7 +469,7 @@ contains
   !---------------------------------------------------------------------
   ! Calculate surface downwelling fluxes in each band using the
   ! downwelling surface fluxes at each g point
-  subroutine calc_surface_spectral(this, config, istartcol, iendcol)
+  subroutine calc_surface_spectral(this, config, istartcol, iendcol, lacc)
 
     use yomhook,          only : lhook, dr_hook, jphook
 #if defined(_OPENACC) || defined(OMPGPU)
@@ -480,6 +480,7 @@ contains
     class(flux_type),  intent(inout) :: this
     type(config_type), intent(in)    :: config
     integer,           intent(in)    :: istartcol, iendcol
+    logical, optional, intent(in)    :: lacc
 
     integer :: jcol, jband, jalbedoband, nalbedoband, jg
 
@@ -492,6 +493,7 @@ contains
     integer :: i_albedo_from_reordered_g_sw(config%n_g_sw)
 
     real(jphook) :: hook_handle
+    logical :: llacc
 
 #if defined(OMPGPU)
     integer :: istart, iend, ig
@@ -500,6 +502,9 @@ contains
     select type (this)
     type is (flux_type)
     if (lhook) call dr_hook('radiation_flux:calc_surface_spectral',0,hook_handle)
+
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
 #if defined(_OPENACC) || defined(OMPGPU)
     if (use_indexed_sum_vec) then
@@ -529,7 +534,7 @@ contains
              &  lbound(this%sw_dn_direct_surf_g,2), ubound(this%sw_dn_direct_surf_g,2), &
              &  config%i_band_from_reordered_g_sw, this%sw_dn_direct_surf_g, &
              &  this%sw_dn_diffuse_surf_g, this%sw_dn_direct_surf_band, &
-             &  this%sw_dn_surf_band)
+             &  this%sw_dn_surf_band, lacc=llacc)
 #else
         !$ACC PARALLEL DEFAULT(PRESENT) NUM_GANGS(iendcol-istartcol+1) NUM_WORKERS(1) &
         !$ACC   VECTOR_LENGTH(32*((config%n_g_sw-1)/32+1)) ASYNC(1)
@@ -568,7 +573,7 @@ contains
                &  lbound(this%sw_dn_direct_surf_clear_g,2), ubound(this%sw_dn_direct_surf_clear_g,2), &
                &  config%i_band_from_reordered_g_sw, this%sw_dn_direct_surf_clear_g, &
                &  this%sw_dn_diffuse_surf_clear_g, this%sw_dn_direct_surf_clear_band, &
-               &  this%sw_dn_surf_clear_band)
+               &  this%sw_dn_surf_clear_band, lacc=llacc)
 #else
           !$ACC PARALLEL DEFAULT(PRESENT) NUM_GANGS(iendcol-istartcol+1) NUM_WORKERS(1) &
           !$ACC   VECTOR_LENGTH(32*(config%n_g_sw-1)/32+1) ASYNC(1)
@@ -595,9 +600,9 @@ contains
     if (config%do_sw .and. config%do_canopy_fluxes_sw) then
       if (config%use_canopy_full_spectrum_sw) then
 #if defined(OMPGPU)
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
 #endif
-        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1)
+        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR COLLAPSE(2)
         do jcol = istartcol,iendcol
           do jg = 1,config%n_g_sw
@@ -615,12 +620,12 @@ contains
              &  size(config%i_albedo_from_band_sw), size(this%sw_dn_direct_surf_canopy,1), &
              &  lbound(this%sw_dn_direct_surf_g,2), ubound(this%sw_dn_direct_surf_g,2), &
              &  config%i_albedo_from_band_sw, config%i_band_from_reordered_g_sw, &
-             &  this%sw_dn_direct_surf_g, this%sw_dn_direct_surf_canopy)
+             &  this%sw_dn_direct_surf_g, this%sw_dn_direct_surf_canopy, lacc=llacc)
         call canopy_nearest_gpu(istartcol, iendcol, config%n_g_sw, &
              &  size(config%i_albedo_from_band_sw), size(this%sw_dn_diffuse_surf_canopy,1), &
              &  lbound(this%sw_dn_diffuse_surf_g,2), ubound(this%sw_dn_diffuse_surf_g,2), &
              &  config%i_albedo_from_band_sw, config%i_band_from_reordered_g_sw, &
-             &  this%sw_dn_diffuse_surf_g, this%sw_dn_diffuse_surf_canopy)
+             &  this%sw_dn_diffuse_surf_g, this%sw_dn_diffuse_surf_canopy, lacc=llacc)
 #else
         !$ACC DATA CREATE(i_albedo_from_reordered_g_sw)
         !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1)
@@ -668,9 +673,9 @@ contains
              &  size(this%sw_dn_diffuse_surf_canopy,1), &
              &  lbound(this%sw_dn_surf_band,2), ubound(this%sw_dn_surf_band,2), config%sw_albedo_weights, &
              &  this%sw_dn_surf_band, this%sw_dn_direct_surf_band, &
-             &  this%sw_dn_diffuse_surf_canopy, this%sw_dn_direct_surf_canopy)
+             &  this%sw_dn_diffuse_surf_canopy, this%sw_dn_direct_surf_canopy, lacc=llacc)
 #else
-        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) &
+        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) IF(llacc) &
         !$ACC     PRESENT(this%sw_dn_diffuse_surf_canopy, this%sw_dn_direct_surf_canopy, &
         !$ACC             config%sw_albedo_weights)
         !$ACC LOOP GANG VECTOR COLLAPSE(2)
@@ -718,9 +723,9 @@ contains
     if (config%do_lw .and. config%do_canopy_fluxes_lw) then
       if (config%use_canopy_full_spectrum_lw) then
 #if defined(OMPGPU)
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
 #endif
-        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1)
+        !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR COLLAPSE(2)
         do jcol = istartcol,iendcol
           do jg = 1,config%n_g_lw
@@ -737,7 +742,7 @@ contains
              &  size(config%i_emiss_from_band_lw), size(this%lw_dn_surf_canopy,1), &
              &  lbound(this%lw_dn_surf_g,2), ubound(this%lw_dn_surf_g,2), &
              &  config%i_emiss_from_band_lw, config%i_band_from_reordered_g_lw, &
-             &  this%lw_dn_surf_g, this%lw_dn_surf_canopy)
+             &  this%lw_dn_surf_g, this%lw_dn_surf_canopy, lacc=llacc)
 #else
         !$ACC DATA CREATE(i_emiss_from_reordered_g_lw)
         !$ACC PARALLEL DEFAULT(PRESENT) ASYNC(1)
@@ -768,15 +773,15 @@ contains
 #endif
       else
 #if defined(OMPGPU)
-        !$OMP TARGET ENTER DATA MAP(ALLOC: lw_dn_surf_band)
+        !$OMP TARGET ENTER DATA MAP(ALLOC: lw_dn_surf_band) IF(llacc)
 #endif
-        !$ACC DATA CREATE(lw_dn_surf_band) ASYNC(1)
+        !$ACC DATA CREATE(lw_dn_surf_band) ASYNC(1) IF(llacc)
         ! Compute fluxes in each longwave emissivity interval using
         ! weights; first sum over g points to get the values in bands
 #if defined(_OPENACC) || defined(OMPGPU)
         call sum_surf_lw_band_gpu(istartcol, iendcol, config%n_g_lw, config%n_bands_lw, &
              & lbound(this%lw_dn_surf_g,2), config%i_band_from_reordered_g_lw, &
-             & this%lw_dn_surf_g, lw_dn_surf_band)
+             & this%lw_dn_surf_g, lw_dn_surf_band, lacc=llacc)
 #else
         if (use_indexed_sum_vec) then
           call indexed_sum_vec(this%lw_dn_surf_g, &
@@ -802,10 +807,10 @@ contains
 #endif
         nalbedoband = size(config%lw_emiss_weights,1)
 #if defined(OMPGPU)
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
 #endif
         !$ACC PARALLEL DEFAULT(PRESENT) &
-        !$ACC   PRESENT(this%lw_dn_surf_canopy, config%lw_emiss_weights) ASYNC(1)
+        !$ACC   PRESENT(this%lw_dn_surf_canopy, config%lw_emiss_weights) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR COLLAPSE(2)
         do jcol = istartcol,iendcol
           do jalbedoband = 1,nalbedoband
@@ -816,7 +821,7 @@ contains
         !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 #endif
 #if defined(OMPGPU)
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
 #endif
         !$ACC LOOP GANG VECTOR COLLAPSE(2)
         do jcol = istartcol,iendcol
@@ -850,7 +855,7 @@ contains
 #endif
         !$ACC END DATA
 #if defined(OMPGPU)
-        !$OMP TARGET EXIT DATA MAP(DELETE: lw_dn_surf_band)
+        !$OMP TARGET EXIT DATA MAP(DELETE: lw_dn_surf_band) IF(llacc)
 #endif
       end if
     end if
@@ -876,7 +881,7 @@ contains
   ! obtain the total
   subroutine sum_surf_band_omp(istartcol, iendcol, ng, nband, col_lo, col_hi, &
        &  i_band_from_reordered_g, dn_direct_g, dn_diffuse_g, &
-       &  dn_direct_band, dn_band)
+       &  dn_direct_band, dn_band, lacc)
 
 #ifdef _OPENACC
     use parkind1, only : jpim
@@ -890,19 +895,24 @@ contains
     real(jprb), intent(in)    :: dn_diffuse_g(:,col_lo:)
     real(jprb), intent(inout) :: dn_direct_band(:,col_lo:)
     real(jprb), intent(inout) :: dn_band(:,col_lo:)
+    logical, optional, intent(in) :: lacc
 
     integer :: jcol, jband, jg
 #ifdef _OPENACC
     integer(jpim) :: band_g_bounds(2,nband)
     real(jprb) :: direct_sum, diffuse_sum
 #endif
+    logical :: llacc
+
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
 #ifdef _OPENACC
     ! RRTMG's band g-points are contiguous. Bound each band's scan while
     ! retaining the map check, so interleaved maps and empty bands work too.
     ! Build bounds on the device; the helper does not require host mirrors.
-    !$acc data create(band_g_bounds)
-    !$acc serial present(i_band_from_reordered_g,band_g_bounds) async(1)
+    !$acc data create(band_g_bounds) if(llacc)
+    !$acc serial present(i_band_from_reordered_g,band_g_bounds) async(1) if(llacc)
     do jband = 1, nband
       band_g_bounds(1,jband) = ng+1
       band_g_bounds(2,jband) = 0
@@ -913,7 +923,7 @@ contains
       band_g_bounds(2,jband) = jg
     end do
     !$acc end serial
-    !$acc parallel loop gang vector collapse(2) default(present) async(1) &
+    !$acc parallel loop gang vector collapse(2) default(present) async(1) if(llacc) &
     !$acc& private(jg,direct_sum,diffuse_sum)
     do jcol = istartcol, iendcol
       do jband = 1, nband
@@ -934,9 +944,9 @@ contains
     ! One independent column per lane keeps the original g-point addition
     ! order and avoids device array-section descriptors and atomic sums.
 #if defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jband,jg)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jband,jg) IF(llacc)
 #endif
-    !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(jband,jg)
+    !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(jband,jg) IF(llacc)
     do jcol = istartcol,iendcol
       !$ACC LOOP SEQ
       do jband = 1,nband
@@ -961,7 +971,9 @@ contains
 #endif
 
     ! Keep call-local array descriptors alive until this launch completes.
-    !$ACC WAIT(1)
+    if (llacc) then
+      !$ACC WAIT(1)
+    end if
 #ifdef _OPENACC
     !$acc end data
 #endif
@@ -971,7 +983,7 @@ contains
   ! Map band fluxes onto the canopy albedo intervals using weights
   subroutine canopy_sw_weights_omp(istartcol, iendcol, nalbedoband, nband, ncanopy, col_lo, col_hi, &
        &  sw_albedo_weights, dn_surf_band, dn_direct_surf_band, &
-       &  dn_diffuse_canopy, dn_direct_canopy)
+       &  dn_diffuse_canopy, dn_direct_canopy, lacc)
 
     integer,    intent(in)  :: istartcol, iendcol, nalbedoband, nband, ncanopy, col_lo, col_hi
     real(jprb), intent(in)  :: sw_albedo_weights(nalbedoband,nband)
@@ -979,11 +991,16 @@ contains
     real(jprb), intent(in)  :: dn_direct_surf_band(nband,col_lo:col_hi)
     real(jprb), intent(out) :: dn_diffuse_canopy(ncanopy,col_lo:col_hi)
     real(jprb), intent(out) :: dn_direct_canopy(ncanopy,col_lo:col_hi)
+    logical, optional, intent(in) :: lacc
 
     integer    :: jcol, jalbedoband, jband
     real(jprb) :: s1, s2
+    logical :: llacc
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
+
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
     do jcol = istartcol,iendcol
       do jalbedoband = 1,nalbedoband
         dn_diffuse_canopy(jalbedoband,jcol) = 0.0_jprb
@@ -992,7 +1009,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(s1,s2)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(s1,s2) IF(llacc)
     do jcol = istartcol,iendcol
       do jalbedoband = 1,nalbedoband
         s1 = 0.0_jprb
@@ -1012,7 +1029,7 @@ contains
     end do
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
     do jcol = istartcol,iendcol
       do jalbedoband = 1,nalbedoband
         ! Subtract the direct from total to get diffuse
@@ -1029,7 +1046,7 @@ contains
   ! array-section descriptors for INDEXED_SUM. Even unused outlined descriptor
   ! kernels increase the CUDA module's thread-local backing-store requirement.
   subroutine sum_surf_lw_band_gpu(istartcol, iendcol, ng, nband, col_lo, &
-       & i_band_from_g, dn_g, dn_band)
+       & i_band_from_g, dn_g, dn_band, lacc)
     use parkind1, only : jpim
     integer(jpim), intent(in) :: istartcol, iendcol, ng, nband, col_lo
     integer(jpim), intent(in) :: i_band_from_g(ng)
@@ -1037,12 +1054,17 @@ contains
     ! Output is the dense local scratch covering only the active columns;
     ! its lower bound can differ from the caller-owned input container.
     real(jprb), contiguous, intent(inout) :: dn_band(:,istartcol:)
+    logical, optional, intent(in) :: lacc
     integer(jpim) :: jcol, jband, jg
+    logical :: llacc
+
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
 #if defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jband,jg)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jband,jg) IF(llacc)
 #endif
-    !$acc parallel loop gang vector default(present) private(jband,jg) async(1)
+    !$acc parallel loop gang vector default(present) private(jband,jg) async(1) if(llacc)
     do jcol = istartcol, iendcol
       !$acc loop seq
       do jband = 1, nband
@@ -1058,22 +1080,25 @@ contains
 #if defined(OMPGPU)
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 #endif
-    !$acc wait(1)
+    if (llacc) then
+      !$acc wait(1)
+    end if
   end subroutine sum_surf_lw_band_gpu
 
 
   ! Sum longwave g-point surface fluxes straight onto canopy emissivity intervals.
   subroutine canopy_lw_nearest_omp(istartcol, iendcol, ng, nband, ncanopy, col_lo, col_hi, &
-       &  i_emiss_from_band, i_band_from_reordered_g, lw_dn_surf_g, lw_dn_surf_canopy)
+       &  i_emiss_from_band, i_band_from_reordered_g, lw_dn_surf_g, lw_dn_surf_canopy, lacc)
 
     integer,    intent(in)  :: istartcol, iendcol, ng, nband, ncanopy, col_lo, col_hi
     integer,    intent(in)  :: i_emiss_from_band(nband)
     integer,    intent(in)  :: i_band_from_reordered_g(ng)
     real(jprb), intent(in)  :: lw_dn_surf_g(:,col_lo:)
     real(jprb), intent(inout) :: lw_dn_surf_canopy(:,col_lo:)
+    logical, optional, intent(in) :: lacc
 
     call canopy_nearest_gpu(istartcol, iendcol, ng, nband, ncanopy, col_lo, col_hi, &
-         &  i_emiss_from_band, i_band_from_reordered_g, lw_dn_surf_g, lw_dn_surf_canopy)
+         &  i_emiss_from_band, i_band_from_reordered_g, lw_dn_surf_g, lw_dn_surf_canopy, lacc=lacc)
 
   end subroutine canopy_lw_nearest_omp
 
@@ -1081,18 +1106,23 @@ contains
   ! Aggregate directly from g-points to canopy intervals. No temporary index
   ! array is mapped, so asynchronous work cannot outlive such a mapping.
   subroutine canopy_nearest_gpu(istartcol, iendcol, ng, nband, ncanopy, col_lo, col_hi, &
-       &  i_canopy_from_band, i_band_from_reordered_g, dn_surf_g, dn_surf_canopy)
+       &  i_canopy_from_band, i_band_from_reordered_g, dn_surf_g, dn_surf_canopy, lacc)
 
     integer, intent(in) :: istartcol, iendcol, ng, nband, ncanopy, col_lo, col_hi
     integer, intent(in) :: i_canopy_from_band(nband), i_band_from_reordered_g(ng)
     real(jprb), intent(in) :: dn_surf_g(:,col_lo:)
     real(jprb), intent(inout) :: dn_surf_canopy(:,col_lo:)
+    logical, optional, intent(in) :: lacc
     integer :: jcol, jg, jcanopy
+    logical :: llacc
+
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
 
 #if defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jg,jcanopy)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jg,jcanopy) IF(llacc)
 #endif
-    !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(jg,jcanopy)
+    !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(jg,jcanopy) IF(llacc)
     do jcol = istartcol,iendcol
       !$ACC LOOP SEQ
       do jcanopy = 1,ncanopy
@@ -1109,14 +1139,16 @@ contains
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 #endif
 
-    !$ACC WAIT(1)
+    if (llacc) then
+      !$ACC WAIT(1)
+    end if
   end subroutine canopy_nearest_gpu
 
 
   !---------------------------------------------------------------------
   ! Calculate top-of-atmosphere fluxes in each band using the fluxes
   ! at each g point
-  subroutine calc_toa_spectral(this, config, istartcol, iendcol)
+  subroutine calc_toa_spectral(this, config, istartcol, iendcol, lacc)
 
     use yomhook,          only : lhook, dr_hook, jphook
     use radiation_config, only : config_type
@@ -1128,15 +1160,23 @@ contains
     class(flux_type),  intent(inout) :: this
     type(config_type), intent(in)    :: config
     integer,           intent(in)    :: istartcol, iendcol
+    logical, optional, intent(in) :: lacc
+    logical :: llacc
 
     integer :: jcol, jband
 
     real(jphook) :: hook_handle
 
+#if defined(_OPENACC) || defined(OMPGPU)
+    llacc = .true.
+#else
+    llacc = .false.
+#endif
+    if (present(lacc)) llacc = lacc
     if (lhook) call dr_hook('radiation_flux:calc_toa_spectral',0,hook_handle)
 
 #if defined(_OPENACC) || defined(OMPGPU)
-    if (config%do_toa_spectral_flux) then
+    if (llacc .and. config%do_toa_spectral_flux) then
       write(nulerr,'(a)') '*** Error: radiation_flux:calc_toa_spectral not ported to GPU.'
       call radiation_abort()
     end if

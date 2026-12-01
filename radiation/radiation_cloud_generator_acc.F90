@@ -505,7 +505,7 @@ contains
        &  decorrelation_scaling, &
        &  fractional_std, sample_ncdf, sample_nfsd, sample_fsd1, &
        &  sample_inv_fsd_interval, sample_val, od_scaling, total_cloud_cover, &
-       &  ibegin, iend, cum_cloud_cover, pair_cloud_cover, thread_limit)
+       &  ibegin, iend, cum_cloud_cover, pair_cloud_cover, thread_limit, lacc)
 
     use parkind1,                 only : jprb, jpib
     use radiation_random_numbers, only : IMinstdA0, IMinstdA, IMinstdM, &
@@ -530,15 +530,21 @@ contains
     real(jprb), intent(in) :: cum_cloud_cover(nlev, istartcol:iendcol)
     real(jprb), intent(in) :: pair_cloud_cover(nlev-1, istartcol:iendcol)
     integer,    intent(in) :: thread_limit
+    ! Omission retains the device behavior of existing callers.
+    logical, optional, intent(in) :: lacc
 
     real(jprb) :: trigger, rand_top, rand_cloud, rand_inhom1, rand_inhom2
     real(jprb) :: overlap_param_inhom, overhang, wfsd, wcdf, cover
     integer    :: jcol, jg, jlev, jcloud, itrigger, n_layers_to_scale
     integer    :: ifsd, icdf, icol_begin, icol_end
     logical    :: do_fill_od_scaling
+    logical    :: llacc
     integer(kind=jpib) :: istate
 
-    !$acc parallel loop gang vector collapse(2) default(present) async(1) &
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
+
+    !$acc parallel loop gang vector collapse(2) default(present) async(1) if(llacc) &
     !$acc& private(jlev, trigger, rand_top, rand_cloud, rand_inhom1, rand_inhom2, &
     !$acc& overlap_param_inhom, overhang, wfsd, wcdf, cover, itrigger, jcloud, &
     !$acc& n_layers_to_scale, ifsd, icdf, icol_begin, icol_end, do_fill_od_scaling, istate)
@@ -549,7 +555,7 @@ contains
     !$OMP&         ifsd, icdf, icol_begin, icol_end, do_fill_od_scaling, istate) &
     !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev, iseed_offset) &
     !$OMP& NUM_TEAMS(((iendcol-istartcol+1)*ng + 127) / 128) &
-    !$OMP& THREAD_LIMIT(thread_limit)
+    !$OMP& THREAD_LIMIT(thread_limit) IF(llacc)
     do jcol = istartcol,iendcol
        do jg = 1, ng
           cover      = total_cloud_cover(jcol)

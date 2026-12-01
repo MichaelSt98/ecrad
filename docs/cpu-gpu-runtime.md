@@ -53,25 +53,25 @@ does not synchronize data. `LACC` is per call; no global device selector is
 changed.
 
 For host-only execution without an available GPU, initialize the same
-`tradiation` type using `radiation_setup_gpu_host`, rather than the ordinary
-GPU setup, which also initializes device coefficient data:
+`tradiation` type with device setup disabled:
 
 ```fortran
-use radiation_setup, only: tradiation
-use radiation_setup_gpu_host, only: setup_radiation_scheme
+use radiation_setup, only: tradiation, setup_radiation_scheme
 type(tradiation), target :: gpu_radiation
-call setup_radiation_scheme(gpu_radiation, .true., file_name=gpu_config_file)
+call setup_radiation_scheme(gpu_radiation, .true., file_name=gpu_config_file, lacc=.false.)
 ! call radiation_scheme_gpu_lacc(.false., gpu_radiation, ...)
 ```
 
 For device execution, use ordinary GPU setup and ensure its coefficient data
 and call inputs are resident. Initialize shared coefficient tables serially;
 concurrent reinitialization and switching between independently initialized
-coefficient sets have not been validated. Host and device implementations are
-generated from the same GPU sources with the same backend preprocessor choices;
-the generated host sources have device directives disabled. They are not the
-native CPU implementation. This avoids changing device kernel execution for
-the host-validation path.
+coefficient sets have not been validated. Host and device execution use the
+same GPU radiation flow and RRTMG sources with per-call accelerator control;
+neither is the native CPU implementation.
+
+`ifsrrtm/CMakeLists.txt` still contains an inactive `if( FALSE )` block for
+the obsolete generated GPU-host RRTMG sources. It is not built, but should be
+removed in a follow-up cleanup.
 
 See the conditional `ECRAD_SWITCH_TEST` and `ECRAD_GPU_HOST_TEST` paths in
 `driver/ecrad_ifs_driver_gpu.F90` for a working wide-array example, including
@@ -93,14 +93,43 @@ the 13 saved fields over columns 5–29, block size 7, with separate SP and DP
 tolerances. The GPU switch test checks that a real accelerator is used. Runtime
 tracing on NVHPC found no CUDA launches or transfers during host calls.
 
-On one AMD EPYC 7742 / NVIDIA A100 node with NVHPC 24.5, 25 columns and 137
-levels, one host thread, block size 7 and 10 measured calls after one warm-up
-per mode, OpenACC mean wall times were 49.9 ms native CPU, 113.3 ms GPU
-algorithm on host and 39.9 ms GPU on device (DP); the corresponding SP times
-were 41.6 ms, 96.9 ms and 32.5 ms. Native CPU uses its own McICA implementation
-and setup. GPU timings include updating fluxes to the host;
-input data was resident and setup is excluded. These small-block timings are
-not a throughput benchmark. For the same controlled case, maximum GPU
+With NVHPC 24.5 OpenMP offload, the full GPU CTest suite is not clean: 69 of
+216 tests failed, including IFS reference comparisons and SPARTACUS runs. The
+unmodified GPU baseline failed 68 of 178 tests with the same named failures;
+the additional single-precision blocked ecCKD/SPARTACUS failure was intermittent
+in both builds (7/30 baseline runs and 4/30 refactored runs). These results do
+not establish general GPU regression correctness. The native CPU suite passed
+all 206 tests in both precisions.
+
+For OpenACC, the full refactored suite failed 67 of 218 tests; the generated-copy
+baseline failed the same 67 named tests out of 216. In the controlled case,
+all 13 output variables matched that baseline exactly in both precisions for
+both the host-only and device runs, over columns 5–29.
+
+On one AMD EPYC 7742 / NVIDIA A100 node with NVHPC 24.5 OpenACC, 25 columns,
+137 levels, one host thread and block size 7, three alternating comparisons of
+the generated-copy baseline `54401cb` and this refactor used 20 measured calls
+after one warm-up per mode. Mean times in milliseconds were:
+
+| Precision | Mode | Baseline | Refactor |
+| --- | --- | ---: | ---: |
+| DP | Native CPU | 49.75 | 49.84 |
+| DP | GPU algorithm on host | 113.32 | 113.55 |
+| DP | GPU algorithm on device | 39.43 | 40.31 |
+| SP | Native CPU | 41.52 | 41.64 |
+| SP | GPU algorithm on host | 97.34 | 97.15 |
+| SP | GPU algorithm on device | 32.50 | 33.75 |
+
+The device figures are from the host/device switch test and include flux updates
+to the host. For the separate native-CPU/device switch test, device means were
+38.32 vs 39.93 ms (DP) and 32.21 vs 33.64 ms (SP). The measured device slowdown
+is therefore about 2–4.5% in this small case; device-performance preservation is
+not established. An Nsight Systems trace of two device calls per precision
+showed the same number of CUDA kernel launches and nearly identical aggregate
+GPU kernel time, but did not establish the cause of the wall-time difference.
+Native CPU uses its own McICA implementation and setup. Input
+data was resident and setup is excluded. These small-block timings are not a
+throughput benchmark. For the same controlled case, maximum GPU
 host/device net-flux differences were 1.28e-10 W m-2 in DP and 0.00684 W m-2
 in SP. No identity or accuracy claim is made for other configurations.
 
@@ -108,7 +137,7 @@ Reproduce the two switch benchmarks on a GPU node after building with
 `ENABLE_CPU_RRTMG_COEXISTENCE=ON` and `ENABLE_BITIDENTITY_TESTING=ON`:
 
 ```sh
-export OMP_NUM_THREADS=1 ECRAD_BENCH_REPEATS=22
+export OMP_NUM_THREADS=1 ECRAD_BENCH_REPEATS=42
 export OMP_TARGET_OFFLOAD=MANDATORY   # OpenMP-offload build
 # Alternatively, for OpenACC: export ACC_DEVICE_TYPE=nvidia
 ctest --test-dir <build-dir> -V \
@@ -140,3 +169,40 @@ W m-2, so the exact comparison fails. A native serial reference on the same
 GPU node showed the same discrepancy; its cause has not been established.
 The OpenMP-offload switching comparison was exact in both precisions for the
 same case. These observations are not a general numerical equivalence claim.
+
+## Full-input offline-driver benchmark
+
+The separate blocked-driver benchmark uses the existing device entry, **not**
+the new GPU-algorithm host selector or direct blocked-array IAL integration.
+It provides performance context for the current worktree. On an A100/EPYC 7742
+node with NVHPC 24.5, it processed 16,960 columns by 137 levels in SP using
+64 CPU threads or two A100 GPUs. GPU builds had coexistence enabled; tiled
+OpenACC used resident model fields. Timings include transfers and tiled
+gather/scatter, but not setup or NetCDF I/O. Each case had five process groups,
+one warm-up and two measured iterations per group; the table gives the median
+of group medians. CPU and GPU sweeps ran in separate allocations.
+
+| Workload | Logical NPROMA / execution width | Seconds |
+| --- | --- | ---: |
+| CPU McICA | 8 / 8 | 0.236 |
+| CPU McICA ACC | 8 / 8 | 0.307 |
+| CPU McICA | 32 / 32 | 0.298 |
+| CPU McICA ACC | 32 / 32 | 0.418 |
+| OpenACC McICA ACC | 32 / 32 | 2.092 |
+| OpenACC McICA ACC, tiled | 32 / 1,024 | 0.225 |
+| OpenACC McICA ACC, tiled | 32 / 8,192 | 0.172 |
+| OpenACC McICA ACC | 8,480 / 8,480 | 0.164 |
+| OpenMP-target McICA ACC | 32 / 32 | 2.293 |
+| OpenMP-target McICA ACC, tiled | 32 / 1,024 | 0.255 |
+| OpenMP-target McICA ACC, tiled | 32 / 8,192 | 0.203 |
+| OpenMP-target McICA ACC | 8,480 / 8,480 | 0.187 |
+
+For each GPU backend, saved outputs were exactly equal across the tested
+untiled and tiled widths. CPU results were also exact across block sizes within
+each solver. Against CPU McICA ACC, either GPU backend's maximum net-flux
+differences were 0.003815 W m-2 longwave and 0.008834 W m-2 shortwave. Seven
+of 2,340,480 longwave values exceeded the previously used 0.001 W m-2
+threshold; none of the shortwave values exceeded 0.1 W m-2. CPU McICA versus
+CPU McICA ACC differed by up to 45.044 W m-2 longwave and 3.587 W m-2
+shortwave net flux: these different sampling paths are not an offload-only
+comparison. No broad equivalence or scientific-accuracy conclusion follows.

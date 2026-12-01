@@ -1,4 +1,4 @@
-SUBROUTINE SRTM_CMBGB26
+SUBROUTINE SRTM_CMBGB26(LACC)
 
 !     BAND 26:  22650-29000 cm-1 (low - nothing; high - nothing)
 !-----------------------------------------------------------------------
@@ -13,6 +13,8 @@ USE YOESRTA26, ONLY : SFLUXREF, RAYL, &
                     & SFLUXREFC, RAYLC
 
 IMPLICIT NONE
+LOGICAL, OPTIONAL, INTENT(IN) :: LACC
+LOGICAL :: LLACC
 
 ! Local variables
 INTEGER(KIND=JPIM) :: IGC, IPR, IPRSM
@@ -20,6 +22,8 @@ REAL(KIND=JPRB)    :: ZSUMF1, ZSUMF2
 
 REAL(KIND=JPHOOK) :: ZHOOK_HANDLE
 !     ------------------------------------------------------------------
+LLACC = .TRUE.
+IF (PRESENT(LACC)) LLACC = LACC
 IF (LHOOK) CALL DR_HOOK('SRTM_CMBGB26',0,ZHOOK_HANDLE)
 
 IPRSM = 0
@@ -35,10 +39,11 @@ DO IGC = 1,NGC(11)
   SFLUXREFC(IGC) = ZSUMF2
 ENDDO
 
+IF (LLACC) THEN
 !$ACC UPDATE DEVICE(SFLUXREFC, RAYLC)
 !$OMP TARGET UPDATE TO(SFLUXREFC, RAYLC)
+END IF
 
 !     -----------------------------------------------------------------
 IF (LHOOK) CALL DR_HOOK('SRTM_CMBGB26',1,ZHOOK_HANDLE)
 END SUBROUTINE SRTM_CMBGB26
-

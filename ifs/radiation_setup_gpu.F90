@@ -111,7 +111,7 @@ CONTAINS
   ! PRADIATION%rad_config).  The optional input logical LDOUTPUT
   ! controls whether to print lots of information during the setup
   ! stage (default is no).
-  SUBROUTINE SETUP_RADIATION_SCHEME(PRADIATION,LDOUTPUT,FILE_NAME)
+  SUBROUTINE SETUP_RADIATION_SCHEME(PRADIATION,LDOUTPUT,FILE_NAME,LACC)
 
     USE YOMHOOK,  ONLY : LHOOK, DR_HOOK, JPHOOK
     USE YOMLUN_ECRAD,   ONLY : NULOUT, NULERR
@@ -131,6 +131,7 @@ CONTAINS
     ! Whether or not to print out information on the radiation scheme
     ! configuration
     LOGICAL, INTENT(IN), OPTIONAL :: LDOUTPUT
+    LOGICAL, INTENT(IN), OPTIONAL :: LACC
 
     ! Verbosity of configuration information 0=none, 1=warning,
     ! 2=info, 3=progress, 4=detailed, 5=debug
@@ -525,7 +526,7 @@ CONTAINS
 
     ! Use configuration data to set-up radiation scheme, including
     ! reading scattering datafiles
-    CALL SETUP_RADIATION(RAD_CONFIG)
+    CALL SETUP_RADIATION(RAD_CONFIG, LACC=LACC)
 
     ! Do we scale the incoming solar radiation in each band?
     IF (YDERAD%NSOLARSPECTRUM > 0 &

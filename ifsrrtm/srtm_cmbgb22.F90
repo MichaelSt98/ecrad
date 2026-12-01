@@ -1,4 +1,4 @@
-SUBROUTINE SRTM_CMBGB22
+SUBROUTINE SRTM_CMBGB22(LACC)
 
 !     BAND 22:  7700-8050 cm-1 (low - H2O,O2; high - O2)
 !-----------------------------------------------------------------------
@@ -13,6 +13,8 @@ USE YOESRTA22, ONLY : KA, KB, SELFREF, FORREF, SFLUXREF, &
                     & KAC, KBC, SELFREFC, FORREFC, SFLUXREFC
 
 IMPLICIT NONE
+LOGICAL, OPTIONAL, INTENT(IN) :: LACC
+LOGICAL :: LLACC
 
 ! Local variables
 INTEGER(KIND=JPIM) :: JN, JT, JP, IGC, IPR, IPRSM
@@ -20,6 +22,8 @@ REAL(KIND=JPRB)    :: ZSUMK, ZSUMF
 
 REAL(KIND=JPHOOK) :: ZHOOK_HANDLE
 !     ------------------------------------------------------------------
+LLACC = .TRUE.
+IF (PRESENT(LACC)) LLACC = LACC
 IF (LHOOK) CALL DR_HOOK('SRTM_CMBGB22',0,ZHOOK_HANDLE)
 
 DO JN = 1,9
@@ -88,11 +92,12 @@ DO JP = 1,9
   ENDDO
 ENDDO
 
+IF (LLACC) THEN
 !$ACC UPDATE DEVICE(KAC, KBC, SELFREFC, FORREFC, SFLUXREFC)
 !$OMP TARGET UPDATE TO(SELFREFC, FORREFC, SFLUXREFC)
 !$OMP TARGET ENTER DATA MAP(TO: KAC, KBC)
+END IF
 
 !     -----------------------------------------------------------------
 IF (LHOOK) CALL DR_HOOK('SRTM_CMBGB22',1,ZHOOK_HANDLE)
 END SUBROUTINE SRTM_CMBGB22
-

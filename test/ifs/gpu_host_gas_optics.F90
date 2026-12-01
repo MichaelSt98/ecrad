@@ -5,8 +5,7 @@ program gpu_host_gas_optics
   use radiation_gas, only : gas_type, allocate_gas_host, ih2o, ico2, ich4, in2o, io3
   use radiation_single_level, only : single_level_type
   use radiation_thermodynamics, only : thermodynamics_type
-  use radiation_ifs_rrtm, only : setup_gas_optics, device_optics => gas_optics
-  use radiation_ifs_rrtm_gpu_host, only : host_optics => gas_optics
+  use radiation_ifs_rrtm, only : setup_gas_optics, gas_optics
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   implicit none
   integer, parameter :: ncol=7, first=3, last=6, nlev=12
@@ -49,7 +48,7 @@ program gpu_host_gas_optics
   allocate(emission_ref, mold=emission)
   allocate(incoming_ref, mold=incoming)
   alb = 0.04_jprb
-  call host_optics(ncol,nlev,first,last,config,surface,thermo,gas,lw,sw,ssa,alb,planck,emission,incoming)
+  call gas_optics(ncol,nlev,first,last,config,surface,thermo,gas,lw,sw,ssa,alb,planck,emission,incoming,lacc=.false.)
   if (.not. all(ieee_is_finite(lw)) .or. .not. all(ieee_is_finite(sw)) .or. &
        & .not. all(ieee_is_finite(planck))) error stop 'Non-finite host GPU gas optics'
   lw_ref=lw
@@ -70,7 +69,7 @@ program gpu_host_gas_optics
   call gas%update_device()
   !$acc data create(lw,sw,ssa,planck,emission,incoming)
   !$omp target data map(alloc:lw,sw,ssa,planck,emission,incoming)
-  call device_optics(ncol,nlev,first,last,config,surface,thermo,gas,lw,sw,ssa,alb,planck,emission,incoming)
+  call gas_optics(ncol,nlev,first,last,config,surface,thermo,gas,lw,sw,ssa,alb,planck,emission,incoming,lacc=.true.)
   !$acc update host(lw,sw,ssa,planck,emission,incoming) wait(1)
   !$omp target update from(lw,sw,ssa,planck,emission,incoming)
   !$omp end target data

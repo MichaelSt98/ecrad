@@ -2,8 +2,7 @@
 ! mapping. Its per-g-point counterpart is the reference, not native McICA.
 program cloud_generator_host
   use parkind1, only : jprb
-  use radiation_cloud_generator_acc, only : device_block => cloud_generator_block_omp, cloud_generator_omp
-  use radiation_cloud_generator_acc_gpu_host, only : host_block => cloud_generator_block_omp
+  use radiation_cloud_generator_acc, only : cloud_generator_block_omp, cloud_generator_omp
 #if defined(OMPGPU)
   use omp_lib, only : omp_is_initial_device
 #elif defined(_OPENACC)
@@ -51,9 +50,9 @@ program cloud_generator_host
            & cover(jcol), ibegin(jcol), iend(jcol), cumulative(:,jcol), pair(:,jcol))
     end do
   end do
-  call host_block(ncol, first, last, ng, nlev, seed, 23, threshold, &
+  call cloud_generator_block_omp(ncol, first, last, ng, nlev, seed, 23, threshold, &
        & frac, overlap, 1.5_jprb, fsd, ncdf, nfsd, 0.0_jprb, 1.0_jprb, samples, &
-       & actual, cover, ibegin, iend, cumulative, pair, 128)
+       & actual, cover, ibegin, iend, cumulative, pair, 128, lacc=.false.)
 
   if (any(actual(:,:,5) /= sentinel)) error stop 'clear column was modified'
   if (maxval(abs(actual-expected)) > tolerance) error stop 'host sampling differs from GPU algorithm'
@@ -77,9 +76,9 @@ program cloud_generator_host
     actual = sentinel
     !$acc data copyin(seed, frac, overlap, fsd, samples, cover, ibegin, iend, cumulative, pair) copy(actual)
     !$omp target data map(to:seed, frac, overlap, fsd, samples, cover, ibegin, iend, cumulative, pair) map(tofrom:actual)
-    call device_block(ncol, first, last, ng, nlev, seed, 23, threshold, &
+    call cloud_generator_block_omp(ncol, first, last, ng, nlev, seed, 23, threshold, &
          & frac, overlap, 1.5_jprb, fsd, ncdf, nfsd, 0.0_jprb, 1.0_jprb, samples, &
-         & actual, cover, ibegin, iend, cumulative, pair, 128)
+         & actual, cover, ibegin, iend, cumulative, pair, 128, lacc=.true.)
     !$acc wait(1)
     !$omp end target data
     !$acc end data

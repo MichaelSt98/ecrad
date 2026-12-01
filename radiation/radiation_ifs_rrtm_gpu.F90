@@ -31,7 +31,7 @@ contains
 
   !---------------------------------------------------------------------
   ! Setup the IFS implementation of RRTM-G gas absorption model
-  subroutine setup_gas_optics(config, directory)
+  subroutine setup_gas_optics(config, directory, lacc)
 
     use yoerrtm,   only : jpglw
     use yoesrtm,   only : jpgsw
@@ -45,6 +45,7 @@ contains
 
     type(config_type), intent(inout), target :: config
     character(len=*), intent(in)     :: directory
+    logical, optional, intent(in)    :: lacc
 
     integer :: irep ! For implied do
 
@@ -67,7 +68,7 @@ contains
           &   44, 107, 94, 14, 108, 15, 16, 109, 17, 18, 110, 111, 112 &
           & /)
 
-    logical :: do_sw, do_lw
+    logical :: do_sw, do_lw, llacc
 
     real(jphook) :: hook_handle
 
@@ -78,6 +79,8 @@ contains
 #include "rrtm_init_140gp.intfb.h"
 #include "srtm_init.intfb.h"
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
     if (lhook) call dr_hook('radiation_ifs_rrtm:setup_gas_optics',0,hook_handle)
 
     do_sw = (config%do_sw .and. config%i_gas_model_sw == IGasModelIFSRRTMG)
@@ -89,13 +92,13 @@ contains
     if (config%do_setup_ifsrrtm) then
       !call SURDI
       call SURRTAB
-      call SURRTPK
-      call SURRTRF
+      call SURRTPK(lacc=llacc)
+      call SURRTRF(lacc=llacc)
       if (do_lw) then
-        call RRTM_INIT_140GP(directory)
+        call RRTM_INIT_140GP(directory, lacc=llacc)
       end if
       if (do_sw) then
-        call SRTM_INIT(directory)
+        call SRTM_INIT(directory, lacc=llacc)
       end if
     end if
 
@@ -217,7 +220,7 @@ contains
   subroutine gas_optics(ncol,nlev,istartcol,iendcol, &
        &  config, single_level, thermodynamics, gas, &
        &  od_lw, od_sw, ssa_sw, lw_albedo, planck_hl, lw_emission, &
-       &  incoming_sw)
+       &  incoming_sw, lacc)
 
     use parkind1,                 only : jprb, jpim
 #if defined(_OPENACC) || defined(OMPGPU)
@@ -274,6 +277,7 @@ contains
     ! g-points
     real(jprb), dimension(config%n_g_sw,istartcol:iendcol), &
          &   intent(out), optional :: incoming_sw
+    logical, optional, intent(in) :: lacc
 
     real(jprb) :: incoming_sw_scale(istartcol:iendcol)
 
@@ -369,7 +373,7 @@ contains
     ! layer are provided, useful for canopy radiative transfer.
     integer :: istartlev, iendlev
 
-    logical :: do_sw, do_lw
+    logical :: do_sw, do_lw, llacc
 
     integer :: jlev, jgreorder, jg, ig, iband, jcol
 
@@ -392,6 +396,8 @@ contains
     call roctxStartRange("radiation::ifs_rrtm_gas_optics"//c_null_char)
 #endif
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
     if (lhook) call dr_hook('radiation_ifs_rrtm:gas_optics',0,hook_handle)
 
     do_sw = (config%do_sw .and. config%i_gas_model_sw == IGasModelIFSRRTMG)
@@ -440,11 +446,11 @@ contains
     !$OMP             INDSELF, &
     !$OMP             ZPFRAC, &
     !$OMP             IREFLECT, &
-    !$OMP             pressure_fl, temperature_fl)
+    !$OMP             pressure_fl, temperature_fl) IF(llacc)
 #if defined(__amdflang) && defined(OMPGPU)
     !$OMP TARGET DATA MAP(PRESENT, ALLOC: config, single_level, thermodynamics, gas, &
     !$OMP             od_lw, od_sw, ssa_sw, lw_albedo, planck_hl, lw_emission, &
-    !$OMP             incoming_sw)
+    !$OMP             incoming_sw) IF(llacc)
 #endif
 
     !$ACC DATA CREATE(incoming_sw_scale, &
@@ -474,7 +480,7 @@ contains
     !$ACC             pressure_fl, temperature_fl) &
     !$ACC     PRESENT(config, single_level, thermodynamics, gas, &
     !$ACC             od_lw, od_sw, ssa_sw, lw_albedo, planck_hl, lw_emission, &
-    !$ACC             incoming_sw)
+    !$ACC             incoming_sw) IF(llacc)
 
     ! Compute start and end levels for indexing the gas mixing ratio
     ! and thermodynamics arrays
@@ -484,8 +490,8 @@ contains
     ZPI = 2.0_jprb*ASIN(1.0_jprb)
     ZFLUXFAC = ZPI * 1.E+4
     ZONEMINUS = 1.0_jprb - 1.0e-6_jprb
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
-    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(llacc)
+    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
     !$ACC LOOP GANG VECTOR
     do jcol= istartcol,iendcol
       ZONEMINUS_ARRAY(jcol) = ZONEMINUS
@@ -495,8 +501,8 @@ contains
 
     ! Are full level temperature and pressure available in thermodynmics? If not, interpolate.
     if (thermodynamics%rrtm_pass_temppres_fl) then
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(2)
       do jlev=1,nlev
         do jcol= istartcol,iendcol
@@ -507,8 +513,8 @@ contains
       !$ACC END PARALLEL
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
     else
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(2)
       do jlev=1,nlev
         do jcol= istartcol,iendcol
@@ -553,7 +559,7 @@ contains
          &   gas%mixing_ratio(:,istartlev:iendlev,ICCl4), &
          &   gas%mixing_ratio(:,istartlev:iendlev,IO3), &
          &  ZCOLDRY, ZWBRODL,ZWKL, ZWX, &
-         &  ZPAVEL , ZTAVEL , ZPZ , ZTZ, IREFLECT)
+         &  ZPAVEL , ZTAVEL , ZPZ , ZTZ, IREFLECT, lacc=llacc)
 #ifdef HAVE_NVTX
     call nvtxEndRange
 #endif
@@ -576,7 +582,7 @@ contains
            &  INDMINOR,ZSCALEMINOR,ZSCALEMINORN2,ZMINORFRAC,&
            &  ZRAT_H2OCO2, ZRAT_H2OCO2_1, ZRAT_H2OO3, ZRAT_H2OO3_1, &
            &  ZRAT_H2ON2O, ZRAT_H2ON2O_1, ZRAT_H2OCH4, ZRAT_H2OCH4_1, &
-           &  ZRAT_N2OCO2, ZRAT_N2OCO2_1, ZRAT_O3CO2, ZRAT_O3CO2_1)
+           &  ZRAT_N2OCO2, ZRAT_N2OCO2_1, ZRAT_O3CO2, ZRAT_O3CO2_1, lacc=llacc)
 #ifdef HAVE_NVTX
       call nvtxEndRange
 #endif
@@ -584,8 +590,8 @@ contains
       call roctxEndRange
 #endif
 
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(3)
       do jg = 1,JPBAND
         do jlev = 1,nlev
@@ -613,7 +619,7 @@ contains
            &  INDMINOR,ZSCALEMINOR,ZSCALEMINORN2,ZMINORFRAC,&
            &  ZRAT_H2OCO2, ZRAT_H2OCO2_1, ZRAT_H2OO3, ZRAT_H2OO3_1, &
            &  ZRAT_H2ON2O, ZRAT_H2ON2O_1, ZRAT_H2OCH4, ZRAT_H2OCH4_1, &
-           &  ZRAT_N2OCO2, ZRAT_N2OCO2_1, ZRAT_O3CO2, ZRAT_O3CO2_1)
+           &  ZRAT_N2OCO2, ZRAT_N2OCO2_1, ZRAT_O3CO2, ZRAT_O3CO2_1, lacc=llacc)
 #ifdef HAVE_NVTX
       call nvtxEndRange
 #endif
@@ -625,12 +631,12 @@ contains
 
         call planck_function_atmos(nlev, istartcol, iendcol, config, &
              &                     thermodynamics, ZPFRAC, config%i_band_from_g_lw, &
-             &                     planck_hl)
+             &                     planck_hl, lacc=llacc)
 
         if (single_level%is_simple_surface) then
           call planck_function_surf(istartcol, iendcol, config, &
                &                    single_level%skin_temperature, ZPFRAC(:,:,1), &
-               &                    config%i_band_from_g_lw, lw_emission)
+               &                    config%i_band_from_g_lw, lw_emission, lacc=llacc)
 
           ! The following can be used to extract the parameters defined at
           ! the top of the planck_function routine below:
@@ -639,8 +645,8 @@ contains
 
           ! lw_emission at this point is actually the planck function of
           ! the surface
-          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
-          !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
+          !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
           !$ACC LOOP GANG VECTOR COLLAPSE(2)
           do jcol = istartcol,iendcol
             do jg= 1,ng_lw
@@ -688,8 +694,8 @@ contains
         end do
       else
         ! G points have not been reordered
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
-        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
+        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG COLLAPSE(3)
         do jcol = istartcol,iendcol
           do jlev = 1,nlev
@@ -721,7 +727,7 @@ contains
            & ZCOLCH4  , ZCOLCO2 , ZCOLH2O , ZCOLMOL  , ZCOLO2 , ZCOLO3,&
            & ZFORFAC , ZFORFRAC , INDFOR  , ZSELFFAC, ZSELFFRAC, INDSELF, &
            & ZFAC00  , ZFAC01   , ZFAC10  , ZFAC11,&
-           & JP      , JT       , JT1     , single_level%cos_sza(istartcol:iendcol)  &
+           & JP      , JT       , JT1     , single_level%cos_sza(istartcol:iendcol), lacc=llacc  &
            & )
 #ifdef HAVE_NVTX
       call nvtxEndRange
@@ -732,8 +738,8 @@ contains
 
       ! SRTM_GAS_OPTICAL_DEPTH will not initialize profiles when the sun
       ! is below the horizon, so we do it here
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(3)
       do jg = 1, JPGPT_SW
         do jlev = 1,nlev
@@ -745,8 +751,8 @@ contains
       end do
       !$ACC END PARALLEL
       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
-      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
+      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
       !$ACC LOOP GANG VECTOR COLLAPSE(2)
       do jg = 1, JPGPT_SW
         do jcol = istartcol,iendcol
@@ -770,7 +776,7 @@ contains
            & ZFORFAC , ZFORFRAC , INDFOR , ZSELFFAC, ZSELFFRAC, INDSELF,&
            & ZFAC00  , ZFAC01   , ZFAC10 , ZFAC11  ,&
            & JP      , JT       , JT1    ,&
-           & ZOD_SW  , ZSSA_SW  , ZINCSOL )
+           & ZOD_SW  , ZSSA_SW  , ZINCSOL, lacc=llacc )
 #ifdef HAVE_NVTX
       call nvtxEndRange
 #endif
@@ -780,8 +786,8 @@ contains
 
       ! Scale the incoming solar per band, if requested
       if (config%use_spectral_solar_scaling) then
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
-        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
+        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR COLLAPSE(2)
         do jg = 1,JPGPT_SW
           do jcol = istartcol,iendcol
@@ -797,8 +803,8 @@ contains
       ! requested.  Note that if the sun is below the horizon then
       ! ZINCSOL will be zero.
       if (present(incoming_sw)) then
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
-        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO IF(llacc)
+        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR
         do jcol = istartcol,iendcol
           if (single_level%cos_sza(jcol) > 0.0_jprb) then
@@ -834,7 +840,7 @@ contains
       else
         ! G points have not been reordered
 #if defined(OMPGPU)
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
 #if defined(__amdflang__)
         !$OMP TILE SIZES(1,1,64)
 #endif
@@ -852,11 +858,11 @@ contains
 #endif
         !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 #else
-        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) IF(llacc)
 #if defined(__amdflang__)
         !$OMP INTERCHANGE PERMUTATION(2,1,3)
 #endif
-        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
         !$ACC LOOP GANG VECTOR TILE(4,1,32)
         do jcol = istartcol,iendcol
           do jlev = 1,nlev
@@ -871,8 +877,8 @@ contains
         !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 #endif
         if (present(incoming_sw)) then
-           !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
-          !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)
+           !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(llacc)
+          !$ACC PARALLEL DEFAULT(NONE) ASYNC(1) IF(llacc)
           !$ACC LOOP GANG VECTOR COLLAPSE(2)
           do jcol = istartcol,iendcol
             do jg = 1,ng_sw
@@ -887,7 +893,9 @@ contains
 
     end if
 
-    !$ACC WAIT
+    if (llacc) then
+      !$ACC WAIT
+    end if
     !$ACC END DATA
     !$OMP TARGET EXIT DATA MAP(DELETE: incoming_sw_scale, &
     !$OMP             ZOD_LW, ZOD_SW, ZSSA_SW, ZINCSOL, &
@@ -913,7 +921,7 @@ contains
     !$OMP             INDSELF, &
     !$OMP             ZPFRAC, &
     !$OMP             IREFLECT, &
-    !$OMP             pressure_fl, temperature_fl)
+    !$OMP             pressure_fl, temperature_fl) IF(llacc)
 #if defined(__amdflang) && defined(OMPGPU)
     !$OMP END TARGET DATA
 #endif
@@ -933,7 +941,7 @@ contains
   ! Compute Planck function of the atmosphere
   subroutine planck_function_atmos(nlev,istartcol,iendcol, &
        config, thermodynamics, PFRAC, i_band_from_g_lw, &
-       planck_hl)
+       planck_hl, lacc)
 
     use parkind1,                 only : jprb, jpim
 
@@ -962,6 +970,8 @@ contains
     ! levels at each longwave g-point
     real(jprb), dimension(config%n_g_lw,nlev+1,istartcol:iendcol), intent(out) :: &
          &   planck_hl
+    logical, optional, intent(in) :: lacc
+    logical :: llacc
 
 #if defined(OMPGPU) || defined(_OPENACC)
     ! Planck function values per band
@@ -993,6 +1003,8 @@ contains
 
     real(jphook) :: hook_handle
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
     if (lhook) call dr_hook('radiation_ifs_rrtm:planck_function_atmos',0,hook_handle)
 
     ZFLUXFAC = 2.0_jprb*ASIN(1.0_jprb) * 1.0e4_jprb
@@ -1009,10 +1021,10 @@ contains
     ! lowest interpolation bound, and the fraction into interpolation
     ! interval
 #if defined(OMPGPU) || defined(_OPENACC)
-    !$acc enter data create(planck_store,frac,ind) async(1)
-    !$OMP TARGET ENTER DATA MAP(ALLOC:planck_store, frac, ind)
-    !$acc parallel loop gang vector collapse(2) default(present) private(temperature) async(1)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(temperature)
+    !$acc enter data create(planck_store,frac,ind) async(1) if(llacc)
+    !$OMP TARGET ENTER DATA MAP(ALLOC:planck_store, frac, ind) IF(llacc)
+    !$acc parallel loop gang vector collapse(2) default(present) private(temperature) async(1) if(llacc)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(temperature) IF(llacc)
     do jlev = 1,nlev+1
       do jcol = istartcol,iendcol
         temperature = thermodynamics%temperature_hl(jcol,jlev+ilevoffset)
@@ -1035,8 +1047,8 @@ contains
     !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
 
     ! Calculate Planck functions per band
-    !$acc parallel loop gang vector collapse(3) default(present) private(factor) async(1)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(factor)
+    !$acc parallel loop gang vector collapse(3) default(present) private(factor) async(1) if(llacc)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(factor) IF(llacc)
     do jlev = 1,nlev+1
       do jband = 1,nband_lw
         do jcol = istartcol,iendcol
@@ -1052,8 +1064,8 @@ contains
      ! G points have not been reordered
      ! Top-of-atmosphere half level - note that PFRAC is on model
      ! levels not half levels
-     !$acc parallel loop gang vector collapse(2) default(present) private(iband) async(1)
-     !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(iband)
+     !$acc parallel loop gang vector collapse(2) default(present) private(iband) async(1) if(llacc)
+     !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(iband) IF(llacc)
      do jg = 1,ng_lw
         do jcol = istartcol,iendcol
            iband = i_band_from_g_lw(jg)
@@ -1064,8 +1076,8 @@ contains
 
      ! Write planck_hl directly (solver layout). Previously this went
       ! through planck_tmp(jcol,jg,jlev) then a 7 ms transpose.
-      !$acc parallel loop gang vector collapse(3) default(present) private(iband) async(1)
-     !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(iband)
+      !$acc parallel loop gang vector collapse(3) default(present) private(iband) async(1) if(llacc)
+     !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) PRIVATE(iband) IF(llacc)
      do jlev = 2,nlev+1
         do jcol = istartcol,iendcol
            do jg = 1,ng_lw
@@ -1075,15 +1087,15 @@ contains
         end do
      end do
      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-     !$acc exit data delete(planck_store,frac,ind) async(1)
-    !$OMP TARGET EXIT DATA MAP(DELETE:planck_store, frac, ind)
+     !$acc exit data delete(planck_store,frac,ind) async(1) if(llacc)
+    !$OMP TARGET EXIT DATA MAP(DELETE:planck_store, frac, ind) IF(llacc)
 
 #else
     !$ACC PARALLEL DEFAULT(NONE) CREATE(planck_store, frac, ind) PRESENT(config, thermodynamics, PFRAC, &
-    !$ACC   planck_hl) ASYNC(1)
+    !$ACC   planck_hl) ASYNC(1) IF(llacc)
     !$ACC LOOP SEQ
     do jlev = 1,nlev+1
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(temperature)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(temperature) IF(llacc)
       !$ACC LOOP GANG(STATIC:1) VECTOR PRIVATE(temperature)
       do jcol = istartcol,iendcol
         temperature = thermodynamics%temperature_hl(jcol,jlev+ilevoffset)
@@ -1170,7 +1182,9 @@ contains
 #endif
 
     !$ACC END PARALLEL
-    !$ACC WAIT
+    if (llacc) then
+      !$ACC WAIT
+    end if
 #endif
 
     if (lhook) call dr_hook('radiation_ifs_rrtm:planck_function_atmos',1,hook_handle)
@@ -1181,7 +1195,7 @@ contains
   !---------------------------------------------------------------------
   ! Compute Planck function of the surface
   subroutine planck_function_surf(istartcol, iendcol, config, temperature, PFRAC, &
-       &  i_band_from_g_lw, planck_surf)
+       &  i_band_from_g_lw, planck_surf, lacc)
 
     use parkind1,                 only : jprb, jpim
 
@@ -1206,6 +1220,8 @@ contains
     ! Planck function of the surface (W m-2)
     real(jprb), dimension(config%n_g_lw,istartcol:iendcol), &
          &  intent(out) :: planck_surf
+    logical, optional, intent(in) :: lacc
+    logical :: llacc
 
     ! Planck function values per band
     real(jprb), dimension(istartcol:iendcol, config%n_bands_lw) :: planck_store
@@ -1227,18 +1243,20 @@ contains
 
     real(jphook) :: hook_handle
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
     if (lhook) call dr_hook('radiation_ifs_rrtm:planck_function_surf',0,hook_handle)
 
     ZFLUXFAC = 2.0_jprb*ASIN(1.0_jprb) * 1.0e4_jprb
 
     ng_lw    = config%n_g_lw
     nband_lw = config%n_bands_lw
-    !$OMP TARGET ENTER DATA MAP(ALLOC:planck_store, frac, ind)
+    !$OMP TARGET ENTER DATA MAP(ALLOC:planck_store, frac, ind) IF(llacc)
 
     ! Work out surface interpolations
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(Tsurf)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(Tsurf) IF(llacc)
     !$ACC PARALLEL DEFAULT(NONE) CREATE(planck_store, frac, ind) PRESENT(config, temperature, PFRAC, planck_surf) &
-    !$ACC   ASYNC(1)
+    !$ACC   ASYNC(1) IF(llacc)
     !$ACC LOOP GANG(STATIC:1) VECTOR PRIVATE(Tsurf)
     do jcol = istartcol,iendcol
       Tsurf = temperature(jcol)
@@ -1261,7 +1279,7 @@ contains
 
 #if defined(OMPGPU)
     ! Calculate Planck functions per band
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(factor)    
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(factor) IF(llacc)
     do jband = 1,nband_lw
       do jcol = istartcol,iendcol
         factor = zfluxfac * delwave(jband)
@@ -1293,7 +1311,7 @@ contains
       ! in pressure since the the functions above treat pressure
       ! decreasing with increasing index.
 #if defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(iband, ig)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(iband, ig) IF(llacc)
       do jgreorder = 1,config%n_g_lw
         do jcol = istartcol,iendcol
           iband = config%i_band_from_reordered_g_lw(jgreorder)
@@ -1316,7 +1334,7 @@ contains
     else
       ! G points have not been reordered
 #if defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(iband)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(iband) IF(llacc)
       do jg = 1,ng_lw
         do jcol = istartcol,iendcol
           iband = i_band_from_g_lw(jg)
@@ -1337,8 +1355,10 @@ contains
     end if
     !$ACC END PARALLEL
 
-    !$ACC WAIT
-    !$OMP TARGET EXIT DATA MAP(DELETE:planck_store, frac, ind)
+    if (llacc) then
+      !$ACC WAIT
+    end if
+    !$OMP TARGET EXIT DATA MAP(DELETE:planck_store, frac, ind) IF(llacc)
 
     if (lhook) call dr_hook('radiation_ifs_rrtm:planck_function_surf',1,hook_handle)
 
@@ -1352,7 +1372,7 @@ contains
   ! that this uses fixed "PFRAC" values, obtained by averaging over
   ! those derived from RRTM-G for near-surface conditions over a line
   ! of meridian from the ECMWF model.
-  subroutine planck_function(config, temperature, planck_surf)
+  subroutine planck_function(config, temperature, planck_surf, lacc)
 
     use parkind1,                 only : jprb, jpim
 
@@ -1364,6 +1384,7 @@ contains
     ! Planck function of the surface (W m-2)
     real(jprb), dimension(config%n_g_lw), &
          &  intent(out) :: planck_surf
+    logical, optional, intent(in) :: lacc
 
     ! Fraction of each band contributed by each g-point within
     ! it. Since there are 16 bands, this array sums to 16
@@ -1390,7 +1411,7 @@ contains
          &    0.90984E-02, 0.95202E+00, 0.47978E-01, 0.91716E+00, 0.82857E-01, 0.77464E+00, 0.22536E+00 /), (/ 1,140 /) )
 
     call planck_function_surf(1, 1, config, spread(temperature,1,1), &
-         &                    frac, config%i_band_from_g_lw, planck_surf)
+         &                    frac, config%i_band_from_g_lw, planck_surf, lacc=lacc)
 
   end subroutine planck_function
 

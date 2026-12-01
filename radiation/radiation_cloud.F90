@@ -942,12 +942,14 @@ contains
   ! all subsequent subroutines can assume that if cloud_fraction > 0.0
   ! then cloud is really present and should be treated.
   subroutine crop_cloud_fraction(this, istartcol, iendcol, &
-       &    cloud_fraction_threshold, cloud_mixing_ratio_threshold)
+       &    cloud_fraction_threshold, cloud_mixing_ratio_threshold, lacc)
 
     use yomhook, only : lhook, dr_hook, jphook
 
     class(cloud_type), intent(inout) :: this
     integer,           intent(in)    :: istartcol, iendcol
+    ! Omission retains the device behavior of existing accelerator callers.
+    logical, optional, intent(in)    :: lacc
 
     integer :: nlev
     integer :: jcol, jlev, jh
@@ -955,6 +957,7 @@ contains
     real(jprb) :: cloud_fraction_threshold, cloud_mixing_ratio_threshold
     real(jprb) :: sum_mixing_ratio(istartcol:iendcol)
     real(jprb) :: sum_mixing_ratio_col
+    logical :: llacc
 
     real(jphook) :: hook_handle
 
@@ -962,6 +965,8 @@ contains
     type is (cloud_type)
     if (lhook) call dr_hook('radiation_cloud:crop_cloud_fraction',0,hook_handle)
 
+    llacc = .true.
+    if (present(lacc)) llacc = lacc
     nlev = size(this%fraction,2)
 
     ! The sum is only live within one (jlev,jcol) iteration, so a private
@@ -971,8 +976,8 @@ contains
     ! cost more in launch overhead than the arithmetic it performed.
 #if defined(OMPGPU) || defined(_OPENACC)
     !$acc parallel loop gang vector collapse(2) default(present) &
-    !$acc& private(sum_mixing_ratio_col,jh) async(1)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(sum_mixing_ratio_col, jh)
+    !$acc& private(sum_mixing_ratio_col,jh) async(1) if(llacc)
+    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(sum_mixing_ratio_col, jh) IF(llacc)
     do jlev = 1,nlev
       do jcol = istartcol,iendcol
          sum_mixing_ratio_col = 0.0_jprb
@@ -1022,10 +1027,11 @@ contains
   ! Native host counterpart for accelerator builds.  The existing type-bound
   ! procedure and its device execution contract are intentionally unchanged.
   subroutine crop_cloud_fraction_host(this, istartcol, iendcol, &
-       & cloud_fraction_threshold, cloud_mixing_ratio_threshold)
+       & cloud_fraction_threshold, cloud_mixing_ratio_threshold, lacc)
     class(cloud_type), intent(inout) :: this
     integer, intent(in) :: istartcol, iendcol
     real(jprb), intent(in) :: cloud_fraction_threshold, cloud_mixing_ratio_threshold
+    logical, optional, intent(in) :: lacc ! Native CPU helper ignores accelerator selection.
     real(jprb) :: sum_mixing_ratio(istartcol:iendcol)
     integer :: jcol, jlev, jh
 
