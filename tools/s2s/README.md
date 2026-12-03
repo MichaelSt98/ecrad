@@ -1,0 +1,81 @@
+# S2S tooling (development-time, M4)
+
+Source-to-source helpers for the dual-backend GPU porting effort. See
+`ECRAD_GPU_PORTING.md` (section 3, "S2S tooling base") for the boundary:
+mechanical artifacts only, directives handled as text outside any compiler
+IR, upstream Loki for IR-level work.
+
+## translate_directives.py
+
+Table-driven OpenACC -> OpenMP-target directive translator and validator.
+Pure Python 3 stdlib (runs on the 3.6 benchmark venv and the 3.13 module
+python alike).
+
+```
+python3 tools/s2s/translate_directives.py validate radiation/radiation_mcica_gpoint_lw.F90 \
+    radiation/radiation_mcica_gpoint_sw.F90
+python3 tools/s2s/translate_directives.py emit radiation/radiation_mcica_gpoint_lw.F90
+```
+
+`validate` pairs every OpenACC construct in a unified dual-backend source
+with its hand-written OpenMP counterpart (positionally, with cpp-guard-aware
+collapsing of compiler-conditional twins) and classifies the difference:
+
+| Verdict | Meaning |
+| --- | --- |
+| `exact` | generated and hand OpenMP agree clause-for-clause |
+| `D1` | hand adds scalar/loop-index privates (`PRIVATE(jcol, jg)`, `FIRSTPRIVATE(scalars)`) |
+| `D2` | hand adds launch-shape/compiler tuning (`THREAD_LIMIT`, `NUM_TEAMS`, `VECTOR_LENGTH`, added `COLLAPSE`) |
+| `D1+D2` | both of the above |
+| `D3 data-wrapper` | hand-only `TARGET DATA` persistence wrapper (AMD flang path) |
+| `structural-end` | hand-only `END TARGET TEAMS DISTRIBUTE PARALLEL DO`; the ACC combined `parallel loop` form ends implicitly, the OMP form needs an explicit END |
+| `WAIT-dropped` | `!$ACC WAIT` has no OMP counterpart (target constructs synchronise implicitly) |
+| `MISMATCH` | anything else -- the gate fails |
+
+The M4 "generated == hand" gate is: zero `MISMATCH` verdicts across the
+unified sources.  As of the M4 work this holds for
+`radiation_mcica_gpoint_lw.F90` and `radiation_mcica_gpoint_sw.F90`
+(21+15 paired constructs; deviations exclusively D1/D2/structural).
+
+`emit` prints the generated OpenMP translation of every OpenACC construct --
+the text the M5 compile-time stage would splice in.  Note the splice point
+needs loop-body awareness to place the structural `END` directives after the
+associated loop nest; the directive table itself does not emit them.
+
+### Translation table
+
+| OpenACC | OpenMP target | Notes |
+| --- | --- | --- |
+| `ENTER DATA CREATE(x) ASYNC(1)` | `TARGET ENTER DATA MAP(ALLOC: x)` | ASYNC dropped: target data constructs are synchronous |
+| `EXIT DATA DELETE(x) ASYNC(1)` | `TARGET EXIT DATA MAP(DELETE: x)` | ASYNC dropped |
+| `PARALLEL LOOP GANG VECTOR [COLLAPSE(n)] DEFAULT(PRESENT) ASYNC(1) [clauses]` | `TARGET TEAMS DISTRIBUTE PARALLEL DO [COLLAPSE(n)] [clauses]` | GANG/VECTOR map onto the teams-distribute nesting; `DEFAULT(PRESENT)`/`PRESENT(...)` implicit for mapped variables |
+| `END PARALLEL LOOP` | `END TARGET TEAMS DISTRIBUTE PARALLEL DO` | (no such constructs in the unified sources yet) |
+| `WAIT` | (nothing) | implicit synchronisation |
+| `UPDATE HOST(x)` | `TARGET UPDATE FROM(x)` | reserved, unused so far |
+
+Continuations are merged before parsing: ACC-style `!$ACC&` next-line
+sentinels and OMP-style trailing-`&` lines, including continuation pieces
+that sit under different cpp branches (`#ifdef __NVCOMPILER` splits where
+the tail clause is `THREAD_LIMIT(128)` on NVHPC and something else
+elsewhere).  Merged constructs therefore legitimately carry two
+`THREAD_LIMIT` values; element-level clause comparison and the tuning class
+absorb that.
+
+### Findings recorded by the validator (2026-12-03)
+
+- Latent imbalance for non-NVHPC OMP-target compilers: the per-column
+  cloud-generator construct (`radiation_mcica_gpoint_lw.F90` ~line 558,
+  guarded `!__NVCOMPILER` + `OMPGPU`) has no `END` directive.  The NVHPC OMP
+  path bypasses it via `cloud_generator_block_omp`, so all our builds are
+  unaffected, but an amdflang OMP-target build of the unified file would
+  fail to compile.  Follow-up: add the guarded `END` (directive-only,
+  numerics-neutral) once an amdflang OMP build is available to verify.
+- The `TARGET DATA MAP(PRESENT, ALLOC: ...)` persistence wrapper is
+  `__amdflang__`-only; NVHPC relies on the async enter/exit-data pattern.
+
+## Adding a new unified source
+
+Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
+OpenMP blocks are retired in favour of generated ones (M5), `emit` becomes
+the generator and this validator becomes the regression check against the
+last accepted generation.

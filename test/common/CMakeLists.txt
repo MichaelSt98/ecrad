@@ -16,6 +16,23 @@ set_property(
         "${CMAKE_CURRENT_SOURCE_DIR}/change_namelist.sh"
 )
 
+# S2S directive-translation gate (M4): pure-stdlib python tool, any
+# interpreter will do.  See tools/s2s/README.md.
+find_package( Python3 COMPONENTS Interpreter QUIET )
+if( Python3_FOUND )
+    add_executable( run_s2s_validation.sh IMPORTED GLOBAL )
+    set_property(
+        TARGET run_s2s_validation.sh
+        PROPERTY IMPORTED_LOCATION
+            "${CMAKE_CURRENT_SOURCE_DIR}/run_s2s_validation.sh"
+    )
+    ecbuild_add_test(
+        TARGET ecrad_s2s_directive_equivalence
+        COMMAND run_s2s_validation.sh
+        ARGS "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}"
+    )
+endif()
+
 # Set-up Python environment to enable the nccmp.py script
 if( HAVE_BITIDENTITY_TESTING )
     include( ecrad_python_macros )
