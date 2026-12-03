@@ -241,7 +241,7 @@ def worker(label, group, directory):
 
 def controller():
     directory = ROOT / "results" / os.environ["SLURM_JOB_ID"]
-    directory.mkdir()
+    directory.mkdir(parents=True)
     dump(directory / "environment.json", dict(os.environ))
     dump(directory / "protocol.json", {"process_groups": GROUPS, "iterations_per_process": ITERATIONS,
                                       "warmup_iterations_excluded": 1,
