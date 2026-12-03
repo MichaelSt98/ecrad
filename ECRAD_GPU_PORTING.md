@@ -25,6 +25,21 @@ Status: living document, updated per milestone. Baseline facts recorded in §5.
    region, derived types and pointer members in device code) produced
    implicit mega-kernels and measured **~10x slower than CPU** end-to-end.
    See §6 for the census that documents this.
+5. **Performance is checked at every numerics-touching milestone, not only at
+   the end.** Any milestone that changes solver numerics, kernel code, or
+   offload build configuration runs a paired base-vs-branch benchmark on a
+   GPU node as part of its gate (`test/common/m2_benchmark.sbatch`):
+   interleaved rounds with alternating order, driver-reported `Columns/s`
+   (nrepeat loop only), medians compared at the plan's 0.5% regression
+   tolerance. Doc-only or tooling-only milestones skip it. The final
+   milestone reruns the full matrix (both backends, both precisions, plus
+   the SP half-node `benchmark_gpu` harness). M1's benchmark is subsumed by
+   M2's A/B run: M1 changed only host setup code, and the M2-vs-`c669b7c`
+   comparison covers the aggregate — if it ever flags, bisect M1 vs M2.
+   Caveat recorded: the paired script uses the small meridian input
+   (launch-latency-bound; per-repeat ~0.05 s), which is sensitive to added
+   launches/residency churn but not a substitute for the full-input
+   half-node matrix at the final gate.
 
 ## 2. GPU kernel contract (review checklist)
 
