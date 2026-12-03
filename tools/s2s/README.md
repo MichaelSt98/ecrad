@@ -150,86 +150,101 @@ byte-agreement gate, and would take directives through Loki IR (see the
 smoke-test findings above).  The parallel target becomes relevant at
 retirement, when variants are generated rather than checked.
 
-## Non-simple region taxonomy and the retirement workplan
+## Non-simple region taxonomy and the retirement workplan (EXECUTED, M-A)
 
-The splicer owns the simple regions (7 of 22 LW / 7 of 16 SW ACC
-constructs); everything else stays hand owned.  The non-simple regions
-fall into five shapes (line numbers as of this writing, LW =
-`radiation_mcica_gpoint_lw.F90`, SW = `radiation_mcica_gpoint_sw.F90`):
+The taxonomy below drove the retirement work; it is kept as the record of
+what the non-simple shapes were.  The splicer owns the simple regions (7 of
+20 sites in LW / 7 of 14 in SW; the remaining ACC constructs sit inside
+multi-construct sites); everything else is config-mapped in
+`omp_variant_config.py`.  The five shapes:
 
 - **S1 wrapped** -- the OpenMP branch holds one complete construct wrapped
-  over several lines with unconditional tuning clauses:
-  LW 376-382 (enter data), LW 555-560 (`THREAD_LIMIT(256)`),
-  LW 1012-1023 (two EXIT DATA constructs + a `WAIT` comment),
-  SW 311-318, SW 323-342.  Ownership note: the EXIT DATA + WAIT region
-  carries a semantic comment (host scratch lifetime) and pairs 2 ACC
-  constructs against 1 OMP construct -- keep hand owned or give the
-  config per-construct segment lists.
+  over several lines with unconditional tuning clauses
+  (LW enter-data sites, the cloud-generator `THREAD_LIMIT(256/512)` sites,
+  the EXIT DATA + WAIT site, SW enter-data sites).
 - **S2 twin-appendage** -- the OpenMP branch head ends with `&` inside the
   guard region and the tuning clauses continue in a following
-  `#ifdef __NVCOMPILER / #else` appendage, each branch wrapped in
-  `#if defined(OMPGPU)` (per-compiler `THREAD_LIMIT`, sometimes
-  `NUM_TEAMS(nteams)`): LW 582-596, 620-636, 767-780, 800-814, 836-849,
-  867-880, 895-909, 926-939, 960-974; SW 537-552, 621-636.  The two
-  THREAD_LIMIT values are measured launch-tuning decisions (e.g. the SW
-  g-point-sum comment above line 757 documents the vL1d blocking
-  rationale) -- they belong in a recorded tuning config, not in
-  freehand text.
+  `#ifdef __NVCOMPILER / #else` appendage (per-compiler `THREAD_LIMIT`,
+  sometimes `NUM_TEAMS(nteams)`).  The two THREAD_LIMIT values are measured
+  launch-tuning decisions (e.g. the SW g-point-sum vL1d blocking comment)
+  and are recorded in the config.
 - **S3 twin-only** -- no `#elif` branch at all; the entire OpenMP
-  construct lives in the compiler-conditional twin blocks:
-  SW ~757-777.  Same tuning-config treatment as S2.
+  construct lives in the compiler-conditional twin blocks (SW g-point sum).
 - **S4 amdflang data wrapper** -- a nested `#if defined(__amdflang__)`
-  `TARGET DATA MAP(PRESENT, ALLOC: ...)` block inside the region
-  (LW 355-370, SW 323-342): the recorded D3 workaround for the amdflang
-  present-map semantics.  Hand owned until the compiler is retired; the
-  config would carry it as an extra segment.
-- **S5 cosmetic irregularities** -- e.g. SW 315-317 uses sentineled
-  `!$OMP&` continuations and a double space (`ref_clear,  trans_clear`)
-  where the rest of the file uses bare-`&` continuations.  Harmless, but
-  byte-exact generation would either reproduce them from the recorded
-  grouping or accept the canonical formatting at retirement.
+  `TARGET DATA MAP(PRESENT, ALLOC: ...)` block inside the region: the
+  recorded D3 workaround for the amdflang present-map semantics, recorded
+  verbatim inside the branch slices.
+- **S5 cosmetic irregularities** -- e.g. the SW enter-data site's
+  sentineled `!$OMP&` continuations and double spaces; kept verbatim in
+  the config so the fixed point stays byte-exact.
 
-Retirement workplan (the decision this inventory supports): (1) record a
-tuning config whose entries carry, per construct site, the extra
-`PRIVATE` list (D1) and the per-compiler tuning clauses (D2), keyed by an
-ACC clause signature plus occurrence index so line drift cannot silently
-remap them; (2) extend the splicer to S1/S2/S3 with the recorded
-segments, keeping the mechanical clauses derived from the ACC side so
-future ACC edits flow through; (3) hold the byte-agreement gate across
-all regions; (4) only then decide whether the OpenMP build compiles the
-generated variant (which additionally requires the parallel-target build
-surgery and the numerics-touching GPU gates: paired benchmarks,
-bitidentity, both backends DP+SP).  Until that decision, the hand text is
-the agreement reference and the committed sources remain the single
-compiled input for both backends.
+Retirement workplan status (M-A, 2026-12-03): (1) the tuning config is
+recorded (`omp_variant_config.py`, 13 LW + 7 SW entries); (2) the splicer
+covers S1/S2/S3 plus S4/S5 verbatim, and the amdflang missing-END imbalance
+is fixed in the committed sources (preprocess-diff-proven inert for every
+compiler used at this site); (3) the byte-agreement gate holds across ALL
+regions (`generate --check`: fixed point); (4) the OpenMP build compiles
+the generated, guard-resolved variant (`resolve` mode), with
+`preprocess_diff.py` proving compiled-text equality; the hand OpenMP text
+is then stripped from the committed sources.  Until the strip lands, the
+hand text remains the agreement reference and the committed sources stay
+the single compiled input for both backends.
 
 ## generate_omp_variant.py
 
 Generates the OpenMP-GPU variant of a unified dual-backend source by
 replacing the OpenMP lines inside *simple* backend guard regions with the
 table-driven translation of their ACC construct (stdlib-only, no Loki
-needed):
+needed), and the OpenMP side of every other site from the recorded slices
+in `omp_variant_config.py`:
 
 ```
-python3 tools/s2s/generate_omp_variant.py --check in.F90 out.F90
+python3 tools/s2s/generate_omp_variant.py [--check] in.F90 out.F90   # in-place variant
+python3 tools/s2s/generate_omp_variant.py --resolve  in.F90 out.F90  # OMP-build product
+python3 tools/s2s/generate_omp_variant.py --strip    in.F90 out.F90  # retirement transform
+python3 tools/s2s/generate_omp_variant.py --inventory in.F90         # site census
 ```
 
-A region is simple when both guard branches hold only directive lines, the
-OpenMP branch is a single complete directive (no continuation, no trailing
-`&`) and no cpp is nested inside.  Everything else -- the D1/D2 regions
-with compiler-conditional tuning continuations, the amdflang data wrapper,
-multi-line constructs -- is left untouched, so the deviations stay hand
-owned until their tuning config is recorded.
+A site is an `#if defined(_OPENACC)` region plus any following OpenMP-only
+cpp blocks (compiler-conditional tuning twins, second EXIT DATA constructs)
+and the trailing `!$OMP END ...` block.  A site is *simple* when the OMP
+branch is a single line (then the translation reproduces it byte for byte
+and the END block is the bare structural END); every other site is mapped
+to a config entry keyed by ACC construct signature plus occurrence index,
+which records the raw source slices (`branch`, `appendage`, `ends`) and a
+`note` with the deviation facts (classes D1/D2/D3, structural END,
+WAIT-dropped).  Signature or slice drift is a hard error, never a silent
+remap; per-site pairing against the ACC constructs must classify clean.
+
+Modes and their gates:
+
+- `generate` (the M4/M5 agreement gate): on the committed sources the
+  output is byte-identical to the input -- the config plus the translator
+  fully regenerate the hand OpenMP text.  `--check` additionally confines
+  the diff to site spans, runs the whole-file pairing validator, and
+  requires idempotence.
+- `resolve`: the backend-resolved product the OpenMP GPU build compiles
+  after retirement: OpenMP text unconditional at every site, ACC branch
+  and backend scaffolding dropped, compiler-conditional tuning kept as
+  cpp.  Equality with the committed source under the OMP sentinel is
+  proven with `preprocess_diff.py nvfortran -- -cpp -E -Iradiation
+  -DOMPGPU <committed> <resolved>`.
+- `strip`: removes the entire OpenMP side (the retirement commit applies
+  this to the committed sources).  Equality with the committed source
+  under the ACC and no-backend sentinels is proven the same way
+  (`-D_OPENACC` / neither).
+- `--scaffold-config`: prints ready-to-paste config entries extracted from
+  the source slices (used once per site when the config was built).
 
 Self-checks via `--check`: the diff against the input is confined to
 replaced regions, the construct-level pairing validator still passes on
 the output, and regeneration from the output is a fixed point (the M5
 determinism gate at tool level).  On the committed unified files the
-result is the strongest one available: **7 of 22 (LW) / 7 of 16 (SW) ACC
-constructs live in simple regions and the generated OpenMP lines reproduce
-the committed hand text byte for byte** -- the output equals the input.
-The splicer is the piece the M5 CMake stage will call once variants are
-generated rather than checked.
+result is the strongest one available: **all 20 (LW) / 14 (SW) sites are
+covered -- 7 simple sites each plus 13 (LW) / 7 (SW) config-mapped -- and
+the generated OpenMP lines reproduce the committed hand text byte for
+byte**, so the output equals the input.  The splicer is the piece the M5
+CMake stage calls once variants are generated rather than checked.
 
 ## Adding a new unified source
 

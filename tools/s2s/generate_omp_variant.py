@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generate the OpenMP-GPU variant of a unified dual-backend source.
 
-Replaces the hand-written OpenMP directive lines inside *simple* backend
-guard regions
+The unified sources pair every OpenACC construct with a hand-written
+OpenMP counterpart.  Most counterparts live in *simple* guard regions
 
     #if defined(_OPENACC)
         !$ACC ...               (one complete construct, continuations ok)
@@ -10,93 +10,767 @@ guard regions
         !$OMP ...               (one single-line construct)
     #endif
 
-with the table-driven translation of the ACC construct
-(tools/s2s/translate_directives.py).  Regions whose OpenMP side is
-multi-line, split across compiler-conditional branches (`#ifdef
-__NVCOMPILER` carries per-compiler tuning clauses) or mixed with code are
-left untouched: the recorded deviations (classes D1/D2 and the amdflang
-data wrapper) live exactly there.  The output therefore differs from the
-committed source only where translation is fully mechanical -- on the
-current unified files the generated OpenMP lines reproduce the committed
-hand text byte for byte, which is itself the result: the table-driven
-translation closes the mechanical subset exactly, and the splicer is the
-piece the M5 build stage calls.
+and are reproduced by the table-driven translation of the ACC construct
+(tools/s2s/translate_directives.py).  The remaining sites deviate in the
+recorded ways (extra privates, per-compiler launch tuning, the amdflang
+data wrapper, structural ENDs); their OpenMP-side source slices are
+recorded in omp_variant_config.py, keyed by ACC construct signature plus
+occurrence index.
 
-Self-checks (run with --check):
-  - the diff against the input touches only lines inside simple regions;
-  - the construct-level pairing validator still passes on the output;
-  - regeneration from the output is byte-identical (idempotence, the M5
-    determinism gate at tool level).
+Modes
+-----
+  generate     (default) in-place variant: replace the OpenMP side of every
+               site -- simple sites from the translation, config sites from
+               the recorded slices.  On the committed sources the output
+               equals the input byte for byte: the config fully regenerates
+               the hand text, which is the M-A retirement precondition.
+  resolve      backend-resolved product for the OpenMP GPU build: at every
+               site emit the OpenMP text unconditionally (ACC branch and
+               backend scaffolding dropped, compiler-conditional tuning
+               kept as cpp).  This is the text the OMP build compiles once
+               the hand OpenMP text is retired.
+  strip        emit the source with the entire OpenMP side removed (the
+               retirement commit applies this to the committed sources).
+  inventory    print every site: extent, kind, config verdict, pairing.
+
+Validation (--check with generate; built into the other modes)
+  - every OpenACC construct belongs to exactly one site; every OpenMP
+    construct lies inside a site (complete coverage, nothing stray);
+  - every non-simple site is config-mapped with a matching ACC signature
+    (drift is a hard error, never a silent remap);
+  - per-site pairing of the region's ACC constructs against the OpenMP
+    constructs (source side before retirement, recorded config slices
+    after) has zero MISMATCH verdicts;
+  - generate: the diff against the input is confined to site spans, the
+    whole-file pairing validator passes, and regeneration is idempotent.
 
 Usage:
     python3 tools/s2s/generate_omp_variant.py [--check] in.F90 out.F90
+    python3 tools/s2s/generate_omp_variant.py --resolve  in.F90 out.F90
+    python3 tools/s2s/generate_omp_variant.py --strip    in.F90 out.F90
+    python3 tools/s2s/generate_omp_variant.py --inventory in.F90
 """
 
 import argparse
 import difflib
 import io
 import contextlib
+import os
 import re
 import sys
+import tempfile
 
 import translate_directives as td
+import omp_variant_config as cfg
 
 CPP_IF_OPENACC = re.compile(r"^#\s*if\s+defined\(_OPENACC\)\s*$", re.I)
 CPP_ELIF_OMPGPU = re.compile(r"^#\s*elif\s+defined\(OMPGPU\)\s*$", re.I)
 CPP_ENDIF = re.compile(r"^#\s*endif\b.*$", re.I)
+CPP_IF_ANY = re.compile(r"^#\s*(?:if|ifdef|ifndef)\b", re.I)
+CPP_ELSE = re.compile(r"^#\s*else\b.*$", re.I)
+
+ACC_LINE = re.compile(r"^!\$\s*acc(?:\b|&)", re.I)
+OMP_LINE = re.compile(r"^!\$\s*omp(?:\b|&)", re.I)
+
+END_HEAD = "END TARGET TEAMS DISTRIBUTE PARALLEL DO"
 
 
-def find_regions(lines):
-    """Simple `#if _OPENACC / #elif OMPGPU / #endif` regions.
+def is_blank(line):
+    return not line.strip()
 
-    Returns dicts with 0-based spans: region (full #if..#endif),
-    acc_span (directive lines only), omp_span (replaceable lines).
-    Simple = both branches hold only directive lines, the OMP branch is a
-    single line, no nested cpp anywhere in the region.
+
+def is_omp_directive(line):
+    return bool(OMP_LINE.match(line.strip()))
+
+
+def is_acc_directive(line):
+    return bool(ACC_LINE.match(line.strip()))
+
+
+def match_region(lines, start):
+    """Extent of the `#if defined(_OPENACC)` region starting at `start`.
+
+    Returns (end_index, elif_index): end is the line of the region's
+    closing #endif, elif the line of the depth-1 `#elif defined(OMPGPU)`
+    (or None).  Nesting of inner cpp conditionals is tracked.
     """
-    regions = []
+    depth = 1
+    elif_idx = None
+    saw_else = False
+    j = start + 1
+    while j < len(lines) and depth > 0:
+        stripped = lines[j].strip()
+        if CPP_IF_ANY.match(stripped):
+            depth += 1
+        elif CPP_ENDIF.match(stripped):
+            depth -= 1
+            if depth == 0:
+                break
+        elif depth == 1 and CPP_ELSE.match(stripped):
+            saw_else = True
+        elif (depth == 1 and elif_idx is None and not saw_else
+              and CPP_ELIF_OMPGPU.match(stripped)):
+            elif_idx = j
+        j += 1
+    if depth != 0:
+        raise ValueError("unbalanced #if defined(_OPENACC) at line %d"
+                         % (start + 1))
+    return j, elif_idx
+
+
+def expand_block(lines, inner_lo, inner_hi):
+    """Expand a directive-line span to the full cpp block around it.
+
+    Walks out from the directive lines to the enclosing #if/#endif pair,
+    INCLUDING the guard lines, and trims blank lines at the edges so a
+    recorded slice is exactly the block.
+    """
+    lo = inner_lo
+    depth = 0
+    while lo > 0:
+        stripped = lines[lo - 1].strip()
+        if CPP_ENDIF.match(stripped):
+            depth += 1
+            lo -= 1
+            continue
+        if CPP_IF_ANY.match(stripped):
+            if depth == 0:
+                lo -= 1  # the block opener; include it
+                break
+            depth -= 1
+            lo -= 1
+            continue
+        if depth == 0 and not is_blank(lines[lo - 1]):
+            break  # code or another directive: not part of this block
+        lo -= 1
+    hi = inner_hi
+    depth = 0
+    while hi < len(lines) - 1:
+        stripped = lines[hi + 1].strip()
+        if CPP_IF_ANY.match(stripped):
+            depth += 1
+            hi += 1
+            continue
+        if CPP_ENDIF.match(stripped):
+            if depth == 0:
+                hi += 1  # the block closer; include it
+                break
+            depth -= 1
+            hi += 1
+            continue
+        if depth == 0 and not is_blank(lines[hi + 1]):
+            break
+        hi += 1
+    while lo <= hi and is_blank(lines[lo]):
+        lo += 1
+    while hi >= lo and is_blank(lines[hi]):
+        hi -= 1
+    return lo, hi
+
+
+class Site(object):
+    """One backend-dispatch site: an `#if defined(_OPENACC)` region plus
+    any following OpenMP-only cpp blocks (appendage) and the trailing END
+    block (ends) that closes the OMP form of the construct."""
+
+    def __init__(self, lines, region_start, region_end, elif_idx,
+                 omp_constructs, next_acc_line):
+        self.region = (region_start, region_end)
+        self.elif_idx = elif_idx
+        acc_hi = (elif_idx - 1) if elif_idx is not None else (region_end - 1)
+        self.acc_span = (region_start + 1, acc_hi)
+        for k in range(region_start + 1, acc_hi + 1):
+            stripped = lines[k].strip()
+            if stripped and not is_acc_directive(stripped) \
+                    and not stripped.startswith("!"):
+                raise ValueError(
+                    "non-directive code %r in ACC branch at line %d"
+                    % (stripped, k + 1))
+        self.omp_span = None
+        if elif_idx is not None:
+            omp_lo = omp_hi = None
+            for k in range(elif_idx + 1, region_end):
+                if is_omp_directive(lines[k]):
+                    if omp_lo is None:
+                        omp_lo = k
+                    omp_hi = k
+                elif not is_blank(lines[k]) \
+                        and not lines[k].strip().startswith("#"):
+                    raise ValueError(
+                        "non-directive code %r in OMP branch at line %d"
+                        % (lines[k].strip(), k + 1))
+            if omp_lo is not None:
+                self.omp_span = (omp_lo, omp_hi)
+        # Appendage: following cpp blocks holding only OMP directives.
+        j = region_end + 1
+        last_omp = None
+        while j < len(lines):
+            stripped = lines[j].strip()
+            if CPP_IF_OPENACC.match(stripped):
+                break
+            if is_blank(stripped) or stripped.startswith("#"):
+                j += 1
+                continue
+            if is_omp_directive(stripped):
+                last_omp = j
+                j += 1
+                continue
+            break
+        self.appendage = (region_end + 1, j - 1) if last_omp is not None \
+            else None
+        if self.appendage is not None:
+            lo, hi = self.appendage
+            while lo <= hi and is_blank(lines[lo]):
+                lo += 1
+            while hi >= lo and is_blank(lines[hi]):
+                hi -= 1
+            self.appendage = (lo, hi)
+        # Trailing END block for combined parallel-loop constructs.
+        self.ends = None
+        if self._first_acc_head(lines) == "PARALLEL LOOP":
+            search_from = (self.appendage or self.region)[1] + 1
+            self.ends = self._find_end_block(lines, search_from,
+                                             next_acc_line, omp_constructs)
+        self.site_end = (self.ends or self.appendage or self.region)[1]
+        self.key = None
+        self.entry = None
+        self.kind = None
+        self.verdicts = None
+        self.site_acc = []
+        self.acc_canonical = []
+
+    def _first_acc_head(self, lines):
+        for k in range(self.acc_span[0], self.acc_span[1] + 1):
+            m = re.match(r"^!\$\s*acc\s+(\w+)", lines[k].strip(), re.I)
+            if m:
+                head = m.group(1).upper()
+                if head == "ENTER":
+                    return "ENTER DATA"
+                if head == "EXIT":
+                    return "EXIT DATA"
+                if head == "PARALLEL":
+                    return "PARALLEL LOOP"
+                return head
+        return None
+
+    def _find_end_block(self, lines, search_from, stop_line, omp_constructs):
+        """The first OMP END construct after the site, before the next ACC
+        region.  A missing END (the recorded amdflang imbalance) yields
+        None; a foreign construct between site and END is an error."""
+        first_end = None
+        for con in omp_constructs:
+            lineno = con.directive.spans[0][0]
+            if lineno <= search_from:
+                continue
+            if stop_line and lineno >= stop_line:
+                break
+            if con.head == END_HEAD:
+                first_end = con
+                break
+            raise ValueError(
+                "unexpected OMP construct %r at line %d between the site "
+                "ending at line %d and its END block"
+                % (con.head, lineno, search_from))
+        if first_end is None:
+            return None
+        inner = [span[0] - 1 for span in first_end.directive.spans]
+        lo, hi = expand_block(lines, min(inner), max(inner))
+        return (lo, hi)
+
+    def omp_source_lines(self, lines):
+        """Indices of the site's OpenMP-side lines in the source."""
+        out = []
+        if self.elif_idx is not None:
+            out.extend(range(self.elif_idx, self.region[1] + 1))
+        for span in (self.appendage, self.ends):
+            if span:
+                out.extend(range(span[0], span[1] + 1))
+        return out
+
+    def omp_config_lines(self):
+        """The site's OpenMP side as recorded in the config."""
+        entry = self.entry or {}
+        out = []
+        if self.elif_idx is not None:
+            out.append("ELIF")
+            out.extend(entry.get("branch", []))
+            out.append("ENDIF")
+        out.extend(entry.get("appendage", []))
+        out.extend(entry.get("ends", []))
+        return out
+
+
+def detect_sites(lines, directives):
+    """All backend-dispatch sites of the file, in order."""
+    acc_constructs = []
+    omp_constructs = []
+    for d in directives:
+        try:
+            con = td.parse(d)
+        except ValueError:
+            continue
+        (acc_constructs if d.family == "acc" else omp_constructs).append(con)
+
+    sites = []
     i = 0
     n = len(lines)
     while i < n:
         if CPP_IF_OPENACC.match(lines[i].strip()):
-            elif_idx = None
-            end = None
-            nested = False
-            j = i + 1
+            region_end, elif_idx = match_region(lines, i)
+            next_acc_line = None
+            j = region_end + 1
             while j < n:
-                stripped = lines[j].strip()
-                if CPP_ELIF_OMPGPU.match(stripped):
-                    elif_idx = j
-                elif CPP_ENDIF.match(stripped):
-                    end = j
+                if CPP_IF_OPENACC.match(lines[j].strip()):
+                    next_acc_line = j + 1
                     break
-                elif stripped.startswith("#"):
-                    nested = True
                 j += 1
-            if elif_idx is not None and end is not None and not nested:
-                acc_span = (i + 1, elif_idx - 1)
-                omp_span = (elif_idx + 1, end - 1)
-                acc_ok = all(
-                    lines[k].strip().lower().startswith("!$acc")
-                    or not lines[k].strip()
-                    for k in range(acc_span[0], acc_span[1] + 1))
-                omp_lines = [lines[k].strip() for k in
-                             range(omp_span[0], omp_span[1] + 1)
-                             if lines[k].strip()]
-                # Single complete OMP directive: no continuation lines, and
-                # no trailing `&` (which would continue into a following
-                # compiler-conditional tuning block -- the recorded D1+D2
-                # regions).
-                omp_ok = (len(omp_lines) == 1
-                          and omp_lines[0].lower().startswith("!$omp")
-                          and not omp_lines[0].rstrip().endswith("&"))
-                if acc_ok and omp_ok:
-                    regions.append({"region": (i, end),
-                                    "acc_span": acc_span,
-                                    "omp_span": omp_span})
-            i = j
-        i += 1
-    return regions
+            site = Site(lines, i, region_end, elif_idx,
+                        omp_constructs, next_acc_line)
+            sites.append(site)
+            i = site.site_end + 1
+        else:
+            i += 1
+    _assign_keys(sites, acc_constructs)
+    return sites, acc_constructs, omp_constructs
+
+
+def _assign_keys(sites, acc_constructs):
+    """(head, occurrence) keys, counted over site-first constructs only."""
+    counts = {}
+    for site in sites:
+        lo, hi = site.acc_span
+        site.site_acc = [c for c in acc_constructs
+                         if lo <= c.directive.spans[0][0] - 1 <= hi]
+        if not site.site_acc:
+            continue
+        first = site.site_acc[0]
+        counts[first.head] = counts.get(first.head, 0) + 1
+        site.key = (first.head, counts[first.head])
+        site.acc_canonical = [c.canonical() for c in site.site_acc]
+
+
+# ---------------------------------------------------------------------------
+# Config lookup and per-site validation
+# ---------------------------------------------------------------------------
+
+def _config_entries(filename):
+    base = os.path.basename(filename)
+    if base in cfg.CONFIG:
+        return cfg.CONFIG[base]
+    raise SystemExit("generate_omp_variant: no config section for %s" % base)
+def classify_sites(sites, filename):
+    """Attach config entries; classify simple vs config vs unmapped."""
+    entries = _config_entries(filename)
+    used = set()
+    for site in sites:
+        if site.key is None:
+            site.kind = "comment-only"
+            continue
+        single = (site.omp_span is not None and site.appendage is None
+                  and site.omp_span[1] - site.omp_span[0] == 0)
+        if single:
+            site.kind = "simple"
+            continue
+        for idx, cand in enumerate(entries):
+            if (cand["head"], cand["occurrence"]) == site.key \
+                    and idx not in used:
+                site.entry = cand
+                site.kind = "config"
+                used.add(idx)
+                break
+        else:
+            site.kind = "unmapped"
+    unused = [e for i, e in enumerate(entries) if i not in used]
+    return unused
+
+
+def omp_constructs_of(omp_lines):
+    """Parse OMP constructs out of raw directive-bearing lines (cpp allowed
+    between continuation pieces, as in the source)."""
+    scanner = td.Scanner()
+    for lineno, raw in omp_lines:
+        scanner.feed(lineno, raw)
+    result = []
+    for d in scanner.finish():
+        if d.family != "omp":
+            continue
+        try:
+            result.append(td.parse(d))
+        except ValueError:
+            result.append(None)
+    return result
+
+
+def pair_constructs(acc, omp_raw):
+    """Pair one site's ACC constructs against its OMP constructs.
+
+    Mirrors the walk of translate_directives.validate for one site:
+    compiler-conditional OMP duplicates collapse; structural ENDs and
+    dropped WAITs are consumed; anything else must pair and classify.
+    """
+    verdicts = []
+    failures = 0
+    omp = []
+    i = 0
+    while i < len(omp_raw):
+        j = i
+        while j + 1 < len(omp_raw) and omp_raw[j] is not None \
+                and omp_raw[j + 1] is not None \
+                and td._duplicate_variant(omp_raw[j], omp_raw[j + 1]):
+            j += 1
+        omp.append(omp_raw[i])
+        i = j + 1
+    ai = oi = 0
+    while ai < len(acc) or oi < len(omp):
+        a = acc[ai] if ai < len(acc) else None
+        o = omp[oi] if oi < len(omp) else None
+        if a is not None and o is None:
+            verdicts.append("unpaired-acc")
+            failures += 1
+            ai += 1
+            continue
+        if a is not None and a.head == "WAIT":
+            verdicts.append("WAIT-dropped")
+            ai += 1
+            continue
+        if a is None or (o is not None and not td._expected_pair(a, o)):
+            if o is None:
+                verdicts.append("unpaired-acc")
+                failures += 1
+                ai += 1
+                continue
+            verdicts.append("structural-end" if o.head.startswith("END")
+                            else "hand-only %s" % o.head)
+            oi += 1
+            continue
+        gen = td.translate(a)
+        if gen is None:
+            verdicts.append("untranslatable")
+            failures += 1
+            ai += 1
+            continue
+        verdict = td.classify(gen, o)
+        verdicts.append(verdict)
+        if verdict == "MISMATCH":
+            failures += 1
+        ai += 1
+        oi += 1
+    return verdicts, failures
+
+
+def site_omp_lines(site, lines):
+    """The site's OMP side as (lineno, raw) pairs -- from the source spans
+    when the site still carries hand text, else from the config slices."""
+    if site.omp_span is not None or site.appendage is not None \
+            or site.ends is not None:
+        return [(k + 1, lines[k]) for k in site.omp_source_lines(lines)]
+    if site.entry is not None:
+        enumerated = []
+        lineno = 0
+        for raw in site.omp_config_lines():
+            if raw in ("ELIF", "ENDIF"):
+                continue
+            lineno += 1
+            enumerated.append((lineno, raw))
+        return enumerated
+    return []
+
+
+def _simple_site_end_ok(site, lines):
+    """A simple parallel-loop site's END block must be exactly the derived
+    structural END (so the resolver can regenerate it after retirement)."""
+    if site.ends is None:
+        return "simple parallel-loop site has no END block"
+    end_lines = [lines[k] for k in range(site.ends[0], site.ends[1] + 1)]
+    content = [l.strip() for l in end_lines if l.strip()
+               and not l.strip().startswith("#")]
+    expected = "!$omp " + END_HEAD.lower()
+    if len(content) != 1 or content[0].lower() != expected:
+        return "simple site END block is not the bare structural END: %r" \
+            % (content,)
+    return None
+
+
+def _fail_on_problems(sites, unused, path, lines):
+    problems = []
+    for site in sites:
+        where = "line %d" % (site.region[0] + 1)
+        if site.kind == "unmapped":
+            problems.append(
+                "%s: non-simple site %s#%s has no config entry"
+                % (where, site.key[0], site.key[1]))
+            continue
+        if site.entry is not None:
+            if site.entry.get("acc") != site.acc_canonical:
+                problems.append(
+                    "%s: config entry %s#%s ACC signature drifted:\n"
+                    "      config: %s\n      source: %s"
+                    % (where, site.key[0], site.key[1],
+                       site.entry.get("acc"), site.acc_canonical))
+            if site.elif_idx is not None:
+                source_side = [lines[site.elif_idx]]
+                source_side.extend(
+                    lines[k] for k in range(site.elif_idx + 1,
+                                            site.region[1]))
+                source_side.append(lines[site.region[1]])
+                config_side = ([lines[site.elif_idx]]
+                               + site.entry.get("branch", [])
+                               + [lines[site.region[1]]])
+            else:
+                source_side = []
+                config_side = []
+            for span in (site.appendage, site.ends):
+                if span:
+                    source_side.extend(lines[span[0]:span[1] + 1])
+            config_side.extend(site.entry.get("appendage", []))
+            config_side.extend(site.entry.get("ends", []))
+            if source_side != config_side:
+                problems.append(
+                    "%s: config slices for %s#%s do not match the source"
+                    % (where, site.key[0], site.key[1]))
+        if site.kind == "simple":
+            head = site.key[0] if site.key else ""
+            if head == "PARALLEL LOOP":
+                problem = _simple_site_end_ok(site, lines)
+                if problem:
+                    problems.append("%s: %s" % (where, problem))
+        raw = site_omp_lines(site, lines)
+        verdicts, failures = pair_constructs(site.site_acc,
+                                             omp_constructs_of(raw))
+        site.verdicts = verdicts
+        if failures:
+            problems.append(
+                "%s: site %s pairing reports %s"
+                % (where, site.key, verdicts))
+    if unused:
+        for entry in unused:
+            problems.append("unused config entry %s#%s"
+                            % (entry["head"], entry["occurrence"]))
+    if problems:
+        for p in problems:
+            print("   CONFIG PROBLEM: %s" % p)
+        raise SystemExit("generate_omp_variant: %d problem(s) in %s"
+                         % (len(problems), path))
+
+
+# ---------------------------------------------------------------------------
+# Modes
+# ---------------------------------------------------------------------------
+
+def _analyze(in_path, config_key=None):
+    with open(in_path) as handle:
+        lines = handle.read().splitlines()
+    directives = td.scan_file(in_path)
+    sites, acc_constructs, omp_constructs = detect_sites(lines, directives)
+    unused = classify_sites(sites, config_key or in_path)
+    _fail_on_problems(sites, unused, in_path, lines)
+    return lines, sites, acc_constructs
+
+
+def _covered_spans(sites):
+    covered = set()
+    for site in sites:
+        covered.update(range(site.region[0], site.region[1] + 1))
+        for span in (site.appendage, site.ends):
+            if span:
+                covered.update(range(span[0], span[1] + 1))
+    return covered
+
+
+def _stray_directives(lines, sites):
+    covered = _covered_spans(sites)
+    return [k for k, line in enumerate(lines)
+            if (is_omp_directive(line) or is_acc_directive(line))
+            and k not in covered]
+
+
+def generate(in_path, out_path, config_key=None):
+    """In-place variant: simple sites from the translation, config sites
+    from the recorded slices.  Byte fixed point on the committed sources."""
+    lines, sites, acc_constructs = _analyze(in_path, config_key)
+
+    replacements = []
+    for site in sites:
+        if site.kind == "simple":
+            lo, hi = site.acc_span
+            construct = next(
+                (c for c in acc_constructs
+                 if lo <= c.directive.spans[0][0] - 1 <= hi), None)
+            gen = td.translate(construct)
+            if gen is None:
+                continue
+            start, stop = site.omp_span
+            indent = re.match(r"\s*", lines[start]).group(0)
+            new_lines = [indent + l for l in wrap_directive(gen.canonical())]
+            replacements.append((start, stop, new_lines))
+        elif site.kind == "config":
+            entry = site.entry
+            if site.elif_idx is not None:
+                replacements.append((
+                    site.elif_idx, site.region[1],
+                    [lines[site.elif_idx]] + entry.get("branch", [])
+                    + [lines[site.region[1]]]))
+            for key_name in ("appendage", "ends"):
+                span = getattr(site, key_name)
+                if span is not None:
+                    replacements.append((
+                        span[0], span[1], entry.get(key_name, [])))
+    changed = 0
+    for start, stop, new_lines in replacements:
+        if lines[start:stop + 1] != new_lines:
+            changed += 1
+            print("   NOTE line %d: replaced hand text" % (start + 1))
+            print("     was: %s" % lines[start].strip()[:100])
+            print("     now: %s" % new_lines[0].strip()[:100] if new_lines
+                  else "     now: <removed>")
+    replacements.reverse()
+    for start, stop, new_lines in replacements:
+        lines[start:stop + 1] = new_lines
+
+    with open(out_path, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+    print("generated %s: %d site spans, %d changed (%d ACC constructs)"
+          % (out_path, len(replacements), changed, len(acc_constructs)))
+    return out_path
+
+
+def resolve(in_path, out_path):
+    """Backend-resolved OpenMP product: OpenMP text unconditional at every
+    site, ACC branch and backend scaffolding dropped."""
+    lines, sites, acc_constructs = _analyze(in_path)
+    stray = _stray_directives(lines, sites)
+    if stray:
+        raise SystemExit(
+            "resolve: directives outside any site, first at line %d"
+            % (stray[0] + 1))
+
+    replacements = []
+    for site in sites:
+        if site.kind == "simple":
+            lo, hi = site.acc_span
+            construct = next(
+                (c for c in acc_constructs
+                 if lo <= c.directive.spans[0][0] - 1 <= hi), None)
+            gen = td.translate(construct)
+            if gen is not None:
+                indent = re.match(r"\s*",
+                                  lines[site.omp_span[0]]).group(0)
+                new_lines = [indent + l
+                             for l in wrap_directive(gen.canonical())]
+                replacements.append((site.region[0], site.region[1],
+                                     new_lines))
+                if construct.head == "PARALLEL LOOP" and site.ends:
+                    indent = re.match(r"\s*",
+                                      lines[site.ends[0] + 1]).group(0)
+                    replacements.append((site.ends[0], site.ends[1],
+                                         [indent + "!$OMP " + END_HEAD]))
+        elif site.kind == "config":
+            entry = site.entry
+            replacements.append((site.region[0], site.region[1],
+                                 entry.get("branch", [])))
+            for key_name in ("appendage", "ends"):
+                span = getattr(site, key_name)
+                if span is not None:
+                    replacements.append((span[0], span[1],
+                                         entry.get(key_name, [])))
+        # comment-only regions are left verbatim
+    replacements.reverse()
+    for start, stop, new_lines in replacements:
+        lines[start:stop + 1] = new_lines
+
+    with open(out_path, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+    print("resolved %s: %d sites (%d config, %d simple)"
+          % (out_path, len(sites),
+             sum(1 for s in sites if s.kind == "config"),
+             sum(1 for s in sites if s.kind == "simple")))
+    return out_path
+
+
+def strip(in_path, out_path):
+    """Remove the entire OpenMP side (retirement transformation)."""
+    lines, sites, acc_constructs = _analyze(in_path)
+    doomed = set()
+    for site in sites:
+        if site.kind == "comment-only":
+            continue
+        if site.elif_idx is not None:
+            doomed.update(range(site.elif_idx, site.region[1]))
+        for span in (site.appendage, site.ends):
+            if span:
+                doomed.update(range(span[0], span[1] + 1))
+    out = [line for k, line in enumerate(lines) if k not in doomed]
+    leftovers = [k for k, line in enumerate(out) if is_omp_directive(line)]
+    if leftovers:
+        raise SystemExit("strip: OMP directives remain, first at line %d"
+                         % (leftovers[0] + 1))
+    with open(out_path, "w") as handle:
+        handle.write("\n".join(out) + "\n")
+    print("stripped %s: removed %d of %d lines"
+          % (out_path, len(lines) - len(out), len(lines)))
+    return out_path
+
+
+def scaffold_config(in_path):
+    """Print ready-to-paste config entries extracted from the source."""
+    with open(in_path) as handle:
+        lines = handle.read().splitlines()
+    directives = td.scan_file(in_path)
+    sites, acc_constructs, omp_constructs = detect_sites(lines, directives)
+    classify_sites(sites, in_path)
+    print("    # %s" % os.path.basename(in_path))
+    for site in sites:
+        if site.kind != "unmapped" or site.key is None:
+            continue
+        branch = []
+        if site.elif_idx is not None:
+            branch = [lines[k] for k in range(site.elif_idx + 1,
+                                              site.region[1])]
+        appendage = [lines[k] for k in range(site.appendage[0],
+                                             site.appendage[1] + 1)] \
+            if site.appendage else []
+        ends = [lines[k] for k in range(site.ends[0], site.ends[1] + 1)] \
+            if site.ends else []
+        print("        {")
+        print('         "head": %r, "occurrence": %d,' % site.key)
+        print('         "acc": %r,' % (site.acc_canonical,))
+        print('         "branch": %r,' % (branch,))
+        print('         "appendage": %r,' % (appendage,))
+        print('         "ends": %r,' % (ends,))
+        print('         "note": "TODO",')
+        print("        },")
+    return 0
+
+
+def inventory(in_path):
+    with open(in_path) as handle:
+        lines = handle.read().splitlines()
+    directives = td.scan_file(in_path)
+    sites, acc_constructs, omp_constructs = detect_sites(lines, directives)
+    unused = classify_sites(sites, in_path)
+    failures = 0
+    print("== %s: %d ACC constructs, %d OMP constructs, %d sites"
+          % (in_path, len(acc_constructs), len(omp_constructs), len(sites)))
+    for site in sites:
+        span = site.region[0] + 1, site.site_end + 1
+        key = ("%s#%s" % site.key) if site.key else "-"
+        verdicts = ",".join(site.verdicts or []) or "-"
+        print("   lines %5d-%-5d %-12s %-16s %s"
+              % (span[0], span[1], site.kind, key, verdicts))
+        if site.kind == "unmapped":
+            failures += 1
+    if unused:
+        failures += 1
+        for entry in unused:
+            print("   UNUSED config entry %s#%s"
+                  % (entry["head"], entry["occurrence"]))
+    stray = _stray_directives(lines, sites)
+    if stray:
+        failures += 1
+        print("   STRAY directives outside sites, first at line %d"
+              % (stray[0] + 1))
+    print("INVENTORY %s" % ("FAILED" if failures else "PASSED"))
+    return 1 if failures else 0
 
 
 def wrap_directive(text, sentinel="!$OMP", width=100):
@@ -122,80 +796,23 @@ def wrap_directive(text, sentinel="!$OMP", width=100):
     return lines
 
 
-def acc_constructs_in(path, lines):
-    """Parsed ACC constructs of the file (skips unparsable directives)."""
-    constructs = []
-    for d in td.scan_file(path):
-        if d.family != "acc":
-            continue
-        try:
-            constructs.append(td.parse(d))
-        except ValueError:
-            continue
-    return constructs
-
-
-def generate(in_path, out_path):
-    with open(in_path) as handle:
-        lines = handle.read().splitlines()
-
-    regions = find_regions(lines)
-    constructs = acc_constructs_in(in_path, lines)
-
-    # Collect replacements against the original line indices, then apply in
-    # reverse so earlier spans stay valid when a wrap changes line counts.
-    replacements = []
-    for region in regions:
-        lo, hi = region["acc_span"]
-        construct = next(
-            (c for c in constructs
-             if lo <= c.directive.spans[0][0] - 1 <= hi), None)
-        if construct is None:
-            continue
-        gen = td.translate(construct)
-        if gen is None:
-            continue
-        start, stop = region["omp_span"]
-        indent = re.match(r"\s*", lines[start]).group(0)
-        new_lines = [indent + l for l in wrap_directive(gen.canonical())]
-        if lines[start:stop + 1] != new_lines:
-            replacements.append((start, stop, new_lines,
-                                 lines[start].strip()))
-        else:
-            replacements.append((start, stop, new_lines, None))
-    replacements.reverse()
-
-    replaced = 0
-    notes = []
-    for start, stop, new_lines, was in replacements:
-        lines[start:stop + 1] = new_lines
-        replaced += 1
-        if was is not None:
-            notes.append((start + 1, was, new_lines[0].strip()))
-
-    with open(out_path, "w") as handle:
-        handle.write("\n".join(lines) + "\n")
-    print(f"generated {out_path}: {replaced}/{len(regions)} simple regions "
-          f"regenerated ({len(constructs)} ACC constructs, "
-          f"{len(regions)} simple of them)")
-    for lineno, old, new in notes:
-        print(f"   NOTE line {lineno}: replaced hand text")
-        print(f"     was: {old[:100]}")
-        print(f"     now: {new[:100]}")
-    return out_path
-
-
 def check(in_path, out_path):
-    """Diff confined to simple regions; pairing intact; idempotent."""
+    """Fixed point against the input; pairing intact; idempotent."""
     failures = 0
     with open(in_path) as a, open(out_path) as b:
         a_lines, b_lines = a.read().splitlines(), b.read().splitlines()
 
-    regions = find_regions(a_lines)
+    directives = td.scan_file(in_path)
+    sites, acc_constructs, omp_constructs = detect_sites(a_lines, directives)
     allowed = set()
-    for region in regions:
-        start, stop = region["omp_span"]
-        allowed.update(range(start, stop + 1))
+    for site in sites:
+        if site.kind == "comment-only":
+            continue
+        if site.elif_idx is not None:
+            allowed.update(range(site.elif_idx, site.region[1] + 1))
+        for span in (site.appendage, site.ends):
+            if span:
+                allowed.update(range(span[0], span[1] + 1))
 
     changed = 0
     for tag, i1, i2, _, _ in difflib.SequenceMatcher(
@@ -206,11 +823,18 @@ def check(in_path, out_path):
         changed += i2 - i1
         if outside:
             failures += 1
-            print(f"   CHECK FAILED: changed lines outside simple regions "
-                  f"(first at input line {outside[0] + 1})")
+            print("   CHECK FAILED: changed lines outside site spans "
+                  "(first at input line %d)" % (outside[0] + 1))
             break
-    print(f"   diff: {changed} changed lines, all inside the "
-          f"{len(regions)} simple regions")
+    print("   diff: %d changed lines, all inside the %d sites"
+          % (changed, len(sites)))
+
+    if a_lines != b_lines:
+        failures += 1
+        print("   CHECK FAILED: output is not byte-identical to the input "
+              "(the config must fully regenerate the hand OpenMP text)")
+    else:
+        print("   fixed point: output equals the committed source")
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -222,13 +846,11 @@ def check(in_path, out_path):
     else:
         print("   pairing validator clean on the generated file")
 
-    # Idempotence: regenerating from the output must be a fixed point.
-    import tempfile
-    import os
     fd, tmp = tempfile.mkstemp(suffix=".F90")
     os.close(fd)
     try:
-        generate(out_path, tmp)
+        generate(out_path, tmp,
+                 config_key=os.path.basename(in_path))
         with open(out_path) as b, open(tmp) as t:
             if b.read() != t.read():
                 failures += 1
@@ -239,7 +861,7 @@ def check(in_path, out_path):
         os.unlink(tmp)
 
     if failures:
-        print(f"CHECK FAILED ({failures})")
+        print("CHECK FAILED (%d)" % failures)
         return 1
     print("CHECK PASSED")
     return 0
@@ -248,9 +870,25 @@ def check(in_path, out_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--resolve", action="store_true")
+    parser.add_argument("--strip", action="store_true")
+    parser.add_argument("--inventory", action="store_true")
+    parser.add_argument("--scaffold-config", action="store_true")
     parser.add_argument("source")
-    parser.add_argument("output")
+    parser.add_argument("output", nargs="?")
     args = parser.parse_args()
+    if args.inventory:
+        return inventory(args.source)
+    if args.scaffold_config:
+        return scaffold_config(args.source)
+    if not args.output:
+        parser.error("an output path is required unless --inventory is given")
+    if args.resolve:
+        resolve(args.source, args.output)
+        return 0
+    if args.strip:
+        strip(args.source, args.output)
+        return 0
     generate(args.source, args.output)
     if args.check:
         return check(args.source, args.output)

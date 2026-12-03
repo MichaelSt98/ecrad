@@ -22,6 +22,25 @@ import sys
 MARKER = re.compile(r"^(?:#line |\s*#\s*\d+)")
 
 
+def blank_comments(lines):
+    """Blank plain comment lines before comparison.
+
+    Comments cannot affect compilation (the preprocessed text is compared
+    for compiled-text equality), while directive lines carry the `!$`
+    sentinel and are always compared.  This absorbs benign drift such as
+    __LINE__ expansions inside commented-out debug statements and comments
+    that lived inside dropped ACC branches.
+    """
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("!") and not stripped.startswith("!\$"):
+            out.append("")
+        else:
+            out.append(line)
+    return out
+
+
 def preprocess(compiler, flags, path):
     cmd = [compiler] + flags + [path]
     try:
@@ -55,6 +74,7 @@ def main():
     # genuine content differences show up.
     old = [line.replace(args.files[0], "<FILE>") for line in old]
     new = [line.replace(args.files[1], "<FILE>") for line in new]
+    old, new = blank_comments(old), blank_comments(new)
     if old == new:
         print("preprocess_diff: IDENTICAL (%d lines, %s %s)"
               % (len(old), args.compiler, " ".join(flags)))
