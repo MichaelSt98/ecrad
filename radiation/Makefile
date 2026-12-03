@@ -10,7 +10,7 @@ SOURCES = radiation_aerosol.F90 radiation_config.F90 \
 	radiation_spartacus_sw.F90 radiation_cloud_cover.F90 \
 	radiation_spartacus_lw.F90 radiation_pdf_sampler.F90 \
 	radiation_aerosol_optics.F90 radiation_aerosol_optics_data.F90 \
-	radiation_ifs_rrtm.F90 	radiation_adding_ica_sw.F90 \
+	radiation_ifs_rrtm.F90 	radiation_ifs_rrtm_host.F90 	radiation_adding_ica_sw.F90 \
 	radiation_mcica_sw.F90	radiation_cloud_generator.F90 \
 	radiation_mcica_lw.F90	radiation_cloud_generator_acc.F90	radiation_adding_ica_lw.F90 \
 	radiation_mcica_acc_sw.F90	radiation_mcica_acc_lw.F90 \

@@ -12,11 +12,20 @@
 ! Author:  Robin Hogan
 ! Email:   r.j.hogan@ecmwf.int
 !
+! CPU FALLBACK PATH: In OpenACC builds this solver delegates immediately to
+! solver_mcica_acc_gpoint_lw. In CPU-only builds of ISolverMcICAACC the flat
+! implementation below executes instead. Its numerics intentionally differ
+! from solver_mcica_lw (it always uses the vectorizable cloud generator and
+! other GPU-bring-up simplifications); see test/common/run_m1_parity.sh and
+! ECRAD_GPU_PORTING.md section 5. Do not "simplify" it away without deciding
+! the fate of the CPU McICA-ACC option first.
+!
 ! Modifications
 !   2017-04-11  R. Hogan  Receive emission/albedo rather than planck/emissivity
 !   2017-04-22  R. Hogan  Store surface fluxes at all g-points
 !   2017-07-12  R. Hogan  Call fast adding method if only clouds scatter
 !   2017-10-23  R. Hogan  Renamed single-character variables
+!   2026-12-03  Documented CPU-fallback role after parity study
 
 #include "ecrad_config.h"
 

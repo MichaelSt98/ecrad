@@ -45,6 +45,7 @@ set( radiation_SOURCES
         radiation_ice_optics_fu.F90
         radiation_ice_optics_yi.F90
         radiation_ifs_rrtm.F90
+        radiation_ifs_rrtm_host.F90
         radiation_interface.F90
         radiation_liquid_optics_jahangir.F90
         radiation_liquid_optics_nielsen.F90
