@@ -266,6 +266,30 @@ are generated rather than checked.
     reference (45.224 ms at a40f59a) compares to 43.986 ms today (base) and
     43.988 ms (branch) — consistent, slightly faster allocation.
 
+### M5 tooling-layer validation (build-system rerun) — 2026-12-03
+
+The M4/M5 commits change no compiled source, but they edit the build
+system — the one coupling channel that can move flags or features
+without touching Fortran.  Evidence that the channel is clean:
+
+- All three GPU-adjacent build dirs (acc, omp, tc-node-sp) were
+  reconfigured through the new root `CMakeLists.txt` and rebuilt:
+  converged with **0 pending steps** and unchanged flags
+  (`-acc -O3 -Mrecursive -gpu=cc80 -DECRAD_BENCHMARK` on the TC-node SP
+  recipe, matching the recorded recipe exactly).
+- Full-node recorded-protocol rerun with the reconfigured branch build
+  (job 36278041, 4×A100, SP): **gate PASS** — every GPU output
+  bit-identical vs the frozen reference `ecckd-tc-sp-node-34296645`
+  *and* the pinned milestone outputs
+  (`ecckd-tc-device-flags-milestone-34350429-sp`), sanitizer CLEAN,
+  m2/base medians 1.0013 / 0.9965 / 1.0024 / 1.0018 / **0.9840**
+  (full-shard tile-8192) — all within the 0.5% gate.  The wider spread
+  vs the 36266610 run (0.9994–1.0007) is allocation-to-allocation
+  variance; both runs pass with the same binaries' semantics.
+- ctest: 215/215 on the CPU build, including the three S2S gates
+  (`ecrad_s2s_directive_equivalence`, `ecrad_s2s_loki_gates`,
+  `ecrad_s2s_generation_determinism`).
+
 ## 6. Duplication ledger (after M2)
 
 Dissolved by M2: the per-backend McICA g-point solver twins (4 files → 2),
