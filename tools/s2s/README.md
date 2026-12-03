@@ -259,6 +259,36 @@ coverage is complete: **all 20 (LW) / 14 (SW) sites classify -- 7 simple
 sites each plus 13 (LW) / 7 (SW) config-mapped -- and the resolved
 product equals the pre-retirement reference byte for byte**.
 
+## g0_taumol_compare.py
+
+G0 probe (roadmap step G0): per-element arithmetic comparison of the
+taumol band twins — every `rrtm_taumolN.F90` / `srtm_taumolN.F90`
+against its `_gpu` counterpart.  Statements are extracted (joined over
+continuations, comments stripped), names are folded onto the
+counterpart's spelling (p_/k_/z_ dummy prefixes, `tau`→`taug`,
+`jlay/jlon/iplon` index renames), index tokens and redundant
+parentheses are dropped, and the key is an ORDERED token sequence —
+so operand order in flat addition chains (rounding-relevant) must
+correspond, while the recorded g-point-leading coefficient
+permutations and whole-array vs per-element forms are absorbed.
+
+Value-preserving classes the probe absorbs (each justified in the
+source comments): clamp fusion (`X=min(K,X)` and `IF (X>=K) X=K` →
+fused `min`), the GPU `MOD1(x)` helper and its inlined `x - AINT(x)`
+form (both bit-equal to `MOD(x, 1.0)`), the aerosol term (`ZTAUAERL`
+is zero-initialised in `radiation_ifs_rrtm{,_gpu}.F90` — ecrad handles
+aerosols in its own optics — so `+ P_TAUAERL` adds +0.0), CPU dead
+stores (e.g. `Z_FMN2OMF`), and the GPU restructuring scaffolding
+(laytrop_min/max bounds, `ixlow/ixhigh/ixc/icl/ich` gather machinery,
+`fac2XX` zeroing, `1:ngN` g-vector sections).
+
+Verdicts per band: `SEQUENCE-EQUAL`, `CPU-SUBSET (scaffold extras
+only)`, `RECORDED-DEVIATION (accepted set)` — band 7's specparm forms
+(pinned exact keys in `ACCEPTED_CPU_ONLY`/`ACCEPTED_GPU_ONLY`) — or
+`DIFFER` (exit 1).  Wired as gate 3 of `test/common/
+run_s2s_validation.sh`; see ECRAD_GPU_PORTING.md §6 for the full G0
+finding.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
