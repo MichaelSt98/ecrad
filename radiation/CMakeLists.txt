@@ -53,8 +53,8 @@ set( radiation_SOURCES
         radiation_liquid_optics_socrates.F90
         radiation_lw_derivatives.F90
         radiation_matrix.F90
-        radiation_mcica_omp_lw.F90
-        radiation_mcica_omp_sw.F90
+        radiation_mcica_gpoint_lw.F90
+        radiation_mcica_gpoint_sw.F90
         radiation_mcica_acc_lw.F90
         radiation_mcica_acc_sw.F90
         radiation_mcica_lw.F90
@@ -81,12 +81,6 @@ set( radiation_SOURCES
 )
 
 ecrad_select_gpu_sources( radiation_SOURCES )
-
-if( HAVE_ACC )
-    list( APPEND radiation_SOURCES
-        radiation_mcica_acc_gpoint_lw.F90
-        radiation_mcica_acc_gpoint_sw.F90 )
-endif()
 
 # Opt-in per-translation-unit tuning. Leave defaults uncapped: occupancy alone
 # does not establish a speedup, and forcing fewer registers can cause spills.

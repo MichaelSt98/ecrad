@@ -229,8 +229,8 @@ contains
     use radiation_mcica_lw,       only : solver_mcica_lw
     use radiation_mcica_acc_sw,   only : solver_mcica_acc_sw
     use radiation_mcica_acc_lw,   only : solver_mcica_acc_lw
-    use radiation_mcica_omp_sw,   only : solver_mcica_omp_sw
-    use radiation_mcica_omp_lw,   only : solver_mcica_omp_lw
+    use radiation_mcica_gpoint_sw,only : solver_mcica_gpoint_sw
+    use radiation_mcica_gpoint_lw,only : solver_mcica_gpoint_lw
     use radiation_cloudless_sw,   only : solver_cloudless_sw
     use radiation_cloudless_lw,   only : solver_cloudless_lw
     use radiation_homogeneous_sw, only : solver_homogeneous_sw
@@ -616,9 +616,10 @@ contains
           !$ACC WAIT(1)
 #endif
         else if (config%i_solver_lw == ISolverMcICAACC) then
-          ! Compute fluxes using the McICA ACC longwave solver
-#if defined(OMPGPU)
-          call solver_mcica_omp_lw(nlev,istartcol,iendcol, &
+          ! Compute fluxes using the McICA longwave solver (g-point
+          ! kernels on GPU, flat fallback on CPU)
+#if defined(_OPENACC) || defined(OMPGPU)
+          call solver_mcica_gpoint_lw(nlev,istartcol,iendcol, &
                &  config, single_level, cloud, &
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, &
                &  g_lw_cloud, planck_hl, lw_emission, lw_albedo, flux)
@@ -720,9 +721,10 @@ contains
           !$ACC WAIT(1)
 #endif
         else if (config%i_solver_sw == ISolverMcICAACC) then
-          ! Compute fluxes using the McICA ACC shortwave solver
-#if defined(OMPGPU)
-          call solver_mcica_omp_sw(nlev,istartcol,iendcol, &
+          ! Compute fluxes using the McICA shortwave solver (g-point
+          ! kernels on GPU, flat fallback on CPU)
+#if defined(_OPENACC) || defined(OMPGPU)
+          call solver_mcica_gpoint_sw(nlev,istartcol,iendcol, &
                &  config, single_level, cloud, &
                &  od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, &
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &

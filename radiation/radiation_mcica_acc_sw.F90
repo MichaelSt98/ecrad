@@ -13,7 +13,7 @@
 ! Email:   r.j.hogan@ecmwf.int
 !
 ! CPU FALLBACK PATH: In OpenACC builds this solver delegates immediately to
-! solver_mcica_acc_gpoint_sw. In CPU-only builds of ISolverMcICAACC the flat
+! solver_mcica_gpoint_sw. In CPU-only builds of ISolverMcICAACC the flat
 ! implementation below executes instead. Its numerics intentionally differ
 ! from solver_mcica_sw (it always uses the vectorizable cloud generator and
 ! other GPU-bring-up simplifications); see test/common/run_m1_parity.sh and
@@ -69,7 +69,7 @@ contains
     use radiation_cloud_cover, only    : beta2alpha, MaxCloudFrac
 
 #ifdef _OPENACC
-    use radiation_mcica_acc_gpoint_sw, only : solver_mcica_acc_gpoint_sw
+    use radiation_mcica_gpoint_sw, only : solver_mcica_gpoint_sw
 #endif
 
 #ifdef HAVE_NVTX
@@ -189,7 +189,7 @@ contains
     end if
 
 #ifdef _OPENACC
-    call solver_mcica_acc_gpoint_sw(nlev, istartcol, iendcol, config, single_level, cloud, &
+    call solver_mcica_gpoint_sw(nlev, istartcol, iendcol, config, single_level, cloud, &
          & od, ssa, g, od_cloud, ssa_cloud, g_cloud, albedo_direct, albedo_diffuse, incoming_sw, flux)
     if (lhook) call dr_hook('radiation_mcica_acc_sw:solver_mcica_acc_sw',1,hook_handle)
 #ifdef HAVE_NVTX
