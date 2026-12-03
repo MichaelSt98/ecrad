@@ -290,6 +290,53 @@ without touching Fortran.  Evidence that the channel is clean:
   (`ecrad_s2s_directive_equivalence`, `ecrad_s2s_loki_gates`,
   `ecrad_s2s_generation_determinism`).
 
+### Full-matrix campaign (both scheme paths, CPU + GPU) — 2026-12-03
+
+Job 36299564 (4x A100 + 128 physical cores, SP, 16960 columns; medians over
+8 process repeats x 10 iterations): base `c669b7c` vs the maintenance
+branch, each running BOTH scheme paths on the same binaries via namelist
+choice — ecCKD+Tripleclouds (frozen benchmark namelist) and
+RRTMG-IFS+McICA-ACC (`test/common/full_matrix_rrtmg_mcica.nam`, the frozen
+namelist with only gas model and solver names changed).  Medians in ms:
+
+| scheme / tree | CPU8  | CPU32 | GPU-32 | GPU-32-tiled | GPU-1024 | GPU-1024-tiled | full-shard |
+|---|---|---|---|---|---|---|---|
+| ecCKD+TC, base      | 76.78 | 96.87 | 567.64 | 54.64 | 53.99 | 57.74 | 44.35 |
+| ecCKD+TC, maint     | 76.52 | 96.68 | 566.24 | 54.38 | 54.03 | 57.72 | 42.64 |
+| RRTMG+McICA, base   | 214.33 | 355.60 | 1032.45 | 118.33 | 118.93 | 122.13 | 86.32 |
+| RRTMG+McICA, maint  | 214.37 | 355.18 | 1033.50 | 118.25 | 118.85 | 121.74 | 86.12 |
+
+- Exactness (all enforced by `test/common/full_matrix_gate.py`): TC GPU
+  bit-identical to the frozen SP reference for every case/rank on both
+  trees; TC CPU maint-vs-base bit-identical; RRTMG+McICA maint-vs-base
+  bit-identical for every case/rank/repeat; McICA tile-8192 bit-identical
+  to the default NPROMA-32 GPU case (execution-tile invariance of the
+  stochastic path).  TC CPU vs the frozen campaign's CPU outputs is
+  RECORDED, not enforced: that reference was built from 7a21499 with a
+  different CPU build recipe — only its 6 flux/derivative outputs differ
+  (max 4.06 W/m2 flux_net_lw), all 7 non-flux variables exact.
+- McICA seed semantics (why cross-NPROMA equality is not a gate): the
+  benchmark drivers restart the McICA seed at one in each model block
+  (faithful IFS emulation, `ifs_blocking.F90` / the blocked drivers), so
+  cpu-nproma-8 and cpu-nproma-32 legitimately sample different cloud
+  fields (observed 44 W/m2 flux_net_lw difference).  The harness gained
+  an opt-in `--per-case-reference` mode for such schemes (per-case,
+  per-rank repeat determinism); the TC protocol is unchanged.
+- Timing gate (maint/base <= 0.5% per case): PASS on all 14 cells
+  (0.9614 .. 1.0010).  Protocol note: with all-maint-after-all-base
+  ordering and 5 repeats, the launch-bound gpu-nproma-32 case measured
+  1.0142 on binaries bit-identical to those that measured 1.0024 (job
+  36278041) and 1.0005 (36266610) — measurement variance plus node-drift
+  order bias, not a code change; interleaving the base/maint pairs and 8
+  repeats removed it (0.9975 in this job).
+- Historical anchors: the recorded full-shard reference 45.224 ms
+  (a40f59a) compares to 44.35 (base) / 42.64 (maint) here.  The earlier
+  RRTMG+McICA campaign rows (159.27 / 243.62 ms CPU) came from a
+  different branch with a different CPU McICA work layout; within this
+  port's lineage CPU McICA is 214 / 356 ms and bit-identical between
+  base and maint.  The maxreg128 row is not applicable (register-limit
+  knob not present in these trees).
+
 ## 6. Duplication ledger (after M2)
 
 Dissolved by M2: the per-backend McICA g-point solver twins (4 files → 2),

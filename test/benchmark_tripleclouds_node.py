@@ -256,6 +256,13 @@ def main():
                         help="Report SP CPU/GPU flux differences; freeze outputs for later candidate checks")
     parser.add_argument("--gpu-reference", type=Path,
                         help="Frozen SP matrix directory; candidates must also reproduce its GPU outputs")
+    parser.add_argument("--per-case-reference", action="store_true",
+                        help="Validate each case against its own first repeat (per rank) instead of "
+                             "the first case's output.  Required for stochastic schemes whose "
+                             "sampling depends on the logical NPROMA: the benchmark drivers restart "
+                             "the McICA seed at one in each model block, so cpu-nproma-8 and "
+                             "cpu-nproma-32 legitimately sample different (equally valid) cloud "
+                             "fields.  Within-case repeat determinism is still enforced.")
     args = parser.parse_args()
     if not args.gpu_only and args.cpu is None:
         raise ValueError("--cpu is required unless --gpu-only")
@@ -333,10 +340,20 @@ def main():
                         raise ValueError(f"{log}: expected {marker} {expected}, got {actual}")
                     if batch_blocks and "ACC_SOURCE_RESIDENT enabled" not in log.read_text():
                         raise ValueError(f"{log}: requested resident execution tiles were not enabled")
-                if reference is None:
-                    reference = outputs[0]
-                errors = compare(reference, outputs, enforce_flux_tolerances=(
-                    args.precision == "dp" or kind == "cpu"))
+                if args.per_case_reference:
+                    # Case-local validation: repeat k vs repeat 0, per rank.
+                    errors = {}
+                    if rep > 0:
+                        for rank in range(len(outputs)):
+                            errors.update(compare(
+                                root / f"{label}-p0-r{rank}.nc", [outputs[rank]],
+                                enforce_flux_tolerances=(
+                                    args.precision == "dp" or kind == "cpu")))
+                else:
+                    if reference is None:
+                        reference = outputs[0]
+                    errors = compare(reference, outputs, enforce_flux_tolerances=(
+                        args.precision == "dp" or kind == "cpu"))
                 group = {"iterations": timing(logs, args.iterations), "end_to_end_seconds": elapsed,
                          "max_abs_errors": errors}
                 if args.precision == "sp" and kind == "gpu" and args.gpu_reference:
