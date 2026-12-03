@@ -112,6 +112,14 @@ M4 design input from the first Loki smoke tests on
   parse, splitting them again on output.  This matches the M2 architecture
   (directive translation is a table-driven step on directive lines, not
   through Loki IR) and the "S2S only for mechanical artifacts" boundary.
+- Precedent for the compile-time stage (M5): the benchmarking fork
+  (`/perm/nams/ecrad-benchmarking/ecrad-gpu`) already wired Loki into the
+  ecRad build as an ecbuild feature — `FEATURE LOKI` with
+  `REQUIRED_PACKAGES "loki"`, a `LOKI_MODE` cache variable (default `scc`),
+  and a parallel `ecrad_loki.${PREC}` library target built from the same
+  per-directory source lists via `add_subdirectory(loki)`.  Our compile-time
+  stage can adopt this wiring pattern against a plain upstream-Loki install;
+  the transformation configuration itself lives in this repo.
 
 ## 4. Compiler-workaround inventory (must survive refactors)
 
