@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 from threading import Lock
@@ -16,6 +17,11 @@ VARIANTS = {
     "omp-tiled": ("omp-tiled", "OMP"),
     "optimized-acc": ("optimized", "ACC"),
     "optimized-omp": ("optimized", "OMP"),
+    # Milestone paired-benchmark variants: the maintenance branch's own base
+    # tree, from an absolute worktree path supplied via ECRAD_BENCH_BASE_TREE.
+    "base-cpu": ("base", "CPU"),
+    "base-acc": ("base", "ACC"),
+    "base-omp": ("base", "OMP"),
 }
 PINS = {
     "acc-opt": "0d7a8092e884ccb8c4d7f60f1cccb461c876ed86",
@@ -62,8 +68,13 @@ def build(label):
     source, mode = VARIANTS[label]
     directory = ROOT / "builds" / label
     flags = "-O3 -Mrecursive" + (" -gpu=cc80" if mode != "CPU" else "")
-    source_path = ROOT.parents[1] if source == "optimized" else source_tree(source)
     if source == "optimized":
+        source_path = ROOT.parents[1]
+    elif source == "base":
+        source_path = Path(os.environ["ECRAD_BENCH_BASE_TREE"])
+    else:
+        source_path = source_tree(source)
+    if source in ("optimized", "base"):
         flags += " -DECRAD_BENCHMARK"
     command = [
         "cmake", "-S", str(source_path), "-B", str(directory), "-G", "Ninja",
@@ -77,7 +88,7 @@ def build(label):
         "-DENABLE_OMP=" + ("OFF" if mode == "ACC" else "ON"),
         "-DENABLE_GPU=" + ("OFF" if mode == "CPU" else "ON"),
     ]
-    if source in ("current", "optimized"):
+    if source in ("current", "optimized", "base"):
         command.append("-DECRAD_GPU_BACKEND=" + mode)
     for stage, args in (("configure", command), ("build", [
         "cmake", "--build", str(directory), "--target", "ecrad_ifs_blocked_sp", "--parallel", "6"

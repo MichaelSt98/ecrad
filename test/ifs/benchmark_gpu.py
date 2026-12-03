@@ -32,6 +32,16 @@ CASES = {
     "optimized-acc-tiled": ("optimized-acc", "gpu", 32, "McICA ACC"),
     "optimized-omp": ("optimized-omp", "gpu", 0, "McICA ACC"),
     "optimized-omp-tiled": ("optimized-omp", "gpu", 32, "McICA ACC"),
+    # Milestone paired-benchmark variants of the branch's base tree; built by
+    # benchmark_gpu_build.py from ECRAD_BENCH_BASE_TREE.  Running base and
+    # branch cases in one allocation with reversed group order reproduces the
+    # recorded paired sign-flip protocol for base-vs-branch comparisons.
+    "base-cpu": ("base-cpu", "cpu", 0, "McICA"),
+    "base-cpu-matched": ("base-cpu", "cpu", 0, "McICA ACC"),
+    "base-acc": ("base-acc", "gpu", 0, "McICA ACC"),
+    "base-acc-tiled": ("base-acc", "gpu", 32, "McICA ACC"),
+    "base-omp": ("base-omp", "gpu", 0, "McICA ACC"),
+    "base-omp-tiled": ("base-omp", "gpu", 32, "McICA ACC"),
     "main-cpu": ("main-cpu", "cpu", 0, "McICA"),
     "current-cpu": ("current-cpu", "cpu", 0, "McICA"),
     "current-cpu-matched": ("current-cpu", "cpu", 0, "McICA ACC"),
@@ -51,18 +61,18 @@ CASES = {
 # case and provide its unbatched equivalent-width control separately.
 MATRIX = {}
 for block in (8, 9, 16, 32):
-    for build in ("main-cpu", "optimized-cpu"):
+    for build in ("main-cpu", "optimized-cpu", "base-cpu"):
         label = f"matrix-{build}-b{block}"
         CASES[label] = (build, "cpu", 0, "McICA")
         MATRIX[label] = {"suite": "cpu", "block": block, "width": block}
 for block in (1024, 2048, 4096, 8192, 8480):
-    for build in ("acc-opt", "optimized-acc", "master-omp", "omp-tiled", "optimized-omp"):
+    for build in ("acc-opt", "optimized-acc", "base-acc", "master-omp", "omp-tiled", "optimized-omp", "base-omp"):
         label = f"matrix-{build}-b{block}"
         CASES[label] = (build, "gpu", 0, "McICA ACC")
         MATRIX[label] = {"suite": "normal", "block": block, "width": block}
 for block in (32, 64, 128):
     for width in (1024, 2048, 4096, 8192):
-        for build in ("acc-tiled", "optimized-acc", "omp-tiled", "optimized-omp"):
+        for build in ("acc-tiled", "optimized-acc", "base-acc", "omp-tiled", "optimized-omp", "base-omp"):
             label = f"matrix-{build}-b{block}-w{width}"
             CASES[label] = (build, "gpu", width // block, "McICA ACC")
             MATRIX[label] = {"suite": f"tiled{block}", "block": block, "width": width,
@@ -155,7 +165,8 @@ def prepare():
             data.isel(column=slice(rank * 8480, (rank + 1) * 8480)).to_netcdf(ROOT / f"input-{rank}.nc")
     for label, (_, _, _, sampler) in CASES.items():
         configuration(ROOT / f"{label}.nam", sampler)
-    for source in (ROOT / "sources").iterdir():
+    sources = ROOT / "sources"
+    for source in sources.iterdir() if sources.is_dir() else []:
         with (ROOT / f"{source.name}-benchmark.patch").open("w") as patch:
             subprocess.run(["git", "diff"], cwd=source, stdout=patch, check=True)
 

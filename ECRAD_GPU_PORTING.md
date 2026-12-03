@@ -40,6 +40,19 @@ Status: living document, updated per milestone. Baseline facts recorded in §5.
    (launch-latency-bound; per-repeat ~0.05 s), which is sensitive to added
    launches/residency churn but not a substitute for the full-input
    half-node matrix at the final gate.
+   **Important milestones additionally rerun the recorded-protocol harnesses
+   and compare against the previous performance findings**: for McICA-side
+   milestones (M2) the SP half-node matrix (`test/ifs/benchmark_gpu*`, 16,960
+   columns, input SHA-256 `214b418cccfaac72b2f772eb7a8135ac8e8f8a2719fed96764
+   d6caef51d5cb89`, retained at
+   `/perm/nams/ecrad-cpu-gpu-runtime/build/perf-sp/input-full.nc`); for
+   Tripleclouds milestones (M3) the full-node TC benchmark
+   (`test/benchmark_tripleclouds_node.py`, DP, same input); at M5 the complete
+   matrix including the pinned reference builds.  Base-vs-branch pairs are
+   measured **in one allocation** with reversed group order (the recorded
+   sign-flip protocol); absolute numbers are additionally compared against
+   the frozen `gpu-performance-sp-matrix.json` findings
+   (`report_2026_11_06.md`).  Cross-allocation ratios are never formed.
 
 ## 2. GPU kernel contract (review checklist)
 
@@ -215,3 +228,34 @@ CMake must be ≥4.x for `OpenACC::OpenACC_Fortran` imported targets
 Job submission pattern (GPU node): `#SBATCH --gpus-per-task=1 --qos=dg`,
 submit with `ecsbatch run.sbatch`; reference logs in
 `/etc/ecmwf/nfs/dh2_perm_a/nams/ecrad-dev/ecsbatch.log.*`.
+
+### Recorded-protocol half-node rerun (McICA milestones)
+
+The previous findings live in `gpu-performance-sp-matrix.json` +
+`report_2026_11_06.md` (both also retained in the campaign worktree
+`/perm/nams/ecrad-cpu-gpu-runtime`, branch `nams-main-gpu-cpu-gpu-runtime`,
+which holds the verified benchmark input and the reference `optimized-*`
+builds).  Rerun with the identical protocol:
+
+```sh
+module load cmake ninja prgenv/nvidia nvidia/24.5 netcdf4 python3
+# Bootstrap ecbuild at the location the build tool expects (once):
+cmake -S . -B build/acc -G Ninja -DENABLE_TESTS=OFF -DENABLE_FIAT=OFF
+# Prepare (needs numpy+xarray; a local venv is fine):
+python3 test/ifs/benchmark_gpu.py prepare \
+  /perm/nams/ecrad-cpu-gpu-runtime/build/perf-sp/input-full.nc \
+  test/ifs/benchmark_gpu.nam
+# Build branch (optimized-*) and base-tree variants (base-*) — the base
+# worktree is supplied via ECRAD_BENCH_BASE_TREE:
+ECRAD_BENCH_BASE_TREE=/etc/ecmwf/nfs/dh2_perm_a/nams/ecrad-gpu-maint-base \
+  python3 test/ifs/benchmark_gpu_build.py \
+  optimized-acc optimized-omp optimized-cpu base-acc base-omp base-cpu
+# Half-node allocation (64 cores + 2 A100s), explicit case list, 5 groups:
+ecsbatch --export=ALL,test/ifs/benchmark_gpu.sbatch \
+  matrix-optimized-acc-b1024 matrix-base-acc-b1024 ...   # paired label list
+```
+
+`base-*` labels are additive extensions of the tracked harness (M2): the
+paired comparison for milestone gates, keeping the recorded protocol intact.
+The meridian quick gate (`test/common/m2_benchmark.sbatch`) complements, not
+replaces, this rerun.

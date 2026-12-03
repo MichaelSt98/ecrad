@@ -37,11 +37,12 @@ py=python3
 echo "== GPU: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | head -1)"
 echo "== backend=$backend rounds=$rounds nrepeat=$nrepeat reg_tol=$reg_tol"
 
-# Benchmark config: the SP half-node namelist (McICA ACC, blocked at 32) with
-# more repeats for timing SNR on the small meridian input.
-sed -e "s/^ nrepeat = 6,/ nrepeat = ${nrepeat},/" \
-    -e "s/^ nwarmup = 1,/ nwarmup = 2,/" \
-    "$root/test/ifs/benchmark_gpu.nam" > m2-bench.nam
+# Benchmark config: the meridian mcica_acc configuration (known-good for the
+# small test input on both backends and precisions) with more repeats for
+# timing SNR and two warmup iterations.  The blocked/parallel path is already
+# configured in this namelist (do_parallel, nblocksize=15).
+sed -e 's/^nrepeat                 = 1,/nrepeat                 = '"${nrepeat}"',\nnwarmup                 = 2,/' \
+    "$root/build-cpu/test/ifs.sp/config_mcica_acc_net.nam" > m2-bench.nam
 input=$root/test/ifs/ecrad_meridian.nc
 
 samples=""
@@ -60,7 +61,7 @@ for prec in sp dp; do
       bin=$root/build-gpu-$backend/bin/ecrad_${prec}
       [ "$tree" = base ] && bin=$base/build-gpu-$backend/bin/ecrad_${prec}
       log=bench_${backend}_${prec}_${tree}_r${round}.txt
-      if ! "$bin" m2-bench.nam "$input" /dev/null > "$log" 2>&1; then
+      if ! "$bin" m2-bench.nam "$input" "bench_${backend}_${prec}_${tree}_r${round}.nc" > "$log" 2>&1; then
         echo "RUN FAILED $tree/$prec round $round:"; tail -5 "$log"; exit 1
       fi
       cols=$(grep -oE '^Columns/s : [0-9]+' "$log" | tail -1 | grep -oE '[0-9]+$')
