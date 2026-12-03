@@ -529,6 +529,9 @@ contains
                &  pair_cloud_cover=pair_cloud_cover(:,jcol))
        enddo
     enddo
+#if defined(OMPGPU)
+    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
+#endif
 #endif
 
     ! Split the former combined kernel so the always-on clear-sky path is not
