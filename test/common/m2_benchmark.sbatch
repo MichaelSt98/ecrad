@@ -61,14 +61,21 @@ for prec in sp dp; do
       bin=$root/build-gpu-$backend/bin/ecrad_${prec}
       [ "$tree" = base ] && bin=$base/build-gpu-$backend/bin/ecrad_${prec}
       log=bench_${backend}_${prec}_${tree}_r${round}.txt
-      if ! "$bin" m2-bench.nam "$input" "bench_${backend}_${prec}_${tree}_r${round}.nc" > "$log" 2>&1; then
+      out=bench_${backend}_${prec}_${tree}_r${round}.nc
+      t0=$(date +%s.%N)
+      if ! "$bin" m2-bench.nam "$input" "$out" > "$log" 2>&1; then
         echo "RUN FAILED $tree/$prec round $round:"; tail -5 "$log"; exit 1
       fi
-      cols=$(grep -oE '^Columns/s : [0-9]+' "$log" | tail -1 | grep -oE '[0-9]+$')
-      [ -n "$cols" ] || { echo "NO METRIC $tree/$prec round $round:"; tail -5 "$log"; exit 1; }
-      pull=$(grep -oE 'including data offload and pull-back: *[0-9.]+' "$log" | tail -1 | grep -oE '[0-9.]+')
-      echo "round $round $backend/$prec $tree: ${cols} cols/s (offload+pullback ${pull} s)"
-      samples="$samples$backend $prec $tree $round $cols $pull\n"
+      t1=$(date +%s.%N)
+      wall=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.3f", b-a}')
+      # ACC builds define NO_OPENMP and print no driver timing lines; the
+      # driver-reported metrics are therefore optional extras, and the paired
+      # comparison always uses external wall time (identical invocation on
+      # both sides, high nrepeat amortises setup).
+      cols=$(grep -oE '^Columns/s : [0-9]+' "$log" | tail -1 | grep -oE '[0-9]+$' || true)
+      pull=$(grep -oE 'including data offload and pull-back: *[0-9.]+' "$log" | tail -1 | grep -oE '[0-9.]+' || true)
+      echo "round $round $backend/$prec $tree: wall ${wall} s${cols:+, ${cols} cols/s}${pull:+, offload+pullback ${pull} s}"
+      samples="$samples$backend $prec $tree $round $wall ${cols:--} ${pull:--}\n"
     done
   done
 done
@@ -81,7 +88,7 @@ $py - "$backend" "$reg_tol" <<'EOF'
 import json, statistics, sys
 backend, reg_tol = sys.argv[1], float(sys.argv[2])
 rows = [l.split() for l in open(f"bench_{backend}_samples.txt") if l.strip()]
-result = {"backend": backend, "metric": "Columns/s", "rounds": {}}
+result = {"backend": backend, "metric": "wall_s_per_run", "rounds": {}}
 verdict = "PASS"
 for prec in ("sp", "dp"):
     per = {"base": [], "m2": []}
@@ -91,15 +98,15 @@ for prec in ("sp", "dp"):
             result["rounds"].setdefault(prec, {}).setdefault(r[2], []).append(float(r[4]))
     mb, mm = statistics.median(per["base"]), statistics.median(per["m2"])
     ratio = mm / mb
-    line = f"  {backend}/{prec}: base {mb:.0f} cols/s, m2 {mm:.0f} cols/s, ratio {ratio:.4f}"
+    line = f"  {backend}/{prec}: base {mb:.3f} s/run, m2 {mm:.3f} s/run, ratio {ratio:.4f}"
     print(line)
     result[prec] = {"base_median": mb, "m2_median": mm, "ratio": ratio,
                     "base_samples": per["base"], "m2_samples": per["m2"]}
-    if ratio < 1.0 - reg_tol:
+    if ratio > 1.0 + reg_tol:
         verdict = "FAIL"
         line += f"  <-- regression beyond {reg_tol:.1%}"
         print(line)
 json.dump(result, open(f"bench_{backend}_result.json", "w"), indent=1)
-print(f"== VERDICT ({backend}): {verdict} (tolerance {reg_tol:.1%} on medians)")
+print(f"== VERDICT ({backend}): {verdict} (tolerance {reg_tol:.1%} on wall-time medians)")
 sys.exit(0 if verdict == "PASS" else 1)
 EOF
