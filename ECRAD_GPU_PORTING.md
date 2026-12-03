@@ -105,6 +105,20 @@ Exception: the scalar helper library (`calc_ref_trans_*_omp`,
 `adding_ica_*_omp`, `cloud_generator_omp`, ...) keeps its historical `_omp`
 suffix; the names are backend-neutral and shared with the CPU solvers.
 
+M4 development-time tooling (in-repo, `tools/s2s/`, see its README):
+- `translate_directives.py` -- table-driven ACC->OMP directive translator
+  and validator; on the unified mcica g-point files every ACC construct
+  pairs with the hand OpenMP blocks (zero mismatches; deviation classes
+  D1 extra privates, D2 launch tuning, structural ENDs of the combined
+  ACC loop form, the amdflang-only data wrapper).  Gate runs as ctest
+  `ecrad_s2s_directive_equivalence` with a determinism check.
+  Recorded finding: the non-NVHPC OMP cloud-generator construct lacks its
+  `END` (unexercised; NVHPC bypasses it via `cloud_generator_block_omp`).
+- `flatten_wrapper.py` -- Loki-based wrapper flattener; generated
+  `_impl` signatures (40/41 dummies) and dispatch calls match the hand
+  implementations structurally; body rewriting stays out of scope
+  (directives outside IR, hand-tuned kernels).
+
 S2S tooling base (M4/M5): **upstream Loki main** (`ecmwf-ifs/loki`), never a
 custom offload branch from the TC experiments; project transforms live in
 this repo.  Dedicated checkout for this work:

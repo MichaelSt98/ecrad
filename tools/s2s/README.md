@@ -73,6 +73,38 @@ absorb that.
 - The `TARGET DATA MAP(PRESENT, ALLOC: ...)` persistence wrapper is
   `__amdflang__`-only; NVHPC relies on the async enter/exit-data pattern.
 
+## flatten_wrapper.py
+
+Wrapper flattener for the mcica g-point solvers (requires the Loki
+environment: `source /etc/ecmwf/nfs/dh2_perm_a/nams/loki-ecrad-gpu-port/loki-activate`).
+
+```
+python3 tools/s2s/flatten_wrapper.py validate \
+    radiation/radiation_mcica_gpoint_lw.F90 radiation/radiation_mcica_gpoint_sw.F90
+```
+
+Generates the explicit-shape `_impl` interface of the derived-type entry
+wrappers -- subroutine head and declarations plus the two dispatch calls --
+and validates the generated text structurally against the hand-written
+implementations (argument order, and each declaration parsed into
+`(kind, intent, optional, name, dims)` tuples so the hand code's
+statement-grouping style does not matter).  Mechanical parts are derived
+with Loki: argument order and member expressions from the wrapper's actual
+call sites (`FindNodes(CallStatement)`), pass-through dummies checked
+against the wrapper signature.  The irreducible flattening decisions --
+renames that avoid clashes (`config%n_g_lw` -> `ng`) and the
+assumed-shape-to-`(ncol, nlev)` dimension templates -- live in the scoped
+per-solver maps in the tool; the diff fails on any drift between wrapper,
+map and implementation.
+
+Status: validation passes for both solvers (40 dummies LW, 41 SW;
+signatures and dispatch calls match the hand text).
+
+Body rewriting (member references inside the implementation body) is out of
+scope: directives live outside Loki's IR and the hand impl bodies carry
+hand-tuned kernels.  The flattener is validate-only -- it never rewrites
+sources -- so CPU identity is structural; no idempotence run is needed.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
