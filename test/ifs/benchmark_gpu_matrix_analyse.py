@@ -122,8 +122,10 @@ def analyse(job):
         build = CASES[current][0].replace("candidate-", "optimized-", 1)
         if build == "optimized-cpu":
             pair(current.replace("optimized-cpu", "main-cpu"), current, "cpu_base")
+            pair(current.replace("optimized-cpu", "base-cpu"), current, "milestone_base")
         if build not in ("optimized-acc", "optimized-omp"):
             continue
+        pair(current.replace(build, build.replace("optimized-", "base-", 1)), current, "milestone_base")
         if best_cpu:
             pair(best_cpu, current, "best_cpu")
         pair("matrix-optimized-cpu-b9", current, "cpu9")
