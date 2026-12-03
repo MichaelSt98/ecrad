@@ -150,6 +150,59 @@ byte-agreement gate, and would take directives through Loki IR (see the
 smoke-test findings above).  The parallel target becomes relevant at
 retirement, when variants are generated rather than checked.
 
+## Non-simple region taxonomy and the retirement workplan
+
+The splicer owns the simple regions (7 of 22 LW / 7 of 16 SW ACC
+constructs); everything else stays hand owned.  The non-simple regions
+fall into five shapes (line numbers as of this writing, LW =
+`radiation_mcica_gpoint_lw.F90`, SW = `radiation_mcica_gpoint_sw.F90`):
+
+- **S1 wrapped** -- the OpenMP branch holds one complete construct wrapped
+  over several lines with unconditional tuning clauses:
+  LW 376-382 (enter data), LW 555-560 (`THREAD_LIMIT(256)`),
+  LW 1012-1023 (two EXIT DATA constructs + a `WAIT` comment),
+  SW 311-318, SW 323-342.  Ownership note: the EXIT DATA + WAIT region
+  carries a semantic comment (host scratch lifetime) and pairs 2 ACC
+  constructs against 1 OMP construct -- keep hand owned or give the
+  config per-construct segment lists.
+- **S2 twin-appendage** -- the OpenMP branch head ends with `&` inside the
+  guard region and the tuning clauses continue in a following
+  `#ifdef __NVCOMPILER / #else` appendage, each branch wrapped in
+  `#if defined(OMPGPU)` (per-compiler `THREAD_LIMIT`, sometimes
+  `NUM_TEAMS(nteams)`): LW 582-596, 620-636, 767-780, 800-814, 836-849,
+  867-880, 895-909, 926-939, 960-974; SW 537-552, 621-636.  The two
+  THREAD_LIMIT values are measured launch-tuning decisions (e.g. the SW
+  g-point-sum comment above line 757 documents the vL1d blocking
+  rationale) -- they belong in a recorded tuning config, not in
+  freehand text.
+- **S3 twin-only** -- no `#elif` branch at all; the entire OpenMP
+  construct lives in the compiler-conditional twin blocks:
+  SW ~757-777.  Same tuning-config treatment as S2.
+- **S4 amdflang data wrapper** -- a nested `#if defined(__amdflang__)`
+  `TARGET DATA MAP(PRESENT, ALLOC: ...)` block inside the region
+  (LW 355-370, SW 323-342): the recorded D3 workaround for the amdflang
+  present-map semantics.  Hand owned until the compiler is retired; the
+  config would carry it as an extra segment.
+- **S5 cosmetic irregularities** -- e.g. SW 315-317 uses sentineled
+  `!$OMP&` continuations and a double space (`ref_clear,  trans_clear`)
+  where the rest of the file uses bare-`&` continuations.  Harmless, but
+  byte-exact generation would either reproduce them from the recorded
+  grouping or accept the canonical formatting at retirement.
+
+Retirement workplan (the decision this inventory supports): (1) record a
+tuning config whose entries carry, per construct site, the extra
+`PRIVATE` list (D1) and the per-compiler tuning clauses (D2), keyed by an
+ACC clause signature plus occurrence index so line drift cannot silently
+remap them; (2) extend the splicer to S1/S2/S3 with the recorded
+segments, keeping the mechanical clauses derived from the ACC side so
+future ACC edits flow through; (3) hold the byte-agreement gate across
+all regions; (4) only then decide whether the OpenMP build compiles the
+generated variant (which additionally requires the parallel-target build
+surgery and the numerics-touching GPU gates: paired benchmarks,
+bitidentity, both backends DP+SP).  Until that decision, the hand text is
+the agreement reference and the committed sources remain the single
+compiled input for both backends.
+
 ## generate_omp_variant.py
 
 Generates the OpenMP-GPU variant of a unified dual-backend source by

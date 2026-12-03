@@ -156,6 +156,29 @@ M4 design input from the first Loki smoke tests on
   stage can adopt this wiring pattern against a plain upstream-Loki install;
   the transformation configuration itself lives in this repo.
 
+M5 build integration (adopted, scoped): the repo carries the precedent's
+option shape — `FEATURE LOKI` (default OFF here: opt-in, since normal
+builds need no Loki), `REQUIRED_PACKAGES "loki"` resolved via
+`-Dloki_ROOT=<configured Loki build dir>` (config-only configure of Loki
+with `-DENABLE_EDITABLE=ON`, exactly as the benchmarking `build.sh` does),
+plus the `LOKI_MODE` cache variable for parity.  Deliberate deviation from
+the precedent's machinery: we do **not** drive `loki-transform.py` and
+there is no `ecrad_loki.${PREC}` target yet.  A bulk Loki conversion would
+reformat whole files through `fgen`, breaking the byte-level
+generated-vs-committed agreement that is this stage's gate, and would run
+the directives through Loki IR against the M2 architecture.  Instead the
+build runs the repo's scoped generators directly (`tools/s2s/
+CMakeLists.txt`): the Loki-capable Python is derived from the found Loki
+package's imported `loki-transform.py` target (its venv `bin` directory),
+the flattener and the OpenMP-variant splicer emit their products into
+`<build>/s2s/` (byte-equal to the committed sources), and two ctest gates
+hold the line — `ecrad_s2s_generation_determinism` (independent
+regeneration must be byte-identical to the build products and the
+committed sources) and `ecrad_s2s_loki_gates` (the full equivalence
+harness, flattener included, under the Loki Python).  The parallel target
+and `loki-transform.py` become relevant only at retirement, when variants
+are generated rather than checked.
+
 ## 4. Compiler-workaround inventory (must survive refactors)
 
 | Workaround | Where | Reason |
@@ -256,6 +279,7 @@ aliases.  The remaining items and their disposition:
 | Tripleclouds leaf kernels | `radiation_tc_{lw,sw}_kernels.F90` (new in M3) | Extracted verbatim from the solver modules and the retired `radiation_tripleclouds_{lw,sw}_block.h` includes; block-level orchestrators stayed in the solver modules (a kernel-library home for them would have re-created a solver→kernel dependency cycle). The four `acc_tripleclouds_*` unit tests exercise the kernels on device. |
 | Block-solver headers | `radiation_tripleclouds_{lw,sw}_block.h` | Already shared between CPU and GPU paths. |
 | IFS RRTM-G host setup | `radiation_ifs_rrtm_host.F90` | Extracted in M1. |
+| Hand OpenMP directive text in the unified dual-backend sources (the backend twin of the ACC directives) | `radiation_mcica_gpoint_{lw,sw}.F90` | Mechanically closed by M4/M5 S2S: 7 of 22 (LW) / 7 of 16 (SW) ACC constructs live in simple guard regions whose generated OpenMP equals the hand text byte for byte, and the whole-file generation reproduces both committed sources byte for byte (`tools/s2s/generate_omp_variant.py`, `flatten_wrapper.py generate`; ctest `ecrad_s2s_generation_determinism`). The hand text is retained as the agreement reference; the remaining non-simple regions are inventoried in `tools/s2s/README.md` (S1–S5 taxonomy) and stay hand owned pending the retirement decision. |
 
 ## 7. Evidence: why the Loki full-call-tree port failed (census)Generated tree `ecrad-benchmarking/ecrad-build-nvhpc-gpu/loki.dp`
 (branch `je-loki-offload-ecckd-tc-scc`):
@@ -290,6 +314,23 @@ cmake -S . -B build-cpu -G Ninja \
   -DNetCDF_ROOT=/usr/local/apps/netcdf4/4.9.2/NVIDIA/24.5
 cmake --build build-cpu --parallel 8
 ctest --test-dir build-cpu --output-on-failure
+```
+
+CPU + build-time S2S gates (M5; add to the CPU recipe): configure a
+Loki package once (config-only, needs the `ecbuild` module), then point
+ecrad at it — the resolved `LOKI_PYTHON` comes from the Loki venv:
+
+```sh
+source /etc/ecmwf/nfs/dh2_perm_a/nams/loki-ecrad-gpu-port/loki-activate
+module load ecbuild
+cmake -S /etc/ecmwf/nfs/dh2_perm_a/nams/loki-ecrad-gpu-port \
+      -B /etc/ecmwf/nfs/dh2_perm_a/nams/loki-ecrad-gpu-port/build-cmake \
+      -DENABLE_EDITABLE=ON -DENABLE_TESTS=OFF
+# ecrad configure: add
+#   -DENABLE_LOKI=ON \
+#   -Dloki_ROOT=/etc/ecmwf/nfs/dh2_perm_a/nams/loki-ecrad-gpu-port/build-cmake
+# products: cmake --build build-cpu --target ecrad_s2s_generate  (-> build-cpu/s2s/)
+# gates: ctest --test-dir build-cpu -R s2s
 ```
 
 ACC (compiles anywhere; execute on GPU node via `ecsbatch`): add
