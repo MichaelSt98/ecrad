@@ -204,6 +204,16 @@ M4 design input from the first Loki smoke tests on
     within ~±0.5% of the recorded absolute times; the meridian quick-gate's
     0.6–0.9% sign-inconsistent deltas are confirmed as launch-bound noise.
 
+### M3 gate status (kernel extraction)
+
+- CPU ctest: **212/212** after the extraction; ACC and CPU builds clean.
+- GPU numerics (job 36253913): meridian driver runs **bit-identical vs base
+  (SP + DP, zero tolerance)**; ACC unit tests **32/32** — the four
+  `acc_tripleclouds_*` tests exercise the extracted kernels on device.
+- Full-node TC benchmark (SP, base vs branch, validated against the frozen
+  `ecckd-tc-sp-node-34296645` reference) plus a compute-sanitizer memcheck
+  pass: pending — record per-case medians and verdicts here.
+
 ## 6. Duplication ledger (after M2)
 
 Dissolved by M2: the per-backend McICA g-point solver twins (4 files → 2),
