@@ -99,6 +99,18 @@ Stage 1 (M2): one solver source, directives switched by cpp:
 Stage 4+ (follow-up): backend-neutral layout annotations consumed by the S2S
 directive backend; cpp-switch remains the fallback.
 
+Backend coverage today (corrected 2026-12-03): only the McICA g-point path
+is dual-backend — the unified `radiation_mcica_gpoint_{lw,sw}.F90` carry
+both ACC and OpenMP directive text.  The Tripleclouds solvers and the
+extracted TC kernels (`radiation_tc_{lw,sw}_kernels.F90`, block
+orchestrators) are ACC-only: zero `!$omp`/`OMPGPU` directives anywhere in
+the TC path, so an OMP GPU build currently CANNOT run ecCKD+Tripleclouds
+on device (the §2 checklist item "support both backends" is satisfied only
+by the McICA solvers; TC derivation is roadmap M-B).  ecCKD gas optics has
+no backend guards at all (single host-side source).  The RRTMG accelerator
+layer lives in the build-selected `_gpu` file family with ACC/OMP dialect
+twins INSIDE it (104 `_OPENACC` vs 223 `OMPGPU` guards; see §6).
+
 Kernel names: after M2, kernels shared by both backends carry backend-neutral
 names (the `*_omp` names and the `*_acc_gpoint` aliases are dissolved).
 Exception: the scalar helper library (`calc_ref_trans_*_omp`,
@@ -350,7 +362,10 @@ aliases.  The remaining items and their disposition:
 | Tripleclouds leaf kernels | `radiation_tc_{lw,sw}_kernels.F90` (new in M3) | Extracted verbatim from the solver modules and the retired `radiation_tripleclouds_{lw,sw}_block.h` includes; block-level orchestrators stayed in the solver modules (a kernel-library home for them would have re-created a solver→kernel dependency cycle). The four `acc_tripleclouds_*` unit tests exercise the kernels on device. |
 | Block-solver headers | `radiation_tripleclouds_{lw,sw}_block.h` | Already shared between CPU and GPU paths. |
 | IFS RRTM-G host setup | `radiation_ifs_rrtm_host.F90` | Extracted in M1. |
-| Hand OpenMP directive text in the unified dual-backend sources (the backend twin of the ACC directives) | `radiation_mcica_gpoint_{lw,sw}.F90` | Mechanically closed by M4/M5 S2S: 7 of 22 (LW) / 7 of 16 (SW) ACC constructs live in simple guard regions whose generated OpenMP equals the hand text byte for byte, and the whole-file generation reproduces both committed sources byte for byte (`tools/s2s/generate_omp_variant.py`, `flatten_wrapper.py generate`; ctest `ecrad_s2s_generation_determinism`). The hand text is retained as the agreement reference; the remaining non-simple regions are inventoried in `tools/s2s/README.md` (S1–S5 taxonomy) and stay hand owned pending the retirement decision. |
+| Hand OpenMP directive text in the unified dual-backend sources (the backend twin of the ACC directives) | `radiation_mcica_gpoint_{lw,sw}.F90` | Mechanically closed by M4/M5 S2S: 7 of 22 (LW) / 7 of 16 (SW) ACC constructs live in simple guard regions whose generated OpenMP equals the hand text byte for byte, and the whole-file generation reproduces both committed sources byte for byte (`tools/s2s/generate_omp_variant.py`, `flatten_wrapper.py generate`; ctest `ecrad_s2s_generation_determinism`). The hand text is retained as the agreement reference; the remaining non-simple regions are inventoried in `tools/s2s/README.md` (S1–S5 taxonomy) and stay hand owned pending the retirement decision.  Retirement is now roadmap M-A (plan file): generate the full OMP variant, swap the build to it, then delete the hand text. |
+| Hand OpenMP directive text in the RRTMG `_gpu` family (same twin class as the McICA files) | `ifsrrtm/*_gpu.F90` (30 files) | Quantified 2026-12-03: 223 `OMPGPU` vs 104 `_OPENACC` guards.  Disposition: dissolved by M-G (the generator emits dual-dialect GPU text from the CPU source), NOT translated in place — deriving these guards separately (the old "M-E") would be throwaway work. |
+| CPU vs `_gpu` taumol routine bodies (layout twins: different loop organisation, identical per-element arithmetic) | `ifsrrtm/{rrtm_taumol1..16, srtm_taumol16..29}{,_gpu}.F90` | Assessed S2S-ABLE (2026-12-03, band-1 evidence): identical expressions and operation order; the difference is one fixed restructuring pattern (per-column `IF (JLAY <= K_LAYTROP(JLON))` branch → layer-range split `1..laytrop_min` / `laytrop_max+1..KLEV` + middle-range handling via per-column branch or `ixlow/ixc` gather lists), plus de-prefixed names and block bounds.  The coefficient tables are SINGLE source: `include/rrtm_gpu_coefficient_layout.h` supplies the g-point-leading access permutations ("addresses only, not arithmetic order").  Disposition: roadmap M-G generates the GPU family FROM the CPU source so upstream fixes flow once; hand merging rejected (the merge is the generator's job, proven by direct per-band od/frac bitidentity). |
+| Same-module-name host wrapper swap (`radiation_ifs_rrtm` defined twice, build-selected) | `radiation/radiation_ifs_rrtm{,_gpu}.F90` | Sanctioned entry-point-level layout twin, NOT duplication; the M-G generator must preserve the swap contract (module name + public interfaces unchanged). |
 
 ## 7. Evidence: why the Loki full-call-tree port failed (census)Generated tree `ecrad-benchmarking/ecrad-build-nvhpc-gpu/loki.dp`
 (branch `je-loki-offload-ecckd-tc-scc`):
@@ -368,6 +383,17 @@ Example: `radiation_tripleclouds_sw.scc.F90` wraps the whole solver in one
 `!$acc loop vector` over columns; `ASSOCIATED(flux%sw_dn_direct)` and derived
 members are dereferenced in device code; all callee locals become per-lane
 privates. End-to-end result ~10x slower than CPU (node-to-node).
+
+Scope of this negative result (corrected 2026-12-03): the census documents
+ONE approach — the precedent's single default-pipeline conversion of the
+full call tree through Loki's `fgen` round trip (whose per-pragma
+parentheses assertion also crashes on our multi-line directives).  It does
+NOT close bulk Loki use in general: driving Loki with MULTIPLE SCOPED ENTRY
+POINTS and pipelines (per-file or per-region transforms, directives handled
+outside the IR as in the M2 architecture) remains an OPEN, untested
+configuration — and is the intended shape for M-C's dataflow derivation.
+What the ~10x number does establish is the kernel-contract boundary (§2):
+whole-routine implicit offloading of the solver call tree is the wrong shape.
 
 ## 8. Build recipes (this site)
 
