@@ -204,15 +204,30 @@ M4 design input from the first Loki smoke tests on
     within ~±0.5% of the recorded absolute times; the meridian quick-gate's
     0.6–0.9% sign-inconsistent deltas are confirmed as launch-bound noise.
 
-### M3 gate status (kernel extraction)
+### M3 gate status (kernel extraction) — **CLOSED 2026-12-03**
 
 - CPU ctest: **212/212** after the extraction; ACC and CPU builds clean.
 - GPU numerics (job 36253913): meridian driver runs **bit-identical vs base
   (SP + DP, zero tolerance)**; ACC unit tests **32/32** — the four
   `acc_tripleclouds_*` tests exercise the extracted kernels on device.
-- Full-node TC benchmark (SP, base vs branch, validated against the frozen
-  `ecckd-tc-sp-node-34296645` reference) plus a compute-sanitizer memcheck
-  pass: pending — record per-case medians and verdicts here.
+- Full-node recorded-protocol rerun (job 36266610, 4×A100, SP, base vs
+  branch, complete `test/common/m3_tc_node_validate.sbatch`): **M3 gate
+  CLOSED**.
+  - Bit identity: every GPU output of base and branch is **exact** vs the
+    frozen reference run `ecckd-tc-sp-node-34296645` (source 7a21499, all
+    cases/ranks/repeats), and the full-shard outputs are **exact** vs the
+    retained milestone outputs (`ecckd-tc-device-flags-milestone-34350429-sp`,
+    source a40f59a) and m2-vs-base.
+  - compute-sanitizer memcheck over the resident-tile case: **CLEAN**.
+  - Per-case medians, m2/base ratios (gate 0.5%): nproma-1024 0.9994,
+    nproma-1024-tile-1024 0.9996, nproma-32 1.0005,
+    nproma-32-tile-1024-resident 1.0007, **full-shard
+    nproma-32-tile-8192-resident 1.0000** — no resolved slowdown.
+  - Continuity (context, not a gate): the frozen reference at 7a21499
+    predates the base c669b7c by 15 adopted performance commits, hence
+    frozen 78.1 → today 53.9 ms on nproma-1024; the recorded SP full-shard
+    reference (45.224 ms at a40f59a) compares to 43.986 ms today (base) and
+    43.988 ms (branch) — consistent, slightly faster allocation.
 
 ## 6. Duplication ledger (after M2)
 
