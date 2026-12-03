@@ -1,0 +1,131 @@
+# ecRad GPU porting: kernel contract, boundary rules and S2S workflow
+
+This document defines how the GPU ports (RRTMG+McICA, ecCKD+Tripleclouds) are
+maintained so that code duplication stays minimal and hand-tuned performance is
+preserved. It is the companion of the maintainable-port plan (milestones M0–M5)
+and the review checklist for CPU-side changes that feed GPU paths.
+
+Status: living document, updated per milestone. Baseline facts recorded in §5.
+
+## 1. Principles
+
+1. **One CPU source of truth.** The CPU code is hand-optimised and must never
+   regress. GPU paths consume it; they do not fork its numerics.
+2. **Specialisation is authored in machine-consumable form.** Layout, private
+   policy and residency decisions live in a small, documented vocabulary
+   (§2–§3), not as incidental side effects of tuning. Future source-to-source
+   passes consume this vocabulary.
+3. **S2S is scoped.** Development- or build-time generation covers only
+   mechanical artifacts: backend directive variants, entry-point flattening,
+   staging boilerplate. Solver numerics, kernel decomposition (gang/vector
+   placement) and residency strategy stay hand-authored (M6 research may change
+   this, gated on measured wins).
+4. **Never re-apply the full-call-tree offload.** The `nams-loki-offload`
+   approach (whole routine as `!$acc routine vector` inside one `data present`
+   region, derived types and pointer members in device code) produced
+   implicit mega-kernels and measured **~10x slower than CPU** end-to-end.
+   See §6 for the census that documents this.
+
+## 2. GPU kernel contract (review checklist)
+
+Code below the solver/offload boundary MUST:
+
+- [ ] use explicit-shape or assumed-size dummy arrays only — no derived types,
+      no type members, no pointer members, no `ASSOCIATED()` in device code;
+- [ ] declare every kernel loop's parallel placement explicitly
+      (`gang` / `vector` / `collapse`, `seq` for vertical recurrences);
+      never emit a bare `!$acc loop` without placement;
+- [ ] keep private state bounded: fixed-size or g-point-sized locals only;
+      no per-column local arrays that become per-lane privates;
+- [ ] respect the residency discipline: async queue `1`, `wait` before host
+      reads, packing written to contiguous destinations;
+- [ ] carry NVHPC workarounds verbatim (inventory in §4) and note the reason
+      in a comment;
+- [ ] support both backends (ACC and OMP) or state explicitly why not.
+
+## 3. Backend directive policy
+
+Stage 1 (M2): one solver source, directives switched by cpp:
+`#if defined(_OPENACC) ... #elif defined(OMPGPU) ...`.
+Stage 4+ (follow-up): backend-neutral layout annotations consumed by the S2S
+directive backend; cpp-switch remains the fallback.
+
+Kernel names: after M2, kernels shared by both backends carry backend-neutral
+names (the `*_omp` names and the `*_acc_gpoint` aliases are dissolved).
+
+## 4. Compiler-workaround inventory (must survive refactors)
+
+| Workaround | Where | Reason |
+|---|---|---|
+| `cloud_generator_block_omp` block variant under `#ifdef __NVCOMPILER` | `radiation_cloud_generator_acc.F90` | per-column array slices crossed with explicit-shape dummies die with `CUDA_ERROR_ILLEGAL_ADDRESS` (see README-cloud-generator-debug.md) |
+| `cloud_cover_lw(jcol)+0.0_jprb` argument copy | mcica gpoint solvers | nvhpc-24.1 misassociation workaround |
+| Kernel splitting of clear vs cloudy two-stream/adding | mcica gpoint solvers | VGPR pressure; see `.pre_split_l435` reference |
+| 256-chunk blocking in block cloud generator | cloud generator block variant | register/scratch limit |
+| `ECRAD_TL_*` tile-size defines | mcica omp solvers | tuned gang/vector widths per kernel |
+
+## 5. Baseline record (M0)
+
+- Worktree: `/etc/ecmwf/nfs/dh2_perm_a/nams/ecrad-gpu-maint`
+  (branch `nams-gpu-maintainable`, base `ecckd-tripleclouds-gpu` @ `c669b7c`).
+- Build recipes: see §7.
+- **CPU ctest baseline @ `c669b7c`: 212/212 pass** (NVHPC 24.5, Release,
+  DP+SP, no offload; drivers `ecrad{,_ifs,_ifs_blocked}` + nccmp references).
+- CPU parity of the flat `McICA ACC` bodies vs plain `McICA`
+  (`test/common/run_m1_parity.sh`, ecrad_meridian input, exact comparison):
+  **FAILS** — SP max errors: flux_up_lw 16.7, flux_dn_lw 19.3,
+  flux_up_sw 118.4, flux_dn_sw 193.7 W/m² (structural differences, not
+  rounding; the flat bodies are a GPU-bring-up variant, e.g. they always use
+  the vectorizable cloud generator and refuse LW aerosol scattering under
+  `_OPENACC`). **Decision: the flat bodies are retained as the explicit CPU
+  fallback of `ISolverMcICAACC` and must not be deleted**; they are marked
+  in-source. GPU builds are unaffected (they delegate to the gpoint solvers).
+- GPU performance reference (from the hand-off commit, do not re-derive):
+  SP 45.224 ms / DP 59.217 ms full shard (1.707x / 1.799x vs 128-core CPU,
+  4x A100, NVHPC 24.5, logical NPROMA 32). Internal solver batch bound 2048.
+- GPU ctest sets: 8 ACC + 6 OMP targeted tests (per Nov report); run on a GPU
+  node via `ecsbatch` when GPU validation is required.
+
+## 6. Evidence: why the Loki full-call-tree port failed (census)
+
+Generated tree `ecrad-benchmarking/ecrad-build-nvhpc-gpu/loki.dp`
+(branch `je-loki-offload-ecckd-tc-scc`):
+
+| Construct | Count | Meaning |
+|---|---:|---|
+| `!$acc parallel` | 0 | no explicit kernel decomposition |
+| `!$acc loop vector` | 40 | orphaned column loops |
+| `!$acc loop seq` | 172 | inner work serialized |
+| `!$acc routine vector` / `seq` | 32 / 32 | whole routines as per-lane device routines |
+| `!$acc data present(...)` | 55 | includes derived types (`config`, `cloud`, `flux`, ...) |
+
+Example: `radiation_tripleclouds_sw.scc.F90` wraps the whole solver in one
+`data present(od, ..., config, single_level, cloud, flux)` region with a bare
+`!$acc loop vector` over columns; `ASSOCIATED(flux%sw_dn_direct)` and derived
+members are dereferenced in device code; all callee locals become per-lane
+privates. End-to-end result ~10x slower than CPU (node-to-node).
+
+## 7. Build recipes (this site)
+
+CPU (runs on login nodes):
+
+```sh
+cmake -S . -B build-cpu -G Ninja \
+  -DCMAKE_MAKE_PROGRAM=/usr/local/apps/ninja/1.13.1/bin/ninja \
+  -DCMAKE_C_COMPILER=/usr/local/apps/nvidia/24.5/Linux_x86_64/24.5/compilers/bin/nvc \
+  -DCMAKE_Fortran_COMPILER=/usr/local/apps/nvidia/24.5/Linux_x86_64/24.5/compilers/bin/nvfortran \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DENABLE_SINGLE_PRECISION=ON -DENABLE_BITIDENTITY_TESTING=ON \
+  -DENABLE_ACC=OFF -DENABLE_OMP=OFF -DENABLE_GPU=OFF \
+  -DENABLE_LARGE_FILE_SUPPORT=ON -DENABLE_RELATIVE_RPATHS=ON \
+  -DNetCDF_ROOT=/usr/local/apps/netcdf4/4.9.2/NVIDIA/24.5
+cmake --build build-cpu --parallel 8
+ctest --test-dir build-cpu --output-on-failure
+```
+
+ACC (compiles anywhere; execute on GPU node via `ecsbatch`): add
+`-DENABLE_ACC=ON -DENABLE_GPU=ON` (and see existing worktree build caches,
+e.g. `/perm/nams/opt/opencode-v2/ecckd-tc-acc-build/CMakeCache.txt`).
+
+Job submission pattern (GPU node): `#SBATCH --gpus-per-task=1 --qos=dg`,
+submit with `ecsbatch run.sbatch`; reference logs in
+`/etc/ecmwf/nfs/dh2_perm_a/nams/ecrad-dev/ecsbatch.log.*`.
