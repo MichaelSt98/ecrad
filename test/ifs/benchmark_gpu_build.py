@@ -90,6 +90,9 @@ def build(label):
     ]
     if source in ("current", "optimized", "base"):
         command.append("-DECRAD_GPU_BACKEND=" + mode)
+    netcdf_root = os.environ.get("ECRAD_BENCH_NETCDF_ROOT")
+    if netcdf_root:
+        command.append("-DNetCDF_ROOT=" + netcdf_root)
     for stage, args in (("configure", command), ("build", [
         "cmake", "--build", str(directory), "--target", "ecrad_ifs_blocked_sp", "--parallel", "6"
     ])):
