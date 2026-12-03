@@ -71,6 +71,27 @@ Code below the solver/offload boundary MUST:
       in a comment;
 - [ ] support both backends (ACC and OMP) or state explicitly why not.
 
+Concrete examples from the codebase (as extracted in M3):
+
+- Loop placement: `tripleclouds_block_sweep_lw_acc`
+  (`radiation/radiation_tc_lw_kernels.F90`) declares
+  `!$acc parallel loop collapse(2)` over `(jcol, jg)` and marks every
+  vertical recurrence `!$acc loop seq` — column/g-point parallelism with
+  sequential level traversal; no bare loops.
+- Launch-bound kernels: `tripleclouds_clear_lw_acc` uses
+  `collapse(2) ... async(1)` so the clear-sky solve joins the async queue
+  the orchestrator waits on.
+- Explicit vector width where NVHPC would otherwise misplace an array
+  assignment: the SW block kernel documents why the spectral accumulation
+  needs explicit `GANG VECTOR` and scalar per-bin accumulators (deterministic
+  ordering; see the comments in `tripleclouds_block_sw_acc`) — recorded in
+  the §4 inventory.
+- Kernel splitting for register pressure: the McICA g-point solvers keep
+  clear and cloudy two-stream/adding in separate kernels (§4).
+- What NOT to do: the full-call-tree offload (§7 census) put derived types
+  and `ASSOCIATED()` in device code — the contract exists to prevent that
+  shape.
+
 ## 3. Backend directive policy
 
 Stage 1 (M2): one solver source, directives switched by cpp:
@@ -130,6 +151,8 @@ M4 design input from the first Loki smoke tests on
 | Kernel splitting of clear vs cloudy two-stream/adding | mcica gpoint solvers | VGPR pressure; see `.pre_split_l435` reference |
 | 256-chunk blocking in block cloud generator | cloud generator block variant | register/scratch limit |
 | `ECRAD_TL_*` tile-size defines | mcica omp solvers | tuned gang/vector widths per kernel |
+| Explicit `GANG VECTOR` and scalar per-bin accumulators in the SW block kernel | `radiation_tc_sw_kernels.F90` (`tripleclouds_block_sw_acc`) | array assignments otherwise let NVHPC pick a slower mapping; scalar accumulators keep the direct-then-diffuse summation order deterministic |
+| `!$acc loop seq` on every vertical recurrence | TC sweep/adding kernels | level traversal is a recurrence; collapsing it would serialize or spill |
 
 ## 5. Baseline record (M0)
 
@@ -191,7 +214,7 @@ aliases.  The remaining items and their disposition:
 |---|---|---|
 | CPU vs `_omp` two-stream variants with different work layouts (`calc_ref_trans_lw` column-vector vs `calc_ref_trans_lw_scalar_omp` per-cell) | `radiation_two_stream.F90` | NOT duplication: different layouts for different callers; shared `_omp` set serves CPU callers too (`radiation_adding_ica_lw`, TC). Document-only. |
 | ACC-named module holding backend-neutral shared generators (`cloud_generator_omp`, `cloud_generator_block_omp`) | `radiation_cloud_generator_acc.F90` | Naming debt only; rename would touch all consumers. Document; fold into any future M3 header work. |
-| Tripleclouds solvers | `radiation_tripleclouds_{lw,sw}.F90` | Already single-source (ACC directives, `!$omp simd` hints valid in both builds, 12 `__NVCOMPILER`/`_OPENACC` guards). Roll the kernel-contract checklist over them in M3. |
+| Tripleclouds leaf kernels | `radiation_tc_{lw,sw}_kernels.F90` (new in M3) | Extracted verbatim from the solver modules and the retired `radiation_tripleclouds_{lw,sw}_block.h` includes; block-level orchestrators stayed in the solver modules (a kernel-library home for them would have re-created a solver→kernel dependency cycle). The four `acc_tripleclouds_*` unit tests exercise the kernels on device. |
 | Block-solver headers | `radiation_tripleclouds_{lw,sw}_block.h` | Already shared between CPU and GPU paths. |
 | IFS RRTM-G host setup | `radiation_ifs_rrtm_host.F90` | Extracted in M1. |
 
