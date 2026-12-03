@@ -10,7 +10,10 @@
 #    MISMATCH verdicts (--check; also two-run deterministic);
 # 2. the backend-resolved product equals the committed reference product
 #    byte for byte -- the text the OMP GPU build compiles is pinned --
-#    and regeneration is deterministic (two runs identical).
+#    and regeneration is deterministic (two runs identical);
+# 3. G0 taumol twin probe: per-element arithmetic of the CPU taumol
+#    sources vs the hand `_gpu` family (band 7's specparm forms are the
+#    recorded deviation; see tools/s2s/g0_taumol_compare.py).
 #
 # Usage: run_s2s_validation.sh <python-executable> <ecrad-source-dir>
 set -uo pipefail
@@ -111,5 +114,18 @@ else
     echo "S2S gate: flattener gate skipped (Loki not available in" \
          "$python_exe)"
 fi
+# Gate 3 (no Loki): G0 taumol twin probe.  Runs standalone (no Loki),
+# so it is not skipped when Loki is unavailable.
+g0=$source_dir/tools/s2s/g0_taumol_compare.py
+if [ ! -r "$g0" ]; then
+    echo "S2S gate: missing G0 probe $g0"
+    exit 2
+fi
+if ! "$python_exe" "$g0" > "$check_out" 2>&1; then
+    cat "$check_out"
+    echo "S2S gate: G0 taumol probe FAILED"
+    exit 1
+fi
+tail -1 "$check_out"
 echo "S2S gate: PASSED (sites classified, config pairing clean, resolved" \
-     "products pinned to the references)"
+     "products pinned to the references, taumol twins clean)"
