@@ -166,10 +166,20 @@ M4 design input from the first Loki smoke tests on
   `test/common/m2_benchmark.sbatch`): sub-1% deltas, sign-inconsistent across
   precisions within a backend (ACC SP 0.9986, ACC DP 1.0066, OMP SP 1.0088,
   OMP DP 0.9843) — launch-bound case, adjudicated by the half-node matrix.
-- Half-node recorded-protocol rerun (16,960 columns, verified input,
-  paired optimized-vs-base cases in one allocation, jobs 36249646):
-  pending — record ratios, sign-flip p-values and the comparison against the
-  frozen `gpu-performance-sp-matrix.json` findings here when analysed.
+- Half-node recorded-protocol rerun (16,960 columns, verified input, paired
+  optimized-vs-base cases in one allocation, job 36249646, 14 cases,
+  0 failed): **M2 gate CLOSED**.
+  - Paired ratios (five-pair sign-flip test): ACC b1024 **0.9972x (resolved
+    speedup)**, ACC b8480 1.0011x (unresolved), ACC b32-w8192 **0.9983x
+    (resolved speedup)**, OMP b1024 **0.9979x (resolved speedup)**, OMP b8480
+    1.0009x (unresolved), OMP b32-w8192 1.0001x (unresolved), CPU b9 0.9989x
+    (unresolved).  **No resolved slowdown**; all within ±0.11%.
+  - Numerics: **every pair exact** (max_lw = max_sw = 0.0), consistent with
+    the meridian bit-identity result.
+  - Continuity vs the recorded campaign (`report_2026_11_06.md` "Unified"
+    columns, different allocation — context, not a gate): all six GPU cases
+    within ~±0.5% of the recorded absolute times; the meridian quick-gate's
+    0.6–0.9% sign-inconsistent deltas are confirmed as launch-bound noise.
 
 ## 6. Duplication ledger (after M2)
 
