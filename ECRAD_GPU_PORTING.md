@@ -69,6 +69,22 @@ experiment branches (`je-ecrad-offload*`) sit 137–1123 commits behind main
 and contain only TMP workarounds.  Dev-time equivalence gate for any
 generated artifact: `test/common/backend_equivalence_check.py` (M2).
 
+M4 design input from the first Loki smoke tests on
+`radiation_mcica_gpoint_lw.F90` (Loki main, FP frontend):
+
+- `!$acc`/`!$omp` lines parse as `Pragma` attachments, but `fgen` (round
+  trip) asserts balanced parentheses per pragma line
+  (`loki/ir/pragma_utils.py:81`) and our directives span multiple lines
+  (`!$ACC&` ACC-style and trailing-`&` OMP-style continuations) and are
+  split by `#ifdef __NVCOMPILER` blocks.  Round trip therefore crashes.
+- Running with `preprocess=True` dropped the directives entirely.
+- Consequence: the S2S pipeline must handle directives OUTSIDE Loki's IR —
+  either strip directives before Loki and splice after, or run per-backend
+  cpp first and merge continuations into single balanced pragmas before
+  parse, splitting them again on output.  This matches the M2 architecture
+  (directive translation is a table-driven step on directive lines, not
+  through Loki IR) and the "S2S only for mechanical artifacts" boundary.
+
 ## 4. Compiler-workaround inventory (must survive refactors)
 
 | Workaround | Where | Reason |
