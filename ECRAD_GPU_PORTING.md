@@ -52,6 +52,22 @@ directive backend; cpp-switch remains the fallback.
 
 Kernel names: after M2, kernels shared by both backends carry backend-neutral
 names (the `*_omp` names and the `*_acc_gpoint` aliases are dissolved).
+Exception: the scalar helper library (`calc_ref_trans_*_omp`,
+`adding_ica_*_omp`, `cloud_generator_omp`, ...) keeps its historical `_omp`
+suffix; the names are backend-neutral and shared with the CPU solvers.
+
+S2S tooling base (M4/M5): **upstream Loki main** (`ecmwf-ifs/loki`), never a
+custom offload branch from the TC experiments; project transforms live in
+this repo.  Dedicated checkout for this work:
+`/etc/ecmwf/nfs/dh2_perm_a/nams/loki-ecrad-gpu-port` (branch
+`nams-ecrad-gpu-port` @ main `967d6308`, includes PR #692), with venv +
+OMNI installed via `./install --hpc2020 --with-omni --without-dace`.
+Grounding: the TC port's key Loki need — local-array promotion
+(known gap in the May 2026 handover, PR #682) — has since landed on main
+(`PromoteLocalArrayTransformation` commits 55d91c75 et seq.); the offload
+experiment branches (`je-ecrad-offload*`) sit 137–1123 commits behind main
+and contain only TMP workarounds.  Dev-time equivalence gate for any
+generated artifact: `test/common/backend_equivalence_check.py` (M2).
 
 ## 4. Compiler-workaround inventory (must survive refactors)
 
@@ -124,7 +140,34 @@ ctest --test-dir build-cpu --output-on-failure
 
 ACC (compiles anywhere; execute on GPU node via `ecsbatch`): add
 `-DENABLE_ACC=ON -DENABLE_GPU=ON` (and see existing worktree build caches,
-e.g. `/perm/nams/opt/opencode-v2/ecckd-tc-acc-build/CMakeCache.txt`).
+e.g. `/perm/nams/opt/opencode-v2/ecckd-acc-build/CMakeCache.txt`).
+
+GPU compile-only on this GPU-less node (no driver): nvfortran needs a CUDA
+toolkit and queries the driver at build time; point it at the SDK's bundled
+CUDA and put its bin on PATH so `nvlink` is found:
+
+```sh
+export NVHPC_CUDA_HOME=/usr/local/apps/nvidia/24.5/Linux_x86_64/24.5/cuda/12.4
+export PATH=/usr/local/apps/cmake/4.2.4/bin:$NVHPC_CUDA_HOME/bin:\
+/usr/local/apps/nvidia/24.5/Linux_x86_64/24.5/compilers/bin:\
+/usr/local/apps/ninja/1.13.1/bin:$PATH
+cmake -S . -B build-gpu-acc -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_Fortran_COMPILER=nvfortran -DENABLE_SINGLE_PRECISION=ON \
+  -DENABLE_OMP=OFF -DECRAD_GPU_BACKEND=ACC \
+  -DNetCDF_ROOT=/usr/local/apps/netcdf4/4.9.2/NVIDIA/24.5
+cmake --build build-gpu-acc --parallel 8   # compile + device codegen only
+```
+
+Two configure gotchas (both hit in M2 validation):
+- `-DENABLE_OMP=OFF` is REQUIRED for ACC builds: the OMP feature defaults
+  ON, giving `-acc -mp` simultaneously — both sentinel families become
+  active and NVHPC rejects the mixed directives. One backend per build.
+- Do not put `-gpu=cc80` in `CMAKE_Fortran_FLAGS` alone: the FindOpenACC
+  link test then fails (no `-acc`); pass `-acc` with it, or neither and let
+  the target options supply `-acc`.
+
+CMake must be ≥4.x for `OpenACC::OpenACC_Fortran` imported targets
+(`/usr/local/apps/cmake/4.2.4/bin/cmake` here).
 
 Job submission pattern (GPU node): `#SBATCH --gpus-per-task=1 --qos=dg`,
 submit with `ecsbatch run.sbatch`; reference logs in
