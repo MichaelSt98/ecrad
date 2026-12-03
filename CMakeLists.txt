@@ -223,6 +223,20 @@ if( HAVE_BITIDENTITY_TESTING )
     list( APPEND ECRAD_COMPILE_DEFINITIONS BITIDENTITY_TESTING )
 endif()
 
+# Build-time S2S generation gates (tools/s2s): requires a Loki package
+# (configured with -Dloki_ROOT=<Loki build dir>, as in the ecrad-gpu
+# precedent) or, failing that, a Loki-capable Python via -DLOKI_PYTHON.
+# The generated sources are checked against the committed ones and for
+# two-run determinism; nothing generated is compiled (the variants equal
+# the committed sources until the hand twins are retired).
+ecbuild_add_option(
+    FEATURE LOKI
+    DEFAULT OFF
+    DESCRIPTION "Enable build-time S2S generation gates using the Loki source-transformation package"
+    REQUIRED_PACKAGES "loki"
+)
+set( LOKI_MODE "scc" CACHE STRING "Transformation mode for Loki source transformations" )
+
 
 ecbuild_override_compiler_flags(
     COMPILE_FLAGS ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ecrad_compile_flags.cmake
@@ -274,6 +288,12 @@ foreach( PREC IN LISTS _PRECISIONS )
     add_subdirectory(ifs ifs.${PREC})
     add_subdirectory(driver driver.${PREC})
 endforeach()
+
+# Build-time S2S generation gates: configure before the tests so the
+# resolved LOKI_PYTHON is visible to the test subdirectories.
+if( HAVE_LOKI )
+    add_subdirectory(tools/s2s)
+endif()
 
 # Include test directories only if tests are enabled (which is the default
 # and can be disabled by setting ENABLE_TESTS=OFF)

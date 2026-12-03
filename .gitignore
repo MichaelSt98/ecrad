@@ -8,6 +8,7 @@ config_*.nam
 /practical/data
 /practical/ecrad
 /build
+__pycache__/
 *.mod
 /bin/ecrad
 /bin/ecrad_ifs

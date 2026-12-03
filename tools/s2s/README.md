@@ -112,8 +112,43 @@ Loki available (`import loki`); elsewhere they are skipped with a note.
 
 Body rewriting (member references inside the implementation body) is out of
 scope: directives live outside Loki's IR and the hand impl bodies carry
-hand-tuned kernels.  The flattener is validate-only -- it never rewrites
-sources -- so CPU identity is structural; no idempotence run is needed.
+hand-tuned kernels.
+
+## Build integration (M5, FEATURE LOKI)
+
+`tools/s2s/CMakeLists.txt` (added by the root `FEATURE LOKI` option)
+turns the generators into build-time products and ctest gates:
+
+- A Loki-capable Python is resolved from the found Loki package: the
+  package's imported `loki-transform.py` executable target lives in its
+  virtual environment's `bin` directory, next to the venv Python, and the
+  result is verified with `import loki` at configure time (or given
+  directly as `-DLOKI_PYTHON=<path>`).
+- Custom target `ecrad_s2s_generate` writes the products to
+  `<build>/s2s/`: the flattened wrappers as `<unit>.F90` and the OpenMP
+  variants as `<unit>.F90.omp`, both byte-equal to the committed sources.
+- ctest `ecrad_s2s_generation_determinism` regenerates independently and
+  requires byte identity with both the committed sources and the build
+  products (the "two builds produce identical generated Fortran" gate).
+- ctest `ecrad_s2s_loki_gates` runs the full equivalence harness under
+  the Loki Python (flattener gates included).
+
+Site configuration (precedent recipe: configure Loki config-only once,
+then point ecrad at it):
+
+```
+module load ecbuild
+cmake -S <loki-source> -B <loki-build> -DENABLE_EDITABLE=ON -DENABLE_TESTS=OFF
+cmake -S <ecrad-source> -B <ecrad-build> -DENABLE_LOKI=ON \
+      -Dloki_ROOT=<loki-build> ...
+```
+
+Deliberate deviation from the ecrad-gpu precedent: no
+`loki-transform.py` bulk conversion and no `ecrad_loki.${PREC}` target --
+a bulk conversion would reformat whole files through `fgen`, breaking the
+byte-agreement gate, and would take directives through Loki IR (see the
+smoke-test findings above).  The parallel target becomes relevant at
+retirement, when variants are generated rather than checked.
 
 ## generate_omp_variant.py
 

@@ -31,6 +31,15 @@ if( Python3_FOUND )
         COMMAND run_s2s_validation.sh
         ARGS "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}"
     )
+    # With a Loki-capable Python (build-time S2S, FEATURE LOKI), run the
+    # same gate again including the flattener checks.
+    if( LOKI_PYTHON )
+        ecbuild_add_test(
+            TARGET ecrad_s2s_loki_gates
+            COMMAND run_s2s_validation.sh
+            ARGS "${LOKI_PYTHON}" "${CMAKE_SOURCE_DIR}"
+        )
+    endif()
 endif()
 
 # Set-up Python environment to enable the nccmp.py script
