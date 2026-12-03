@@ -84,13 +84,22 @@ add_custom_target( ecrad_s2s_generate
     COMMAND "${LOKI_PYTHON}"
             "${CMAKE_CURRENT_SOURCE_DIR}/generate_omp_variant.py" --check
             "${CMAKE_SOURCE_DIR}/radiation/radiation_mcica_gpoint_lw.F90"
-            "${S2S_GENERATED_DIR}/radiation_mcica_gpoint_lw.F90.omp"
+            "${S2S_GENERATED_DIR}/radiation_mcica_gpoint_lw.F90.gencheck"
     COMMAND "${LOKI_PYTHON}"
             "${CMAKE_CURRENT_SOURCE_DIR}/generate_omp_variant.py" --check
+            "${CMAKE_SOURCE_DIR}/radiation/radiation_mcica_gpoint_sw.F90"
+            "${S2S_GENERATED_DIR}/radiation_mcica_gpoint_sw.F90.gencheck"
+    COMMAND "${LOKI_PYTHON}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/generate_omp_variant.py" --resolve
+            "${CMAKE_SOURCE_DIR}/radiation/radiation_mcica_gpoint_lw.F90"
+            "${S2S_GENERATED_DIR}/radiation_mcica_gpoint_lw.F90.omp"
+    COMMAND "${LOKI_PYTHON}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/generate_omp_variant.py" --resolve
             "${CMAKE_SOURCE_DIR}/radiation/radiation_mcica_gpoint_sw.F90"
             "${S2S_GENERATED_DIR}/radiation_mcica_gpoint_sw.F90.omp"
     VERBATIM
     SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+            "${CMAKE_CURRENT_SOURCE_DIR}/omp_variant_config.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/flatten_wrapper.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/generate_omp_variant.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/translate_directives.py"

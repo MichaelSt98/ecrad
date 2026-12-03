@@ -82,6 +82,51 @@ set( radiation_SOURCES
 
 ecrad_select_gpu_sources( radiation_SOURCES )
 
+# OpenMP-GPU backend (M-A retirement): the two unified McICA g-point
+# solvers are compiled from the backend-resolved S2S products instead of
+# the dual-backend committed sources.  The products are generated at build
+# time by tools/s2s/generate_omp_variant.py (stdlib-only Python, no Loki)
+# and are proven compiled-text-equal to the committed sources under the
+# OMP sentinel -- see tools/s2s/README.md and the committed references in
+# tools/s2s/reference/ (the S2S ctest gates compare every regeneration
+# against them).  The products define the same modules under the same
+# names, so no consumer changes.
+set( _s2s_omp_products_used "$<BOOL:FALSE>" )
+if( GPU_OFFLOAD STREQUAL "OMP" )
+    # The custom commands are defined once (this file is processed per
+    # precision; the products are precision-independent directive text).
+    get_property( _s2s_omp_once GLOBAL PROPERTY ECRAD_S2S_OMP_COMMANDS_DEFINED )
+    if( NOT _s2s_omp_once )
+        find_package( Python3 COMPONENTS Interpreter REQUIRED
+            # The OMP GPU build cannot compile without the resolved products.
+        )
+        set( S2S_OMP_DIR "${CMAKE_BINARY_DIR}/s2s/omp" )
+        file( MAKE_DIRECTORY "${S2S_OMP_DIR}" )
+        foreach( _unit IN ITEMS radiation_mcica_gpoint_lw radiation_mcica_gpoint_sw )
+            add_custom_command(
+                OUTPUT "${S2S_OMP_DIR}/${_unit}.F90"
+                COMMAND "${Python3_EXECUTABLE}"
+                        "${PROJECT_SOURCE_DIR}/tools/s2s/generate_omp_variant.py"
+                        --resolve
+                        "${PROJECT_SOURCE_DIR}/radiation/${_unit}.F90"
+                        "${S2S_OMP_DIR}/${_unit}.F90"
+                DEPENDS "${PROJECT_SOURCE_DIR}/radiation/${_unit}.F90"
+                        "${PROJECT_SOURCE_DIR}/tools/s2s/generate_omp_variant.py"
+                        "${PROJECT_SOURCE_DIR}/tools/s2s/translate_directives.py"
+                        "${PROJECT_SOURCE_DIR}/tools/s2s/omp_variant_config.py"
+                VERBATIM )
+        endforeach()
+        set_property( GLOBAL PROPERTY ECRAD_S2S_OMP_COMMANDS_DEFINED TRUE )
+    endif()
+    set( S2S_OMP_PRODUCTS "" )
+    foreach( _unit IN ITEMS radiation_mcica_gpoint_lw radiation_mcica_gpoint_sw )
+        list( APPEND S2S_OMP_PRODUCTS "${CMAKE_BINARY_DIR}/s2s/omp/${_unit}.F90" )
+        list( REMOVE_ITEM radiation_SOURCES "${_unit}.F90" )
+    endforeach()
+    list( APPEND radiation_SOURCES ${S2S_OMP_PRODUCTS} )
+    set( _s2s_omp_products_used "$<BOOL:TRUE>" )
+endif()
+
 # Opt-in per-translation-unit tuning. Leave defaults uncapped: occupancy alone
 # does not establish a speedup, and forcing fewer registers can cause spills.
 foreach( solver IN ITEMS SW LW )
@@ -120,6 +165,11 @@ ecbuild_add_library(
         "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
         "$<BUILD_INTERFACE:${CMAKE_Fortran_MODULE_DIRECTORY}>"
         "$<INSTALL_INTERFACE:${ecrad_${PREC}_INSTALL_INCLUDEDIR}>"
+    PRIVATE_INCLUDES
+        # The S2S-resolved OpenMP products live in the build tree; the
+        # committed sources find ecrad_config.h relative to their own
+        # directory, the products need the path explicitly.
+        $<${_s2s_omp_products_used}:${PROJECT_SOURCE_DIR}/radiation>
     PRIVATE_LIBS
         ecrad_base.${PREC}
         ecrad_ifsaux.${PREC}
