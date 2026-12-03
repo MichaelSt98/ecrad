@@ -117,9 +117,21 @@ M4 design input from the first Loki smoke tests on
 - GPU ctest sets: 8 ACC + 6 OMP targeted tests (per Nov report); run on a GPU
   node via `ecsbatch` when GPU validation is required.
 
-## 6. Evidence: why the Loki full-call-tree port failed (census)
+## 6. Duplication ledger (after M2)
 
-Generated tree `ecrad-benchmarking/ecrad-build-nvhpc-gpu/loki.dp`
+Dissolved by M2: the per-backend McICA g-point solver twins (4 files → 2),
+the flat/gpoint wrapper duplication for GPU builds, and the 20 cpp helper
+aliases.  The remaining items and their disposition:
+
+| Item | Location | Disposition |
+|---|---|---|
+| CPU vs `_omp` two-stream variants with different work layouts (`calc_ref_trans_lw` column-vector vs `calc_ref_trans_lw_scalar_omp` per-cell) | `radiation_two_stream.F90` | NOT duplication: different layouts for different callers; shared `_omp` set serves CPU callers too (`radiation_adding_ica_lw`, TC). Document-only. |
+| ACC-named module holding backend-neutral shared generators (`cloud_generator_omp`, `cloud_generator_block_omp`) | `radiation_cloud_generator_acc.F90` | Naming debt only; rename would touch all consumers. Document; fold into any future M3 header work. |
+| Tripleclouds solvers | `radiation_tripleclouds_{lw,sw}.F90` | Already single-source (ACC directives, `!$omp simd` hints valid in both builds, 12 `__NVCOMPILER`/`_OPENACC` guards). Roll the kernel-contract checklist over them in M3. |
+| Block-solver headers | `radiation_tripleclouds_{lw,sw}_block.h` | Already shared between CPU and GPU paths. |
+| IFS RRTM-G host setup | `radiation_ifs_rrtm_host.F90` | Extracted in M1. |
+
+## 7. Evidence: why the Loki full-call-tree port failed (census)Generated tree `ecrad-benchmarking/ecrad-build-nvhpc-gpu/loki.dp`
 (branch `je-loki-offload-ecckd-tc-scc`):
 
 | Construct | Count | Meaning |
@@ -136,7 +148,7 @@ Example: `radiation_tripleclouds_sw.scc.F90` wraps the whole solver in one
 members are dereferenced in device code; all callee locals become per-lane
 privates. End-to-end result ~10x slower than CPU (node-to-node).
 
-## 7. Build recipes (this site)
+## 8. Build recipes (this site)
 
 CPU (runs on login nodes):
 
