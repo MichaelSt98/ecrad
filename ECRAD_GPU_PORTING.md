@@ -349,6 +349,52 @@ namelist with only gas model and solver names changed).  Medians in ms:
   base and maint.  The maxreg128 row is not applicable (register-limit
   knob not present in these trees).
 
+### M-A retirement of the hand OpenMP text (McICA g-point solvers) — 2026-12-03
+
+The unified dual-backend sources are retired to OpenACC-only form; the
+OpenMP side is now DERIVED, in four commits (Tier-0 gates only, no
+campaign — every step is provably compiled-text-neutral):
+
+1. `bbef22d` — amdflang END fix: the non-NVHPC OMP branch of the
+   per-column cloud-generator loop had no END directive (NVHPC bypasses
+   the block via `cloud_generator_block_omp`, so the branch was never
+   compiled here).  Added under the OMPGPU guard; nvfortran preprocessed
+   text proven unchanged for OMP/ACC/CPU sentinel sets
+   (`tools/s2s/preprocess_diff.py`, the standing compiled-text-equality
+   proof).
+2. `150ec83` — full-coverage generator + recorded config:
+   `generate_omp_variant.py` treats a site as the `_OPENACC` region plus
+   OMP-only appendage blocks and the trailing structural END; 13 LW + 7
+   SW non-simple sites are mapped in `omp_variant_config.py` (raw
+   branch/appendage/END slices + D1/D2/D3 deviation notes, keyed by ACC
+   signature + occurrence; drift = hard gate failure).  On the
+   pre-retirement sources the generator was a byte fixed point (config +
+   translator fully regenerate the hand text).
+3. `7eccc2c` — build swap: OMP GPU builds
+   (`ECRAD_GPU_BACKEND=OMP`) compile the two solvers from build-time
+   `--resolve` products (stdlib Python custom command, no Loki);
+   resolved products proven preprocess-identical to the committed
+   sources under the OMP sentinel; committed reference products
+   (`tools/s2s/reference/`) pin every regeneration
+   (ctest `ecrad_s2s_generation_determinism`).
+4. this commit — strip: the hand OpenMP text is deleted from the
+   committed sources.  Proofs: stripped vs pre-strip sources
+   preprocess-identical under ACC and no-backend sentinels (both files);
+   resolved products regenerated FROM the stripped sources byte-equal
+   the frozen references (so the OMP build text is unchanged by
+   construction); build-cpu 215/215 ctest; ACC and OMP GPU builds
+   compile; S2S gates reworked for the retired shape (per-site config
+   pairing with zero MISMATCH, resolve pinned to references, two-run
+   determinism).
+
+Consequences: the ACC source is the single source of truth for the
+McICA g-point path; future ACC edits flow to OMP through the
+translation + config (a config signature mismatch is a hard error, so
+edits cannot silently bypass the OMP side).  Known residual: the
+`resolve` product is only compiled by the OMP backend, whose runtime
+coverage is the McICA g-point path (§3); the dg-node OMP smoke run
+(bitidentity pre/post) validates the runtime path.
+
 ## 6. Duplication ledger (after M2)
 
 Dissolved by M2: the per-backend McICA g-point solver twins (4 files → 2),
@@ -362,7 +408,7 @@ aliases.  The remaining items and their disposition:
 | Tripleclouds leaf kernels | `radiation_tc_{lw,sw}_kernels.F90` (new in M3) | Extracted verbatim from the solver modules and the retired `radiation_tripleclouds_{lw,sw}_block.h` includes; block-level orchestrators stayed in the solver modules (a kernel-library home for them would have re-created a solver→kernel dependency cycle). The four `acc_tripleclouds_*` unit tests exercise the kernels on device. |
 | Block-solver headers | `radiation_tripleclouds_{lw,sw}_block.h` | Already shared between CPU and GPU paths. |
 | IFS RRTM-G host setup | `radiation_ifs_rrtm_host.F90` | Extracted in M1. |
-| Hand OpenMP directive text in the unified dual-backend sources (the backend twin of the ACC directives) | `radiation_mcica_gpoint_{lw,sw}.F90` | Mechanically closed by M4/M5 S2S: 7 of 22 (LW) / 7 of 16 (SW) ACC constructs live in simple guard regions whose generated OpenMP equals the hand text byte for byte, and the whole-file generation reproduces both committed sources byte for byte (`tools/s2s/generate_omp_variant.py`, `flatten_wrapper.py generate`; ctest `ecrad_s2s_generation_determinism`). The hand text is retained as the agreement reference; the remaining non-simple regions are inventoried in `tools/s2s/README.md` (S1–S5 taxonomy) and stay hand owned pending the retirement decision.  Retirement is now roadmap M-A (plan file): generate the full OMP variant, swap the build to it, then delete the hand text. |
+| Hand OpenMP directive text in the unified dual-backend sources (the backend twin of the ACC directives) | `radiation_mcica_gpoint_{lw,sw}.F90` | **RETIRED 2026-12-03 (M-A, §5)**: the committed sources are OpenACC-only; the OpenMP side is derived at build time from the table-driven translation plus the recorded deviation config (`tools/s2s/omp_variant_config.py`, 13 LW + 7 SW sites; the former S1–S5 taxonomy is absorbed by the config).  Compiled-text equality is proven at every step (preprocess_diff sentinel proofs; resolved products pinned byte-for-byte to the committed references in `tools/s2s/reference/`, ctest `ecrad_s2s_generation_determinism` + reworked `ecrad_s2s_directive_equivalence`). |
 | Hand OpenMP directive text in the RRTMG `_gpu` family (same twin class as the McICA files) | `ifsrrtm/*_gpu.F90` (30 files) | Quantified 2026-12-03: 223 `OMPGPU` vs 104 `_OPENACC` guards.  Disposition: dissolved by M-G (the generator emits dual-dialect GPU text from the CPU source), NOT translated in place — deriving these guards separately (the old "M-E") would be throwaway work. |
 | CPU vs `_gpu` taumol routine bodies (layout twins: different loop organisation, identical per-element arithmetic) | `ifsrrtm/{rrtm_taumol1..16, srtm_taumol16..29}{,_gpu}.F90` | Assessed S2S-ABLE (2026-12-03, band-1 evidence): identical expressions and operation order; the difference is one fixed restructuring pattern (per-column `IF (JLAY <= K_LAYTROP(JLON))` branch → layer-range split `1..laytrop_min` / `laytrop_max+1..KLEV` + middle-range handling via per-column branch or `ixlow/ixc` gather lists), plus de-prefixed names and block bounds.  The coefficient tables are SINGLE source: `include/rrtm_gpu_coefficient_layout.h` supplies the g-point-leading access permutations ("addresses only, not arithmetic order").  Disposition: roadmap M-G generates the GPU family FROM the CPU source so upstream fixes flow once; hand merging rejected (the merge is the generator's job, proven by direct per-band od/frac bitidentity). |
 | Same-module-name host wrapper swap (`radiation_ifs_rrtm` defined twice, build-selected) | `radiation/radiation_ifs_rrtm{,_gpu}.F90` | Sanctioned entry-point-level layout twin, NOT duplication; the M-G generator must preserve the swap contract (module name + public interfaces unchanged). |

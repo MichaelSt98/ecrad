@@ -311,10 +311,6 @@ contains
 #if defined(_OPENACC)
     !$ACC ENTER DATA CREATE(ref_clear, trans_clear, ref_dir_clear, od_scaling, tmp_work_source, &
     !$ACC& ref_dir, trans_dir_diff, trans_dir_dir, reflectance, transmittance) ASYNC(1)
-#elif defined(OMPGPU)
-!$OMP TARGET ENTER DATA MAP(ALLOC: ref_clear,  trans_clear, ref_dir_clear, &
-    !$OMP&   od_scaling, tmp_work_source,&
-    !$OMP&   ref_dir, trans_dir_diff, trans_dir_dir, reflectance, transmittance)
 #endif
 #ifdef __NVCOMPILER
     nteams = ((iendcol-istartcol+1)*ng + 127) / 128
@@ -325,20 +321,6 @@ contains
     !$ACC& flux_up_clear, flux_dn_diffuse_clear, flux_dn_direct_clear, &
     !$ACC& sample_val, frac, frac_std, overlap_param, cum_cloud_cover, &
     !$ACC& pair_cloud_cover, cum_product, ibegin, iend) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET ENTER DATA MAP(ALLOC: flux_up, flux_dn_diffuse, flux_dn_direct, &
-    !$OMP             flux_up_clear, flux_dn_diffuse_clear, flux_dn_direct_clear, &
-    !$OMP             sample_val, frac, frac_std, overlap_param, &
-    !$OMP             cum_cloud_cover, pair_cloud_cover, cum_product, ibegin, iend)
-#if defined(__amdflang__)
-    !$OMP TARGET DATA MAP(PRESENT, ALLOC: od, ssa, g, od_cloud, ssa_cloud, g_cloud, &
-    !$OMP             albedo_direct, albedo_diffuse, incoming_sw, pdf_val, iseed, cos_sza_col, &
-    !$OMP             cloud_fraction, cloud_fractional_std, cloud_overlap_param, &
-    !$OMP             i_band_from_reordered_g_sw, cloud_cover_sw, &
-    !$OMP             sw_dn_diffuse_surf_clear_g, sw_dn_direct_surf_clear_g, &
-    !$OMP             sw_dn_diffuse_surf_g, sw_dn_direct_surf_g, &
-    !$OMP             sw_up_clear, sw_dn_clear, sw_up, sw_dn)
-#endif
 #endif
 
 
@@ -349,22 +331,15 @@ contains
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
 #endif
     do jlev = 1,nfsd
       do jcol = 1,ncdf
         sample_val(jcol,jlev) = pdf_val(jcol,jlev)
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
 #endif
     do jcol = istartcol,iendcol
       do jlev = 1, nlev
@@ -372,28 +347,18 @@ contains
         frac_std(jlev, jcol) = cloud_fractional_std(jcol,jlev)
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
 #endif
     do jcol = istartcol,iendcol
       do jlev = 1, nlev-1
         overlap_param(jlev, jcol) = cloud_overlap_param(jcol,jlev)
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(overlap_alpha)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(overlap_alpha)
 #endif
     do jcol = istartcol,iendcol
       !Only perform calculation if sun above the horizon
@@ -417,14 +382,9 @@ contains
         end if
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
 #endif
     do jcol = istartcol,iendcol
       !Only perform calculation if sun above the horizon
@@ -456,14 +416,9 @@ contains
         cloud_cover_sw(jcol) = 0.0_jprb
       end if
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
 #endif
     do jcol = istartcol,iendcol
       !Only perform calculation if sun above the horizon
@@ -485,9 +440,6 @@ contains
         end do
       end if
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #ifdef __NVCOMPILER
     ! nvfortran (checked through 26.3) computes a wrong device base address for
@@ -508,9 +460,6 @@ contains
 #else
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
-    !$OMP& THREAD_LIMIT(512)
 #endif
     do jcol = istartcol,iendcol
        do jg = 1, ng
@@ -529,9 +478,6 @@ contains
                &  pair_cloud_cover=pair_cloud_cover(:,jcol))
        enddo
     enddo
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 #endif
 
     ! Split the former combined kernel so the always-on clear-sky path is not
@@ -540,18 +486,6 @@ contains
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) VECTOR_LENGTH(128) &
     !$ACC& PRIVATE(cos_sza, gamma1, gamma2, gamma3, od_total, ssa_total, g_total, jlev)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(cos_sza, gamma1, gamma2, gamma3, od_total, &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-    !$OMP& ssa_total, g_total, jcol, jg, jlev) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
-    !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
-#endif
-#else
-#if defined(OMPGPU)
-    !$OMP& ssa_total, g_total, jcol, jg, jlev) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(ECRAD_TL_SW_CLEAR)
-#endif
 #endif
     do jcol = istartcol,iendcol
        do jg = 1, ng
@@ -617,25 +551,10 @@ contains
           end if ! Sun above horizon
        end do !loop over spectral bands
     end do ! Loop over columns
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) VECTOR_LENGTH(128) &
     !$ACC& PRIVATE(cos_sza, od_cloud_new, od_total, ssa_total, g_total, scat_od, jlev)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(cos_sza, od_cloud_new, od_total, &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-    !$OMP& ssa_total, g_total, scat_od, jcol, jg, jlev) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
-    !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
-#endif
-#else
-#if defined(OMPGPU)
-    !$OMP& ssa_total, g_total, scat_od, jcol, jg, jlev) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(ECRAD_TL_SW_CLOUDY)
-#endif
 #endif
     do jcol = istartcol,iendcol
        do jg = 1, ng
@@ -748,9 +667,6 @@ contains
           end if ! Sun above horizon
        end do !loop over spectral bands
     end do ! Loop over columns
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
     ! Loop through columns
     ! The small THREAD_LIMIT on the AMD path is a cache-blocking parameter, not
@@ -763,15 +679,6 @@ contains
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) &
     !$ACC& PRIVATE(cos_sza, sum_dn_diffuse, sum_dn_direct, sum_up)
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(cos_sza, sum_dn_diffuse, sum_dn_direct, sum_up) THREAD_LIMIT(128)
-#endif
-#else
-#if defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(cos_sza, sum_dn_diffuse, sum_dn_direct, sum_up) THREAD_LIMIT(16)
-#endif
 #endif
     do jcol = istartcol,iendcol
        do jlev = 1, nlev+1
@@ -815,15 +722,10 @@ contains
        end if ! Sun above horizon
       end do ! Loop over columns
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
     ! Loop through columns
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(cos_sza)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(cos_sza)
 #endif
     do jlev = 1, nlev+1
       do jcol = istartcol,iendcol
@@ -868,9 +770,6 @@ contains
         end if ! Sun above horizon
       end do ! Loop over columns
     end do ! Loop over levels
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC EXIT DATA DELETE(flux_up, flux_dn_diffuse, flux_dn_direct, &
@@ -880,21 +779,8 @@ contains
     !$ACC EXIT DATA DELETE(ref_clear, trans_clear, ref_dir_clear, od_scaling, tmp_work_source, &
     !$ACC& ref_dir, trans_dir_diff, trans_dir_dir, reflectance, transmittance) ASYNC(1)
     !$ACC WAIT(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET EXIT DATA MAP(DELETE: flux_up, flux_dn_diffuse, flux_dn_direct, &
-    !$OMP             flux_up_clear, flux_dn_diffuse_clear, flux_dn_direct_clear, &
-    !$OMP             sample_val, frac, frac_std, overlap_param, &
-    !$OMP             cum_cloud_cover, pair_cloud_cover, cum_product, ibegin, iend)
 #endif
 
-#if defined(OMPGPU)
-    !$OMP TARGET EXIT DATA MAP(DELETE: ref_clear,  trans_clear, ref_dir_clear, &
-    !$OMP&   od_scaling, tmp_work_source,&
-    !$OMP&   ref_dir, trans_dir_diff, trans_dir_dir, reflectance, transmittance)
-#if defined(__amdflang__)
-    !$OMP END TARGET DATA
-#endif
-#endif
 
   end subroutine solver_mcica_gpoint_sw_impl
 

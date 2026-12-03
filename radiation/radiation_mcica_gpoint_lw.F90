@@ -356,17 +356,6 @@ contains
     !$ACC ENTER DATA CREATE(flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
     !$ACC& is_clear_sky_layer, sample_val, frac, frac_std, overlap_param, cum_cloud_cover, &
     !$ACC& pair_cloud_cover, cum_product, ibegin, iend) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET ENTER DATA MAP(ALLOC: flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
-    !$OMP             is_clear_sky_layer, &
-    !$OMP             sample_val, frac, frac_std, overlap_param, cum_cloud_cover, &
-    !$OMP             pair_cloud_cover, cum_product, ibegin, iend)
-#if defined(__amdflang__)
-    !$OMP TARGET DATA MAP(PRESENT, ALLOC: i_band_from_reordered_g_lw, pdf_val, iseed, &
-    !$OMP             cloud_fraction, cloud_fractional_std, cloud_overlap_param, od, ssa, g, &
-    !$OMP             od_cloud, ssa_cloud, g_cloud, planck_hl, emission, albedo, cloud_cover_lw, &
-    !$OMP             lw_dn_surf_clear_g, lw_dn_surf_g, lw_up_clear, lw_dn_clear, lw_up, lw_dn)
-#endif
 #endif
 
     !
@@ -376,29 +365,19 @@ contains
 #if defined(_OPENACC)
     !$ACC ENTER DATA CREATE(trans_clear, od_scaling, reflectance, transmittance, &
     !$ACC& source_up, source_dn, tmp_work_source) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET ENTER DATA MAP(ALLOC: trans_clear, od_scaling, &
-    !$OMP   reflectance, transmittance, source_up, source_dn, tmp_work_source)
 #endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
 #endif
     do jlev = 1,nfsd
       do jcol = 1,ncdf
         sample_val(jcol,jlev) = pdf_val(jcol,jlev)
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
 #endif
     do jcol = istartcol,iendcol
       do jlev = 1, nlev
@@ -412,28 +391,18 @@ contains
 #endif
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2)
 #endif
     do jcol = istartcol,iendcol
       do jlev = 1, nlev-1
         overlap_param(jlev, jcol) = cloud_overlap_param(jcol,jlev)
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(overlap_alpha)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(overlap_alpha)
 #endif
     do jcol = istartcol,iendcol
       !---------------------------------------------------------------------
@@ -455,14 +424,9 @@ contains
               &  * (frac(jlev,jcol)+frac(jlev+1,jcol)-frac(jlev,jcol)*frac(jlev+1,jcol))
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
 #endif
     do jcol = istartcol,iendcol
       cum_cloud_cover(1, jcol) = frac(1,jcol)
@@ -481,14 +445,9 @@ contains
         cloud_cover_lw(jcol) = 0.0_jprb
       end if
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO
 #endif
     do jcol = istartcol,iendcol
       if (cloud_cover_lw(jcol) >= cloud_fraction_threshold) then
@@ -509,14 +468,9 @@ contains
         end do
       end if
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(3) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
 #endif
     do jcol = istartcol,iendcol
       do jlev = 1, nlev+1
@@ -528,9 +482,6 @@ contains
          end do
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
     !
     ! This kernel does band independent computations. Some computation is done across veritical levels
@@ -554,9 +505,6 @@ contains
 #else
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
-    !$OMP& THREAD_LIMIT(256)
 #endif
     do jcol = istartcol,iendcol
        do jg = 1, ng
@@ -574,9 +522,6 @@ contains
                &  pair_cloud_cover=pair_cloud_cover(:,jcol))
        enddo
     enddo
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 #endif
 
     ! Split the former combined kernel so the always-on clear-sky path is not
@@ -584,18 +529,6 @@ contains
     ! Revert: restore radiation_mcica_gpoint_lw.F90.pre_split_l435
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) VECTOR_LENGTH(128)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg) &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-    !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
-    !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
-#endif
-#else
-#if defined(OMPGPU)
-    !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(ECRAD_TL_LW_CLEAR)
-#endif
 #endif
     do jcol = istartcol,iendcol
        do jg = 1, ng
@@ -616,26 +549,11 @@ contains
           lw_dn_surf_clear_g(jg,jcol) = flux_dn_clear(jg,nlev+1,jcol)
        end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) VECTOR_LENGTH(128) &
     !$ACC& PRESENT(ssa_cloud, g_cloud) &
     !$ACC& PRIVATE(od_cloud_new, od_total, ssa_total, g_total, scat_od, jlev, i_cloud_top)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(od_cloud_new, od_total, ssa_total, g_total, scat_od, &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-    !$OMP& jcol, jg, jlev, i_cloud_top) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
-    !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
-#endif
-#else
-#if defined(OMPGPU)
-    !$OMP& jcol, jg, jlev, i_cloud_top) FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(ECRAD_TL_LW_CLOUDY)
-#endif
 #endif
     do jcol = istartcol,iendcol
        do jg = 1, ng
@@ -755,9 +673,6 @@ contains
           end if
        end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
     !
     ! LW derivatives: two-pass so the vertical product is (jcol,jg) like the
@@ -769,17 +684,6 @@ contains
     if (do_lw_derivatives) then
 #if defined(_OPENACC)
       !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, sum_up_clr)
-#elif defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jcol, jg, sum_up, sum_up_clr) &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(128)
-#endif
-#else
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(16)
-#endif
 #endif
       do jcol = istartcol,iendcol
         if (cloud_cover_lw(jcol) >= cloud_fraction_threshold) then
@@ -796,24 +700,9 @@ contains
           cum_product(jcol) = sum_up_clr
         end if
       end do
-#if defined(OMPGPU)
-      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
       !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, jlev)
-#elif defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg, jlev, sum_up) &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
-      !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
-#endif
-#else
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(ECRAD_TL_LW_FLUXSUM)
-#endif
 #endif
       do jcol = istartcol,iendcol
         do jg = 1, ng
@@ -832,23 +721,9 @@ contains
           end if
         end do
       end do
-#if defined(OMPGPU)
-      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
       !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up)
-#elif defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jlev, jg, sum_up) &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(128)
-#endif
-#else
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(32)
-#endif
 #endif
       do jcol = istartcol,iendcol
         do jlev = 1, nlev+1
@@ -863,23 +738,9 @@ contains
           end if
         end do
       end do
-#if defined(OMPGPU)
-      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
       !$ACC PARALLEL LOOP GANG VECTOR DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up_clr)
-#elif defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(jcol, jg, sum_up_clr) &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(128)
-#endif
-#else
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(16)
-#endif
 #endif
       do jcol = istartcol,iendcol
         if (cloud_cover_lw(jcol) >= cloud_fraction_threshold .and. &
@@ -891,24 +752,9 @@ contains
           cum_product(jcol) = sum_up_clr
         end if
       end do
-#if defined(OMPGPU)
-      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
       !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, jlev)
-#elif defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jg, jlev, sum_up) &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) &
-      !$OMP& NUM_TEAMS(nteams) THREAD_LIMIT(1024)
-#endif
-#else
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(ECRAD_TL_LW_FLUXSUM)
-#endif
 #endif
       do jcol = istartcol,iendcol
         do jg = 1, ng
@@ -922,23 +768,9 @@ contains
           end if
         end do
       end do
-#if defined(OMPGPU)
-      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
       !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) PRIVATE(sum_up, weight)
-#elif defined(OMPGPU)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(jcol, jlev, jg, sum_up, weight) &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(128)
-#endif
-#else
-#if defined(OMPGPU)
-      !$OMP& FIRSTPRIVATE(istartcol, iendcol, ng, nlev) THREAD_LIMIT(32)
-#endif
 #endif
       do jcol = istartcol,iendcol
         do jlev = 1, nlev
@@ -954,26 +786,12 @@ contains
           end if
         end do
       end do
-#if defined(OMPGPU)
-      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
     endif
 
     ! Loop through columns
 #if defined(_OPENACC)
     !$ACC PARALLEL LOOP GANG VECTOR COLLAPSE(2) DEFAULT(PRESENT) ASYNC(1) &
     !$ACC& PRIVATE(total_cloud_cover, sum_up, sum_dn, sum_up_clr, sum_dn_clr)
-#elif defined(OMPGPU)
-    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) &
-#endif
-#ifdef __NVCOMPILER
-#if defined(OMPGPU)
-    !$OMP& PRIVATE(total_cloud_cover, sum_up, sum_dn, sum_up_clr, sum_dn_clr) THREAD_LIMIT(128)
-#endif
-#else
-#if defined(OMPGPU)
-    !$OMP& PRIVATE(total_cloud_cover, sum_up, sum_dn, sum_up_clr, sum_dn_clr) THREAD_LIMIT(32)
-#endif
 #endif
     do jcol = istartcol,iendcol
        do jlev = 1,nlev+1
@@ -1008,9 +826,6 @@ contains
         end if
       end do
     end do
-#if defined(OMPGPU)
-    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
-#endif
 
 #if defined(_OPENACC)
     !$ACC EXIT DATA DELETE(trans_clear, od_scaling, reflectance, transmittance, &
@@ -1020,20 +835,8 @@ contains
     !$ACC& pair_cloud_cover, cum_product, ibegin, iend) ASYNC(1)
     ! Automatic host scratch must remain alive until queued work completes.
     !$ACC WAIT(1)
-#elif defined(OMPGPU)
-    !$OMP TARGET EXIT DATA MAP(DELETE: trans_clear, od_scaling, &
-    !$OMP   reflectance, transmittance, source_up, source_dn, tmp_work_source)
 #endif
 
-#if defined(OMPGPU)
-    !$OMP TARGET EXIT DATA MAP(DELETE: flux_up, flux_dn, flux_up_clear, flux_dn_clear, &
-    !$OMP             is_clear_sky_layer, &
-    !$OMP             sample_val, frac, frac_std, overlap_param, cum_cloud_cover, &
-    !$OMP             pair_cloud_cover, cum_product, ibegin, iend)
-#if defined(__amdflang__)
-    !$OMP END TARGET DATA
-#endif
-#endif
 
   end subroutine solver_mcica_gpoint_lw_impl
 

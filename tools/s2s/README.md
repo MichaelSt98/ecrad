@@ -184,19 +184,23 @@ covers S1/S2/S3 plus S4/S5 verbatim, and the amdflang missing-END imbalance
 is fixed in the committed sources (preprocess-diff-proven inert for every
 compiler used at this site); (3) the byte-agreement gate holds across ALL
 regions (`generate --check`: fixed point); (4) the OpenMP build compiles
-the generated, guard-resolved variant (`resolve` mode), with
-`preprocess_diff.py` proving compiled-text equality; the hand OpenMP text
-is then stripped from the committed sources.  Until the strip lands, the
-hand text remains the agreement reference and the committed sources stay
-the single compiled input for both backends.
+the generated, guard-resolved variant (`resolve` mode), with the
+committed reference products pinning every regeneration, and the hand
+OpenMP text is then stripped from the committed sources (M-A retirement
+commit, 2026-12-03).  The committed sources are now the OpenACC-only
+single source of truth: the ACC and CPU builds compile them directly
+(proven compiled-text-identical to the pre-retirement state), the OMP
+build compiles the resolved product reconstructed from them plus the
+config (proven byte-identical to the pre-retirement product).
 
 ## generate_omp_variant.py
 
-Generates the OpenMP-GPU variant of a unified dual-backend source by
-replacing the OpenMP lines inside *simple* backend guard regions with the
-table-driven translation of their ACC construct (stdlib-only, no Loki
-needed), and the OpenMP side of every other site from the recorded slices
-in `omp_variant_config.py`:
+Produces the OpenMP-GPU variant of the McICA g-point solvers from the
+OpenACC side plus the recorded deviation config
+(`omp_variant_config.py`; stdlib-only, no Loki needed).  Since the M-A
+retirement the committed sources carry the OpenACC side only; the OpenMP
+side lives in the config (recorded source slices) and in the table-driven
+translation:
 
 ```
 python3 tools/s2s/generate_omp_variant.py [--check] in.F90 out.F90   # in-place variant
@@ -205,46 +209,55 @@ python3 tools/s2s/generate_omp_variant.py --strip    in.F90 out.F90  # retiremen
 python3 tools/s2s/generate_omp_variant.py --inventory in.F90         # site census
 ```
 
-A site is an `#if defined(_OPENACC)` region plus any following OpenMP-only
-cpp blocks (compiler-conditional tuning twins, second EXIT DATA constructs)
-and the trailing `!$OMP END ...` block.  A site is *simple* when the OMP
-branch is a single line (then the translation reproduces it byte for byte
-and the END block is the bare structural END); every other site is mapped
-to a config entry keyed by ACC construct signature plus occurrence index,
-which records the raw source slices (`branch`, `appendage`, `ends`) and a
-`note` with the deviation facts (classes D1/D2/D3, structural END,
-WAIT-dropped).  Signature or slice drift is a hard error, never a silent
-remap; per-site pairing against the ACC constructs must classify clean.
+A site is an `#if defined(_OPENACC)` region plus -- while the hand OpenMP
+text still exists -- the `#elif defined(OMPGPU)` branch, any following
+OpenMP-only cpp blocks (compiler-conditional tuning twins, second EXIT
+DATA constructs) and the trailing `!$OMP END ...` block.  A site is
+*simple* when its OpenMP side is derived from the translation alone
+(pre-retirement: a single-line branch plus the bare structural END);
+every other site is mapped to a config entry keyed by ACC construct
+signature plus occurrence index, which records the raw source slices
+(`branch`, `appendage`, `ends`, and where needed
+`appendage_lead_blanks`) and a `note` with the deviation facts (classes
+D1/D2/D3, structural END, WAIT-dropped).  Signature drift is a hard
+error, never a silent remap; per-site pairing of the recorded OpenMP
+constructs against the ACC constructs must classify with zero MISMATCH
+verdicts.
 
 Modes and their gates:
 
-- `generate` (the M4/M5 agreement gate): on the committed sources the
-  output is byte-identical to the input -- the config plus the translator
-  fully regenerate the hand OpenMP text.  `--check` additionally confines
-  the diff to site spans, runs the whole-file pairing validator, and
-  requires idempotence.
+- `generate`: replaces the OpenMP side of every site -- simple sites
+  from the translation, config sites from the recorded slices.  On a
+  pre-retirement tree the output is byte-identical to the input (the
+  config fully regenerates the hand text -- the M-A precondition, still
+  checkable on any ancestor commit); on the retired committed sources
+  it is a no-op and `--check` verifies classification, config pairing
+  and idempotence.
 - `resolve`: the backend-resolved product the OpenMP GPU build compiles
-  after retirement: OpenMP text unconditional at every site, ACC branch
-  and backend scaffolding dropped, compiler-conditional tuning kept as
-  cpp.  Equality with the committed source under the OMP sentinel is
-  proven with `preprocess_diff.py nvfortran -- -cpp -E -Iradiation
-  -DOMPGPU <committed> <resolved>`.
-- `strip`: removes the entire OpenMP side (the retirement commit applies
-  this to the committed sources).  Equality with the committed source
-  under the ACC and no-backend sentinels is proven the same way
-  (`-D_OPENACC` / neither).
-- `--scaffold-config`: prints ready-to-paste config entries extracted from
-  the source slices (used once per site when the config was built).
+  (radiation/CMakeLists.txt swaps the two sources for it when
+  `ECRAD_GPU_BACKEND=OMP`): OpenMP text unconditional at every site,
+  ACC branch and backend scaffolding dropped, compiler-conditional
+  tuning kept as cpp.  On a retired source the OpenMP text is
+  reconstructed entirely from the translation plus the config; the
+  committed references (`tools/s2s/reference/*.F90.omp`) pin the
+  product byte for byte -- every regeneration, build-time or gate-time,
+  must equal them, which is what keeps the OMP build's compiled text
+  identical across the retirement.
+- `strip`: removes the entire OpenMP side (applied once, in the M-A
+  retirement commit).  Equality of the stripped source with its
+  pre-retirement state under the ACC and no-backend sentinels is proven
+  with `preprocess_diff.py nvfortran -- -cpp -E -Iradiation
+  (-D_OPENACC | -DNOP) <pre> <post>`.
+- `--scaffold-config`: prints ready-to-paste config entries extracted
+  from the source slices (used once per site when the config was built;
+  pre-retirement sources only).
 
 Self-checks via `--check`: the diff against the input is confined to
-replaced regions, the construct-level pairing validator still passes on
-the output, and regeneration from the output is a fixed point (the M5
-determinism gate at tool level).  On the committed unified files the
-result is the strongest one available: **all 20 (LW) / 14 (SW) sites are
-covered -- 7 simple sites each plus 13 (LW) / 7 (SW) config-mapped -- and
-the generated OpenMP lines reproduce the committed hand text byte for
-byte**, so the output equals the input.  The splicer is the piece the M5
-CMake stage calls once variants are generated rather than checked.
+site spans, the per-site pairing is clean and regeneration from the
+output is a fixed point.  On the retired committed sources the site
+coverage is complete: **all 20 (LW) / 14 (SW) sites classify -- 7 simple
+sites each plus 13 (LW) / 7 (SW) config-mapped -- and the resolved
+product equals the pre-retirement reference byte for byte**.
 
 ## Adding a new unified source
 

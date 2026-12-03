@@ -21,14 +21,20 @@ Modes
 -----
   generate     (default) in-place variant: replace the OpenMP side of every
                site -- simple sites from the translation, config sites from
-               the recorded slices.  On the committed sources the output
-               equals the input byte for byte: the config fully regenerates
-               the hand text, which is the M-A retirement precondition.
+               the recorded slices.  Before retirement the output equals
+               the input byte for byte (the config fully regenerates the
+               hand text -- the M-A precondition); on a retired source
+               (OpenMP side stripped, the committed state since M-A) it is
+               a no-op, since the OpenMP side no longer lives in the file.
   resolve      backend-resolved product for the OpenMP GPU build: at every
                site emit the OpenMP text unconditionally (ACC branch and
                backend scaffolding dropped, compiler-conditional tuning
-               kept as cpp).  This is the text the OMP build compiles once
-               the hand OpenMP text is retired.
+               kept as cpp).  On a retired source the OpenMP text is
+               reconstructed entirely from the translation (simple sites)
+               plus the recorded config slices; this is the text the OMP
+               build compiles, and it must equal the pre-retirement
+               product byte for byte (the committed references in
+               tools/s2s/reference/ pin it).
   strip        emit the source with the entire OpenMP side removed (the
                retirement commit applies this to the committed sources).
   inventory    print every site: extent, kind, config verdict, pairing.
@@ -36,13 +42,16 @@ Modes
 Validation (--check with generate; built into the other modes)
   - every OpenACC construct belongs to exactly one site; every OpenMP
     construct lies inside a site (complete coverage, nothing stray);
-  - every non-simple site is config-mapped with a matching ACC signature
-    (drift is a hard error, never a silent remap);
+  - every site is either simple (the translation derives its OpenMP
+    side) or config-mapped with a matching ACC signature (drift is a
+    hard error, never a silent remap);
   - per-site pairing of the region's ACC constructs against the OpenMP
-    constructs (source side before retirement, recorded config slices
-    after) has zero MISMATCH verdicts;
-  - generate: the diff against the input is confined to site spans, the
-    whole-file pairing validator passes, and regeneration is idempotent.
+    constructs -- the source side while the hand text exists, the
+    recorded config slices after retirement -- has zero MISMATCH
+    verdicts;
+  - generate: the diff against the input is confined to site spans and
+    regeneration is idempotent; while the hand text exists the output
+    must additionally equal the input byte for byte.
 
 Usage:
     python3 tools/s2s/generate_omp_variant.py [--check] in.F90 out.F90
@@ -293,7 +302,10 @@ class Site(object):
         out = []
         if self.elif_idx is not None:
             out.append("ELIF")
-            out.extend(entry.get("branch", []))
+        # The branch is the region's OpenMP text: paired against the elif
+        # branch before retirement, the sole region content after it.
+        out.extend(entry.get("branch", []))
+        if self.elif_idx is not None:
             out.append("ENDIF")
         out.extend(entry.get("appendage", []))
         out.extend(entry.get("ends", []))
@@ -358,6 +370,16 @@ def _config_entries(filename):
     if base in cfg.CONFIG:
         return cfg.CONFIG[base]
     raise SystemExit("generate_omp_variant: no config section for %s" % base)
+
+
+def _has_omp_text(site):
+    """True while the site still carries hand-written OpenMP text in the
+    source (pre-retirement); False for a retired source, where the
+    OpenMP side is reconstructed from the translation and the config."""
+    return (site.omp_span is not None or site.appendage is not None
+            or site.ends is not None)
+
+
 def classify_sites(sites, filename):
     """Attach config entries; classify simple vs config vs unmapped."""
     entries = _config_entries(filename)
@@ -370,6 +392,20 @@ def classify_sites(sites, filename):
                   and site.omp_span[1] - site.omp_span[0] == 0)
         if single:
             site.kind = "simple"
+            continue
+        if not _has_omp_text(site):
+            # Retired source: the OpenMP side is reconstructed from the
+            # recorded config slices when one exists, else derived from
+            # the translation (a future plain site needs no entry).
+            for idx, cand in enumerate(entries):
+                if (cand["head"], cand["occurrence"]) == site.key \
+                        and idx not in used:
+                    site.entry = cand
+                    site.kind = "config"
+                    used.add(idx)
+                    break
+            else:
+                site.kind = "simple"
             continue
         for idx, cand in enumerate(entries):
             if (cand["head"], cand["occurrence"]) == site.key \
@@ -435,6 +471,14 @@ def pair_constructs(acc, omp_raw):
             continue
         if a is None or (o is not None and not td._expected_pair(a, o)):
             if o is None:
+                if a is None:
+                    # Unparseable OMP construct with no ACC construct
+                    # left: consume the OMP side.  (Advancing ai here --
+                    # the previous behaviour -- spins forever.)
+                    verdicts.append("unparseable-omp")
+                    failures += 1
+                    oi += 1
+                    continue
                 verdicts.append("unpaired-acc")
                 failures += 1
                 ai += 1
@@ -507,41 +551,57 @@ def _fail_on_problems(sites, unused, path, lines):
                     "      config: %s\n      source: %s"
                     % (where, site.key[0], site.key[1],
                        site.entry.get("acc"), site.acc_canonical))
-            if site.elif_idx is not None:
-                source_side = [lines[site.elif_idx]]
-                source_side.extend(
-                    lines[k] for k in range(site.elif_idx + 1,
-                                            site.region[1]))
-                source_side.append(lines[site.region[1]])
-                config_side = ([lines[site.elif_idx]]
-                               + site.entry.get("branch", [])
-                               + [lines[site.region[1]]])
-            else:
+            if _has_omp_text(site):
+                # While the hand text exists, the recorded slices must
+                # still match it byte for byte (drift guard).  After
+                # retirement there is nothing to compare against: the
+                # config is the record, and the pairing below still
+                # pins its OpenMP constructs to the ACC constructs.
                 source_side = []
                 config_side = []
-            for span in (site.appendage, site.ends):
-                if span:
-                    source_side.extend(lines[span[0]:span[1] + 1])
-            config_side.extend(site.entry.get("appendage", []))
-            config_side.extend(site.entry.get("ends", []))
-            if source_side != config_side:
-                problems.append(
-                    "%s: config slices for %s#%s do not match the source"
-                    % (where, site.key[0], site.key[1]))
+                if site.elif_idx is not None:
+                    source_side.extend(
+                        lines[k] for k in range(site.elif_idx,
+                                                site.region[1] + 1))
+                    config_side.append(lines[site.elif_idx])
+                    config_side.extend(site.entry.get("branch", []))
+                    config_side.append(lines[site.region[1]])
+                for span in (site.appendage, site.ends):
+                    if span:
+                        source_side.extend(lines[span[0]:span[1] + 1])
+                config_side.extend(site.entry.get("appendage", []))
+                config_side.extend(site.entry.get("ends", []))
+                if source_side != config_side:
+                    problems.append(
+                        "%s: config slices for %s#%s do not match the source"
+                        % (where, site.key[0], site.key[1]))
         if site.kind == "simple":
             head = site.key[0] if site.key else ""
-            if head == "PARALLEL LOOP":
+            if head == "PARALLEL LOOP" and _has_omp_text(site):
                 problem = _simple_site_end_ok(site, lines)
                 if problem:
                     problems.append("%s: %s" % (where, problem))
-        raw = site_omp_lines(site, lines)
-        verdicts, failures = pair_constructs(site.site_acc,
-                                             omp_constructs_of(raw))
-        site.verdicts = verdicts
-        if failures:
-            problems.append(
-                "%s: site %s pairing reports %s"
-                % (where, site.key, verdicts))
+        if site.kind == "simple" and not _has_omp_text(site):
+            # Retired simple site: the OpenMP side is derived, so the
+            # check is that the derivation exists at all (the resolve
+            # mode refuses to emit a product without it).
+            gen = td.translate(site.site_acc[0]) if site.site_acc else None
+            if gen is None:
+                site.verdicts = ["untranslatable"]
+                problems.append(
+                    "%s: simple site %s ACC construct is not translatable"
+                    % (where, site.key))
+            else:
+                site.verdicts = ["derived"]
+        else:
+            raw = site_omp_lines(site, lines)
+            verdicts, failures = pair_constructs(site.site_acc,
+                                                 omp_constructs_of(raw))
+            site.verdicts = verdicts
+            if failures:
+                problems.append(
+                    "%s: site %s pairing reports %s"
+                    % (where, site.key, verdicts))
     if unused:
         for entry in unused:
             problems.append("unused config entry %s#%s"
@@ -592,6 +652,10 @@ def generate(in_path, out_path, config_key=None):
     replacements = []
     for site in sites:
         if site.kind == "simple":
+            if site.omp_span is None:
+                # Retired source: the OpenMP side no longer lives in the
+                # file; it is derived at resolve time.
+                continue
             lo, hi = site.acc_span
             construct = next(
                 (c for c in acc_constructs
@@ -634,9 +698,69 @@ def generate(in_path, out_path, config_key=None):
     return out_path
 
 
+def _code_head(line):
+    """Lowercased Fortran code part of a line (comment part removed)."""
+    stripped = line.strip()
+    if stripped.startswith("!"):
+        return ""
+    return stripped.split("!", 1)[0].strip().lower()
+
+
+DO_START = re.compile(r"do\b", re.I)
+DO_END = re.compile(r"end\s*do\b|enddo\b", re.I)
+
+
+def _loop_body_end(lines, after_idx):
+    """Index of the line closing the do-nest that follows a site.
+
+    The retired source keeps the (backend-neutral) loop body between the
+    guard region and where the guarded OMP END block used to sit; the
+    resolver re-inserts the END directly after the body's closing end-do,
+    which is where that block stood (verified line-adjacent for every
+    site of these solvers)."""
+    i = after_idx + 1
+    n = len(lines)
+    while i < n and (is_blank(lines[i]) or not _code_head(lines[i])):
+        i += 1
+    if i >= n or not DO_START.match(_code_head(lines[i])):
+        raise ValueError("no do-loop follows the site ending at line %d"
+                         % (after_idx + 1))
+    depth = 0
+    while i < n:
+        code = _code_head(lines[i])
+        if DO_START.match(code):
+            depth += 1
+        elif DO_END.match(code):
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise ValueError("unbalanced do-nest after line %d" % (after_idx + 1))
+
+
+def _appendage_anchor(lines, region_end, lead_blanks):
+    """Insertion index for a retired site's appendage.
+
+    The recorded slice sat `lead_blanks` blank lines below the region's
+    closing #endif; the remaining blank(s) separated it from what follows
+    and stay after the re-inserted content."""
+    i = region_end + 1
+    n = len(lines)
+    while i < n and is_blank(lines[i]):
+        i += 1
+    if lead_blanks > i - (region_end + 1):
+        raise ValueError("appendage lead_blanks %d exceeds the %d blank "
+                         "lines after the region ending at line %d"
+                         % (lead_blanks, i - (region_end + 1),
+                            region_end + 1))
+    return i - lead_blanks
+
+
 def resolve(in_path, out_path):
     """Backend-resolved OpenMP product: OpenMP text unconditional at every
-    site, ACC branch and backend scaffolding dropped."""
+    site, ACC branch and backend scaffolding dropped.  On a retired source
+    the OpenMP text comes from the translation (simple sites) and the
+    recorded config slices (config sites)."""
     lines, sites, acc_constructs = _analyze(in_path)
     stray = _stray_directives(lines, sites)
     if stray:
@@ -646,36 +770,64 @@ def resolve(in_path, out_path):
 
     replacements = []
     for site in sites:
+        retired = not _has_omp_text(site)
         if site.kind == "simple":
             lo, hi = site.acc_span
             construct = next(
                 (c for c in acc_constructs
                  if lo <= c.directive.spans[0][0] - 1 <= hi), None)
-            gen = td.translate(construct)
-            if gen is not None:
-                indent = re.match(r"\s*",
-                                  lines[site.omp_span[0]]).group(0)
-                new_lines = [indent + l
-                             for l in wrap_directive(gen.canonical())]
-                replacements.append((site.region[0], site.region[1],
-                                     new_lines))
-                if construct.head == "PARALLEL LOOP" and site.ends:
-                    indent = re.match(r"\s*",
-                                      lines[site.ends[0] + 1]).group(0)
+            gen = td.translate(construct) if construct is not None else None
+            if gen is None:
+                raise SystemExit(
+                    "resolve: simple site %s at line %d has no "
+                    "translation" % (site.key, site.region[0] + 1))
+            indent_src = lines[site.omp_span[0]] if site.omp_span \
+                is not None else lines[site.region[0] + 1]
+            indent = re.match(r"\s*", indent_src).group(0)
+            new_lines = [indent + l
+                         for l in wrap_directive(gen.canonical())]
+            replacements.append((site.region[0], site.region[1],
+                                 new_lines))
+            if construct.head == "PARALLEL LOOP":
+                if retired:
+                    body_end = _loop_body_end(lines, site.region[1])
+                    replacements.append(
+                        (body_end + 1, body_end,
+                         [indent + "!$OMP " + END_HEAD]))
+                elif site.ends:
+                    end_indent = re.match(
+                        r"\s*", lines[site.ends[0] + 1]).group(0)
                     replacements.append((site.ends[0], site.ends[1],
-                                         [indent + "!$OMP " + END_HEAD]))
+                                         [end_indent + "!$OMP " + END_HEAD]))
         elif site.kind == "config":
             entry = site.entry
             replacements.append((site.region[0], site.region[1],
                                  entry.get("branch", [])))
-            for key_name in ("appendage", "ends"):
-                span = getattr(site, key_name)
-                if span is not None:
-                    replacements.append((span[0], span[1],
-                                         entry.get(key_name, [])))
+            if retired:
+                if entry.get("appendage"):
+                    start = _appendage_anchor(
+                        lines, site.region[1],
+                        entry.get("appendage_lead_blanks", 0))
+                    replacements.append((start, start - 1,
+                                         list(entry["appendage"])))
+                if entry.get("ends"):
+                    body_end = _loop_body_end(lines, site.region[1])
+                    replacements.append((body_end + 1, body_end,
+                                         list(entry["ends"])))
+            else:
+                for key_name in ("appendage", "ends"):
+                    span = getattr(site, key_name)
+                    if span is not None:
+                        replacements.append((span[0], span[1],
+                                             entry.get(key_name, [])))
         # comment-only regions are left verbatim
     replacements.reverse()
+    previous_start = None
     for start, stop, new_lines in replacements:
+        if previous_start is not None and start >= previous_start:
+            raise SystemExit("resolve: overlapping replacements at line %d"
+                             % (start + 1))
+        previous_start = start
         lines[start:stop + 1] = new_lines
 
     with open(out_path, "w") as handle:
@@ -837,20 +989,29 @@ def check(in_path, out_path):
         print("   fixed point: output equals the committed source")
 
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        pair_failures = td.validate([out_path])
-    if pair_failures:
-        failures += 1
-        print("   CHECK FAILED: pairing validator reports failures on output")
-        print(buf.getvalue()[-800:])
+    if any(is_omp_directive(l) for l in a_lines):
+        with contextlib.redirect_stdout(buf):
+            pair_failures = td.validate([out_path])
+        if pair_failures:
+            failures += 1
+            print("   CHECK FAILED: pairing validator reports failures on output")
+            print(buf.getvalue()[-800:])
+        else:
+            print("   pairing validator clean on the generated file")
     else:
-        print("   pairing validator clean on the generated file")
+        # Retired source: no hand OpenMP text to validate against; the
+        # per-site pairing (config slices vs ACC constructs, zero
+        # MISMATCH) is enforced by the analysis above.
+        print("   pairing validator: retired source, per-site config "
+              "pairing enforced by the analysis")
 
     fd, tmp = tempfile.mkstemp(suffix=".F90")
     os.close(fd)
     try:
-        generate(out_path, tmp,
-                 config_key=os.path.basename(in_path))
+        quiet = io.StringIO()
+        with contextlib.redirect_stdout(quiet):
+            generate(out_path, tmp,
+                     config_key=os.path.basename(in_path))
         with open(out_path) as b, open(tmp) as t:
             if b.read() != t.read():
                 failures += 1

@@ -22,6 +22,12 @@ slices of the OpenMP side:
              DATA constructs, ...), guard scaffolding included
   ends       the trailing END block of the OMP construct
 
+  appendage_lead_blanks (optional, default 0) records how many blank
+  lines sat between the region's closing #endif and the appendage in the
+  pre-retirement source; the resolver needs it to reproduce the blank
+  layout of the product once the hand text (and with it the ambiguity
+  about which blank belonged where) is gone.
+
 Keyed by the ACC construct signature plus occurrence index so line drift
 cannot silently remap an entry: a mismatching "acc" canonical text or a
 slice that no longer matches the source is a hard gate failure, never a
@@ -386,6 +392,7 @@ CONFIG = {
              '#endif',
              '#endif',
          ],
+         "appendage_lead_blanks": 1,
          "ends": [],
          "note":
              "the region holds TWO ACC EXIT DATA constructs plus !$ACC "
@@ -574,6 +581,7 @@ CONFIG = {
              '#endif',
              '#endif',
          ],
+         "appendage_lead_blanks": 1,
          "ends": [],
          "note":
              "two ACC EXIT DATA constructs plus !$ACC WAIT(1) against two OMP "
