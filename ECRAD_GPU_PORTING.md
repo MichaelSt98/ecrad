@@ -153,6 +153,24 @@ M4 design input from the first Loki smoke tests on
 - GPU ctest sets: 8 ACC + 6 OMP targeted tests (per Nov report); run on a GPU
   node via `ecsbatch` when GPU validation is required.
 
+### M2 gate status (updated as evidence lands)
+
+- CPU ctest: **212/212** at the M2 tip (unified `radiation_mcica_gpoint_{lw,sw}`).
+- GPU compile-only: ACC (1426 targets) and OMP builds clean on this node
+  (§7 recipe).
+- GPU numerics: driver runs with the meridian `mcica_acc` configuration are
+  **bit-identical M2 vs base `c669b7c`, SP and DP, zero tolerance**
+  (job 36241312, A100); ACC/OMP unit-test ctest sets pass on the M2 tree
+  (32/32 `_acc_`, 2/2 OMP-side).
+- Quick paired gate (meridian, wall time, 5 interleaved rounds,
+  `test/common/m2_benchmark.sbatch`): sub-1% deltas, sign-inconsistent across
+  precisions within a backend (ACC SP 0.9986, ACC DP 1.0066, OMP SP 1.0088,
+  OMP DP 0.9843) — launch-bound case, adjudicated by the half-node matrix.
+- Half-node recorded-protocol rerun (16,960 columns, verified input,
+  paired optimized-vs-base cases in one allocation, jobs 36249646):
+  pending — record ratios, sign-flip p-values and the comparison against the
+  frozen `gpu-performance-sp-matrix.json` findings here when analysed.
+
 ## 6. Duplication ledger (after M2)
 
 Dissolved by M2: the per-backend McICA g-point solver twins (4 files → 2),
