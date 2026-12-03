@@ -61,5 +61,32 @@ for f in "${sources[@]}"; do
         exit 1
     fi
 done
+# Gate 3 (requires Loki in $python_exe): wrapper flattener -- structural
+# validation and byte-exact generation of the flattened variants.
+flat=$source_dir/tools/s2s/flatten_wrapper.py
+if [ ! -r "$flat" ]; then
+    echo "S2S gate: missing flattener $flat"
+    exit 2
+fi
+if "$python_exe" -c "import loki" 2>/dev/null; then
+    flat_out=$(mktemp -d)
+    trap 'rm -rf "$out1" "$out2" "$gen_out" "$gen_out2" "$flat_out"' EXIT
+    if ! "$python_exe" "$flat" validate "${sources[@]}" > "$out1" 2>&1; then
+        cat "$out1"
+        echo "S2S gate: flattener validation FAILED"
+        exit 1
+    fi
+    tail -1 "$out1"
+    if ! "$python_exe" "$flat" generate "${sources[@]}" \
+            --outdir "$flat_out" > "$out2" 2>&1; then
+        cat "$out2"
+        echo "S2S gate: flattener generation FAILED"
+        exit 1
+    fi
+    grep -E 'agreement|determinism|round-trip' "$out2" | sed 's/^/   /'
+else
+    echo "S2S gate: flattener gate skipped (Loki not available in" \
+         "$python_exe)"
+fi
 echo "S2S gate: PASSED (deterministic, zero mismatches, variants exact)"
 

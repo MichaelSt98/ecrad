@@ -98,7 +98,17 @@ per-solver maps in the tool; the diff fails on any drift between wrapper,
 map and implementation.
 
 Status: validation passes for both solvers (40 dummies LW, 41 SW;
-signatures and dispatch calls match the hand text).
+signatures and dispatch calls match the hand text).  Generate mode
+additionally emits the flattened variant of the whole file -- head, dummy
+declarations and dispatch calls regenerated, everything else byte for
+byte -- reproducing the committed line grouping of each region (derived
+from the source and cross-checked against the maps, canonical grouping as
+fallback).  On the committed unified files the variant equals the source
+byte for byte, and every run checks a round-trip plus two-run
+determinism; the byte-agreement failure is exactly the
+generated-vs-committed gate used until the hand twins are retired (M5).
+The harness runs the flattener gates only when the configured Python has
+Loki available (`import loki`); elsewhere they are skipped with a note.
 
 Body rewriting (member references inside the implementation body) is out of
 scope: directives live outside Loki's IR and the hand impl bodies carry
