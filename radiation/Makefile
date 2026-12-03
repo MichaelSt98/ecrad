@@ -19,6 +19,7 @@ SOURCES = radiation_aerosol.F90 radiation_config.F90 \
 	radiation_ice_optics_baran2017.F90 radiation_ice_optics_yi.F90 \
 	radiation_liquid_optics_jahangir.F90 radiation_liquid_optics_nielsen.F90 \
 	radiation_liquid_optics_socrates.F90 radiation_liquid_optics_slingo.F90 \
+	radiation_tc_sw_kernels.F90 radiation_tc_lw_kernels.F90 \
 	radiation_tripleclouds_sw.F90 radiation_tripleclouds_lw.F90 \
 	radiation_regions.F90 radiation_ecckd.F90 \
 	radiation_cloudless_lw.F90 radiation_cloudless_sw.F90 \
@@ -42,6 +43,9 @@ radiation_mcica_acc_sw.o: radiation_mcica_gpoint_sw.o
 radiation_mcica_gpoint_lw.o: radiation_adding_ica_lw.o radiation_cloud_generator_acc.o radiation_flux.o
 radiation_mcica_gpoint_sw.o: radiation_adding_ica_sw.o radiation_cloud_generator_acc.o radiation_flux.o
 endif
+
+radiation_tripleclouds_lw.o: radiation_tc_lw_kernels.o
+radiation_tripleclouds_sw.o: radiation_tc_sw_kernels.o
 
 $(LIBRAD): $(OBJECTS)
 	ar r $(LIBRAD) $(OBJECTS)

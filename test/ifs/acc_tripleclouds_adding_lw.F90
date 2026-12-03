@@ -4,7 +4,7 @@ program acc_tripleclouds_adding_lw
   use parkind1, only : jprb
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_lw, only : tripleclouds_adding_up_lw_acc, tripleclouds_sweep_down_lw_acc, &
+  use radiation_tc_lw_kernels, only : tripleclouds_adding_up_lw_acc, tripleclouds_sweep_down_lw_acc, &
        & tripleclouds_block_sweep_lw_acc
   use radiation_matrix, only : singlemat_x_vec
   implicit none

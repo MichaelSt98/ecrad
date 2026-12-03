@@ -73,9 +73,9 @@ set( radiation_SOURCES
         radiation_spectral_definition.F90
         radiation_thermodynamics.F90
         radiation_tripleclouds_lw.F90
-        radiation_tripleclouds_lw_block.h
+        radiation_tc_lw_kernels.F90
         radiation_tripleclouds_sw.F90
-        radiation_tripleclouds_sw_block.h
+        radiation_tc_sw_kernels.F90
         radiation_two_stream.F90
         radiation_lw_ref_trans_body.h
 )

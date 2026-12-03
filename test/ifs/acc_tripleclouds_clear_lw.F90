@@ -4,7 +4,7 @@ program acc_tripleclouds_clear_lw
   use parkind1, only : jprb
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite, ieee_next_after
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_lw, only : tripleclouds_clear_lw_acc, tripleclouds_cloud_absorption_lw_acc, &
+  use radiation_tc_lw_kernels, only : tripleclouds_clear_lw_acc, tripleclouds_cloud_absorption_lw_acc, &
        & tripleclouds_scattering_lw_acc, tripleclouds_scattering_column_lw_acc
   use radiation_two_stream, only : calc_no_scattering_transmittance_lw, calc_ref_trans_lw, calc_ref_trans_lw_cell_acc
   use radiation_adding_ica_lw, only : calc_fluxes_no_scattering_lw

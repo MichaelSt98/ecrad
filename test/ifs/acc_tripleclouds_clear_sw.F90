@@ -4,7 +4,7 @@ program acc_tripleclouds_clear_sw
   use parkind1, only : jprb
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use openacc, only : acc_on_device, acc_device_host
-  use radiation_tripleclouds_sw, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc, &
+  use radiation_tc_sw_kernels, only : tripleclouds_clear_optics_sw_acc, tripleclouds_cloudy_optics_sw_acc, &
        & tripleclouds_cloudy_column_sw_acc, tripleclouds_clear_adding_sw_acc, &
        & tripleclouds_adding_sw_acc, tripleclouds_down_layer_sw_acc, tripleclouds_down_column_sw_acc
   use radiation_two_stream, only : calc_ref_trans_sw
