@@ -105,6 +105,34 @@ scope: directives live outside Loki's IR and the hand impl bodies carry
 hand-tuned kernels.  The flattener is validate-only -- it never rewrites
 sources -- so CPU identity is structural; no idempotence run is needed.
 
+## generate_omp_variant.py
+
+Generates the OpenMP-GPU variant of a unified dual-backend source by
+replacing the OpenMP lines inside *simple* backend guard regions with the
+table-driven translation of their ACC construct (stdlib-only, no Loki
+needed):
+
+```
+python3 tools/s2s/generate_omp_variant.py --check in.F90 out.F90
+```
+
+A region is simple when both guard branches hold only directive lines, the
+OpenMP branch is a single complete directive (no continuation, no trailing
+`&`) and no cpp is nested inside.  Everything else -- the D1/D2 regions
+with compiler-conditional tuning continuations, the amdflang data wrapper,
+multi-line constructs -- is left untouched, so the deviations stay hand
+owned until their tuning config is recorded.
+
+Self-checks via `--check`: the diff against the input is confined to
+replaced regions, the construct-level pairing validator still passes on
+the output, and regeneration from the output is a fixed point (the M5
+determinism gate at tool level).  On the committed unified files the
+result is the strongest one available: **7 of 22 (LW) / 7 of 16 (SW) ACC
+constructs live in simple regions and the generated OpenMP lines reproduce
+the committed hand text byte for byte** -- the output equals the input.
+The splicer is the piece the M5 CMake stage will call once variants are
+generated rather than checked.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
