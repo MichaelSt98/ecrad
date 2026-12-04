@@ -1010,7 +1010,19 @@ contains
         call radiation_abort()
       end if
 
+#if defined(OMPGPU) && !defined(__amdflang__)
+      ! Under nvfortran the lacc device path in get_gas_impl does not
+      ! update the enter-data copy of h2o_mmr that the relative-humidity
+      ! kernel in add_aerosol_optics_omp_impl attaches to, leaving that
+      ! copy at its zero-initialized state and pinning every hydrophilic
+      ! aerosol to the driest RH table row.  Fill the host copy (the
+      ! IF(.false.) target region executes on the host) and push it into
+      ! the existing device copy explicitly.
+      call get_gas(gas, IH2O, IMassMixingRatio, h2o_mmr, istartcol=istartcol, lacc=.false.)
+      !$OMP TARGET UPDATE TO(h2o_mmr)
+#else
       call get_gas(gas, IH2O, IMassMixingRatio, h2o_mmr, istartcol=istartcol, lacc=llacc)
+#endif
 
       ! Loop over column
 #if defined(OMPGPU) || defined(_OPENACC)
