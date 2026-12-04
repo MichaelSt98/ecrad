@@ -21,9 +21,12 @@ Build the blocked driver with NVHPC 24.5 Release and
 - Use compiler-compatible NetCDF Fortran, standalone FIAT replacements
   (`ENABLE_FIAT=OFF`), and `ENABLE_BITIDENTITY_TESTING=ON`.
 
-Use the benchmark namelist recorded in `ECCKD_TRIPLECLOUDS_GPU_PORT.md`:
-ecCKD/Tripleclouds, general cloud/aerosol optics, spectral diagnostics and LW
-derivatives. The runner only overrides NPROMA, warm-up and repetitions.
+The exact namelists and `results.json` of the confirmed milestone (Slurm
+job 34350429, SP and DP) are committed under
+`test/reproduction/tripleclouds-node/`: ecCKD/Tripleclouds, general
+cloud/aerosol optics, spectral diagnostics and LW derivatives. The runner
+only overrides NPROMA, warm-up and repetitions, so pass a template with a
+local `directory_name`; the committed namelists record the run verbatim.
 
 Within an **exclusive node** allocation exposing all physical CPU cores and
 four GPUs, load NVHPC/NetCDF and run with Python containing NumPy/netCDF4:
