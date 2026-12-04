@@ -109,6 +109,29 @@ for scheme in tc rrtmg-mcica; do
   done
 done
 
+# OMP-backend Tripleclouds (M-B, C5): maint tree only -- no OMP base tree
+# exists, so this family has no base/maint pair and no regression-timing
+# gate.  The harness records the first OMP SP baseline and enforces
+# within-case repeat determinism (--per-case-reference); the gate script
+# cross-checks the OMP GPU outputs against the same-job OpenACC outputs
+# at the smoke-validated SP pair tolerance.
+echo "== omp-tc/maint main: OMP-backend GPU cases (SP, recorded baseline)"
+python3 "$root/test/benchmark_tripleclouds_node.py" \
+  --gpu "$root/build-tc-node-omp-sp/bin/ecrad_ifs_blocked_sp" \
+  --cpu "$root/build-cpu-omp-sp/bin/ecrad_ifs_blocked_sp" \
+  --config "$frozen/gpu-nproma-32.nam" --input "$input" \
+  --output "$root/matrix-campaign/maint-omp-tc-$SLURM_JOB_ID" \
+  --record-sp-baseline --per-case-reference --process-repeats 8 \
+  --precision sp --gpus 4 --cores 128
+echo "== omp-tc/maint tile8192: full-shard tile 8192 (combined run)"
+python3 "$root/test/benchmark_tripleclouds_node.py" \
+  --gpu "$root/build-tc-node-omp-sp/bin/ecrad_ifs_blocked_sp" \
+  --cpu "$root/build-cpu-omp-sp/bin/ecrad_ifs_blocked_sp" \
+  --config "$frozen/gpu-nproma-32.nam" --input "$input" \
+  --output "$root/matrix-campaign/maint-omp-tc-tile8192-$SLURM_JOB_ID" \
+  --record-sp-baseline --per-case-reference --tiles 8192 --process-repeats 8 \
+  --precision sp --gpus 4 --cores 128
+
 echo "== Exactness and timing gate"
 PYTHONPATH=$root/test python3 "$root/test/common/full_matrix_gate.py" \
   "$root" "$SLURM_JOB_ID" "$frozen"
