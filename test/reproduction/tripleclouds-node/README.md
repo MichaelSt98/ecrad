@@ -8,6 +8,19 @@ that produced the published numbers**, not portable inputs. The runner is
 in [`../../TRIPLECLOUDS_NODE_BENCHMARK.md`](../../TRIPLECLOUDS_NODE_BENCHMARK.md)
 and the working notes in `ECCKD_TRIPLECLOUDS_GPU_PORT.md`.
 
+## MI350P OpenMP follow-up
+
+The [MI350 OpenMP handover](../../../MI350_PORT_STATUS.md) records the
+latest measured results, rocprof evidence, known regression failures,
+and pending experiments. The A100 records below are unchanged.
+
+For SP performance iterations, use `run_mi350_port.sh` with
+`ECRAD_MI350_PRECISIONS=sp` and `-` for the DP CPU executable. Use
+`ECRAD_MI350_TILES=8480` for a full-shard-only pass and set
+`ECRAD_MI350_RESIDENT_REFERENCE` to the job 10333 result directory for
+exact saved-field validation. The default runs both precisions at tiles
+8192 and 8480. No hybrid results are needed.
+
 ## Contents and measured medians (five groups, nine measured iterations)
 
 | Case (`<case>.nam`) | SP ms | DP ms |

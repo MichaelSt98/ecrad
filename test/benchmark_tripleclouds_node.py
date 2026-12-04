@@ -71,7 +71,39 @@ def select_gpu_cores(cores, topology, device_order):
     return chosen
 
 
-def gpu_binding(cores, count):
+def select_rocm_gpu_cores(cores, topology, core_nodes, device_order):
+    """Choose one allowed physical core on each MI350P's local NUMA node."""
+    nodes = {
+        int(gpu): int(node) for gpu, node in re.findall(
+            r"GPU\[(\d+)\]\s*:\s*\(Topology\) Numa Affinity:\s*(\d+)", topology
+        )
+    }
+    chosen = []
+    for gpu in device_order:
+        local = [cpu for cpu in cores if cpu not in chosen and
+                 nodes.get(gpu) is not None and core_nodes.get(cpu) == nodes[gpu]]
+        if not local:
+            raise ValueError(f"No allowed physical host core local to ROCm GPU {gpu}")
+        chosen.append(local[0])
+    return chosen
+
+
+def gpu_binding(cores, count, backend="nvidia", rocm_local=False):
+    if backend == "rocm":
+        topology = subprocess.check_output(["rocm-smi", "--showproductname"], text=True)
+        devices = set(re.findall(r"GPU\[(\d+)\]", topology))
+        if count != 2 or devices != {"0", "1"} or topology.count("AMD Instinct MI350P") != count:
+            raise ValueError("The MI350 reproduction requires two visible MI350P GPUs")
+        order = list(range(count))
+        if rocm_local:
+            numa = subprocess.check_output(["rocm-smi", "--showtoponuma"], text=True)
+            core_nodes = {}
+            for cpu in cores:
+                nodes = list(Path(f"/sys/devices/system/cpu/cpu{cpu}").glob("node[0-9]*"))
+                if len(nodes) == 1:
+                    core_nodes[cpu] = int(nodes[0].name[4:])
+            return select_rocm_gpu_cores(cores, numa, core_nodes, order), order, topology + "\n" + numa
+        return cores[:count], order, topology
     topology = subprocess.check_output(["nvidia-smi", "topo", "-m"], text=True)
     devices = subprocess.check_output(
         ["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader,nounits"], text=True
@@ -90,10 +122,12 @@ def gpu_binding(cores, count):
     return select_gpu_cores(cores, topology, order), order, topology
 
 
-def shard_input(source, root, count):
+def shard_input(source, root, count, column_limit=None):
     paths = []
     with netCDF4.Dataset(source) as src:
         ncol = len(src.dimensions["column"])
+        if column_limit is not None:
+            ncol = min(ncol, column_limit)
         boundaries = np.linspace(0, ncol, count + 1, dtype=int)
         for rank, (start, stop) in enumerate(zip(boundaries[:-1], boundaries[1:])):
             path = root / f"input-gpu-{rank}.nc"
@@ -115,8 +149,13 @@ def shard_input(source, root, count):
     return paths, ncol
 
 
-def configure(template, output, block, iterations):
+def configure(template, output, block, iterations, data_dir=None):
     text = Path(template).read_text()
+    if data_dir is not None:
+        text, count = re.subn(r'(?mi)^(\s*directory_name\s*=\s*)"[^"]*"',
+                             lambda match: f'{match[1]}"{data_dir}"', text)
+        if count != 1:
+            raise ValueError("Expected exactly one directory_name setting")
     for name, value in [("nblocksize", block), ("nrepeat", iterations), ("nwarmup", 1)]:
         text, count = re.subn(rf"(?mi)^(\s*{name}\s*=\s*)[^,\n]+", rf"\g<1>{value}", text)
         if count != 1:
@@ -124,7 +163,7 @@ def configure(template, output, block, iterations):
     output.write_text(text)
 
 
-def compare(reference, candidates, enforce_flux_tolerances=True):
+def compare(reference, candidates, enforce_flux_tolerances=True, exact=False):
     reports = {}
     with netCDF4.Dataset(reference) as ref:
         datasets = [netCDF4.Dataset(p) for p in candidates]
@@ -152,8 +191,10 @@ def compare(reference, candidates, enforce_flux_tolerances=True):
                 maximum = float(error.max()) if error.count() else 0.0
                 # Additional DP benchmark gates, not changes to CTest thresholds.
                 limit = 1.0e-7 if "derivative" in name else 1.0e-5 if "flux" in name else 0.0
+                if exact:
+                    limit = 0.0
                 reports[name] = maximum
-                if maximum > limit and (enforce_flux_tolerances or
+                if maximum > limit and (exact or enforce_flux_tolerances or
                                          not ("derivative" in name or "flux" in name)):
                     raise ValueError(f"{name}: {maximum} exceeds benchmark limit {limit}")
         finally:
@@ -162,7 +203,7 @@ def compare(reference, candidates, enforce_flux_tolerances=True):
     return reports
 
 
-def run_group(binary, config, inputs, outputs, logs, barrier, gpu_cores, threads, batch_blocks=0):
+def run_group(binary, config, inputs, outputs, logs, barrier, gpu_cores, threads, batch_blocks=0, backend="nvidia"):
     processes, streams = [], []
     started = time.monotonic()
     try:
@@ -175,8 +216,11 @@ def run_group(binary, config, inputs, outputs, logs, barrier, gpu_cores, threads
                 env.pop(key, None)
             affinity = None
             if gpu_cores:
-                env.update(ACC_DEVICE_TYPE="nvidia", ACC_DEVICE_NUM=str(rank), CUDA_DEVICE_ORDER="PCI_BUS_ID",
-                           ECRAD_BENCHMARK_BARRIER_DIR=str(barrier),
+                if backend == "rocm":
+                    env.update(ROCR_VISIBLE_DEVICES=str(rank), OMP_TARGET_OFFLOAD="MANDATORY")
+                else:
+                    env.update(ACC_DEVICE_TYPE="nvidia", ACC_DEVICE_NUM=str(rank), CUDA_DEVICE_ORDER="PCI_BUS_ID")
+                env.update(ECRAD_BENCHMARK_BARRIER_DIR=str(barrier),
                            ECRAD_BENCHMARK_RANK=str(rank), ECRAD_BENCHMARK_SIZE=str(len(inputs)))
                 cpu = gpu_cores[rank]
                 affinity = lambda cpu=cpu: os.sched_setaffinity(0, {cpu})
@@ -251,6 +295,15 @@ def main():
     parser.add_argument("--iterations", type=int, default=10)
     parser.add_argument("--cores", type=int, default=128)
     parser.add_argument("--gpus", type=int, default=4)
+    parser.add_argument("--backend", choices=["nvidia", "rocm"], default="nvidia")
+    parser.add_argument("--rocm-local", action="store_true", help="Bind GPU ranks to their local NUMA nodes")
+    parser.add_argument("--data-dir", type=Path, help="Localize the namelist's data directory")
+    parser.add_argument("--hybrid-reference", type=Path,
+                        help="Report SP field differences versus the frozen MI350 hybrid matrix")
+    parser.add_argument("--resident-reference", type=Path,
+                        help="Require unchanged same-precision ROCm output versus a resident matrix")
+    parser.add_argument("--resident-reference-tile", type=int, default=8192,
+                        help="Tile to read from --resident-reference (default: 8192)")
     parser.add_argument("--precision", choices=["dp", "sp"], default="dp")
     parser.add_argument("--record-sp-baseline", action="store_true",
                         help="Report SP CPU/GPU flux differences; freeze outputs for later candidate checks")
@@ -266,18 +319,25 @@ def main():
         raise ValueError("SP reference options must not change DP benchmark validation")
     if args.precision == "sp" and args.record_sp_baseline == bool(args.gpu_reference):
         raise ValueError("SP needs exactly one of --record-sp-baseline or --gpu-reference")
+    if args.hybrid_reference and (args.precision != "sp" or args.backend != "rocm" or not args.tiles):
+        raise ValueError("--hybrid-reference requires an SP ROCm tile matrix")
+    if args.resident_reference and args.backend != "rocm":
+        raise ValueError("--resident-reference requires --backend rocm")
+    if args.rocm_local and args.backend != "rocm":
+        raise ValueError("--rocm-local requires --backend rocm")
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     cores = physical_cores()
-    if len(cores) != args.cores:
+    if len(cores) < args.cores or (args.backend == "nvidia" and len(cores) != args.cores):
         raise ValueError(f"Expected full-node visibility of {args.cores} physical cores, got {len(cores)}")
     if args.iterations < 2 or args.process_repeats < 1:
         raise ValueError("Need warm-up plus measurements and at least one process group")
-    gpu_cores, device_order, topology = gpu_binding(cores, args.gpus)
+    gpu_cores, device_order, topology = gpu_binding(cores, args.gpus, args.backend, args.rocm_local)
+    cores = cores[:args.cores]
     shards, ncol = shard_input(args.input, root, args.gpus)
     compare(args.input, shards)
     report = {
-        "precision": args.precision,
+        "precision": args.precision, "backend": args.backend, "node": os.uname().nodename,
         "input_sha256": sha256(args.input), "columns": ncol, "physical_cores": cores,
         "gpu_host_cores": gpu_cores, "cpu_sha256": sha256(args.cpu) if args.cpu else None,
         "gpu_sha256": sha256(args.gpu), "gpu_only": args.gpu_only,
@@ -295,13 +355,30 @@ def main():
     }
     if args.cpu and not args.gpu_only:
         report["executable_and_library_sha256"]["cpu"] = executable_fingerprints(args.cpu)
+    if args.resident_reference:
+        resident = json.loads((args.resident_reference / "results.json").read_text())
+        if any(resident[key] != report[key] for key in ("precision", "input_sha256", "shard_sha256")):
+            raise ValueError("Resident reference precision/input/shard mismatch")
+        resident_label = f"gpu-nproma-32-tile-{args.resident_reference_tile}-resident"
+        if resident_label not in resident["cases"]:
+            raise ValueError(f"Missing resident reference case: {resident_label}")
+        report["resident_reference"] = str(args.resident_reference.resolve())
+        report["resident_reference_case"] = resident_label
+    if args.hybrid_reference:
+        frozen = json.loads((args.hybrid_reference / "results.json").read_text())
+        if (frozen["precision"] != "sp" or frozen["input_sha256"] != report["input_sha256"]
+                or frozen["shard_sha256"] != report["shard_sha256"]):
+            raise ValueError("Hybrid reference precision/input/shard mismatch")
+        report["hybrid_reference"] = str(args.hybrid_reference.resolve())
     if args.precision == "sp":
         report["validation_note"] = (
             "SP CPU/GPU flux differences are reported, not judged against DP limits. "
-            "Existing scientific CTest thresholds/exceptions are unchanged. "
-            "Candidates additionally face strict saved-output checks against the frozen SP GPU baseline."
+            "Existing scientific CTest thresholds/exceptions are unchanged."
         )
+        if args.hybrid_reference:
+            report["validation_note"] += " Frozen hybrid GPU flux differences are reported, not enforced."
         if args.gpu_reference:
+            report["validation_note"] += " Frozen SP GPU output limits are enforced."
             frozen = json.loads((args.gpu_reference / "results.json").read_text())
             if frozen.get("precision") != "sp" or frozen["input_sha256"] != report["input_sha256"]:
                 raise ValueError("SP GPU reference precision/input mismatch")
@@ -314,7 +391,7 @@ def main():
             if batch_blocks:
                 label += f"-tile-{block * batch_blocks}-resident"
             config = root / f"{label}.nam"
-            configure(args.config, config, block, args.iterations)
+            configure(args.config, config, block, args.iterations, args.data_dir)
             groups = []
             for rep in range(args.process_repeats):
                 inputs = [args.input] if kind == "cpu" else shards
@@ -324,14 +401,16 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="ecrad-barrier-", dir=os.environ.get("TMPDIR")) as barrier:
                     elapsed = run_group(args.cpu if kind == "cpu" else args.gpu, config, inputs,
                                         outputs, logs, barrier, gpu_cores if kind == "gpu" else None,
-                                        args.cores if kind == "cpu" else 1, batch_blocks)
+                                        args.cores if kind == "cpu" else 1, batch_blocks, args.backend)
                 for rank, log in enumerate(logs):
                     marker = "PERF_CPU_THREADS" if kind == "cpu" else "PERF_GPU_DEVICE"
-                    expected = args.cores if kind == "cpu" else rank
-                    actual = re.findall(rf"{marker}\s+(\d+)", log.read_text())
+                    expected = args.cores if kind == "cpu" else 0 if args.backend == "rocm" else rank
+                    log_text = log.read_text()
+                    actual = re.findall(rf"{marker}\s+(\d+)", log_text)
                     if actual != [str(expected)]:
                         raise ValueError(f"{log}: expected {marker} {expected}, got {actual}")
-                    if batch_blocks and "ACC_SOURCE_RESIDENT enabled" not in log.read_text():
+                    residency_marker = "OMP_SOURCE_RESIDENT" if args.backend == "rocm" else "ACC_SOURCE_RESIDENT"
+                    if batch_blocks and f"{residency_marker} enabled" not in log_text:
                         raise ValueError(f"{log}: requested resident execution tiles were not enabled")
                 if reference is None:
                     reference = outputs[0]
@@ -339,6 +418,16 @@ def main():
                     args.precision == "dp" or kind == "cpu"))
                 group = {"iterations": timing(logs, args.iterations), "end_to_end_seconds": elapsed,
                          "max_abs_errors": errors}
+                if kind == "gpu" and args.resident_reference:
+                    group["resident_gpu_errors"] = [
+                        compare(args.resident_reference / f"{resident_label}-p0-r{rank}.nc", [output], exact=True)
+                        for rank, output in enumerate(outputs)]
+                if kind == "gpu" and args.hybrid_reference:
+                    frozen_label = f"gpu-nproma-{block}-tile-{block * batch_blocks}-omp"
+                    group["hybrid_gpu_errors"] = [
+                        compare(args.hybrid_reference / f"{frozen_label}-p0-r{rank}.nc", [output],
+                                enforce_flux_tolerances=False)
+                        for rank, output in enumerate(outputs)]
                 if args.precision == "sp" and kind == "gpu" and args.gpu_reference:
                     frozen_label = "gpu-nproma-32-tile-1024-resident" if args.tiles else label
                     group["frozen_gpu_errors"] = [

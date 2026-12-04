@@ -79,6 +79,15 @@ class BenchmarkNodeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds benchmark limit"):
             benchmark.compare(self.source, paths)
 
+    def test_exact_resident_comparison_rejects_subtolerance_change(self):
+        paths, _ = benchmark.shard_input(self.source, self.root, 1)
+        benchmark.compare(self.source, paths, exact=True)
+        with netCDF4.Dataset(paths[0], "r+") as ds:
+            ds["flux_net_lw"][0, 0] += 1.e-6
+        benchmark.compare(self.source, paths)
+        with self.assertRaisesRegex(ValueError, "flux_net_lw.*limit 0"):
+            benchmark.compare(self.source, paths, exact=True)
+
     def test_nonfinite_output_rejected(self):
         paths, _ = benchmark.shard_input(self.source, self.root, 4)
         with netCDF4.Dataset(paths[1], "r+") as ds:
@@ -109,6 +118,15 @@ class BenchmarkNodeTest(unittest.TestCase):
                          [32, 0, 96, 64])
         self.assertEqual(benchmark.select_gpu_cores(list(range(128)), topo, [1, 0, 3, 2]),
                          [0, 32, 64, 96])
+
+    def test_rocm_binding_uses_allowed_local_cores(self):
+        topo = ("GPU[0]\t: (Topology) Numa Node: 1\n"
+                "GPU[0]\t: (Topology) Numa Affinity: 1\n"
+                "GPU[1]\t: (Topology) Numa Affinity: 5\n")
+        nodes = {0: 0, 16: 1, 17: 1, 144: 5}
+        self.assertEqual(benchmark.select_rocm_gpu_cores([0, 16, 17, 144], topo, nodes, [0, 1]), [16, 144])
+        with self.assertRaisesRegex(ValueError, "local to ROCm GPU 1"):
+            benchmark.select_rocm_gpu_cores([0, 16, 17], topo, nodes, [0, 1])
 
 
 if __name__ == "__main__":
