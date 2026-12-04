@@ -168,7 +168,8 @@ def run_group(binary, config, inputs, outputs, logs, barrier, gpu_cores, threads
     try:
         for rank, (input_path, output, log) in enumerate(zip(inputs, outputs, logs)):
             env = dict(os.environ, OMP_NUM_THREADS=str(threads), OMP_DYNAMIC="FALSE",
-                       OMP_PLACES="cores", OMP_PROC_BIND="spread")
+                       OMP_PLACES="cores", OMP_PROC_BIND="spread",
+                       OMP_TARGET_OFFLOAD="MANDATORY")
             for key in ["ECRAD_BENCHMARK_BARRIER_DIR", "ECRAD_BENCHMARK_RANK", "ECRAD_BENCHMARK_SIZE"]:
                 env.pop(key, None)
             for key in ["ECRAD_FULL_BATCH_SIZE", "ECRAD_ACC_RESIDENT_FIELDS"]:

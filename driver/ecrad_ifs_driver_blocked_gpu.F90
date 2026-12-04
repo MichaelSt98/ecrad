@@ -72,6 +72,8 @@ program ecrad_ifs_driver
   use iso_fortran_env,          only : int64
 #if defined(ECRAD_BENCHMARK) && defined(_OPENACC)
   use openacc, only : acc_on_device,acc_device_host,acc_get_device_num,acc_get_device_type
+#elif defined(ECRAD_BENCHMARK) && defined(OMPGPU)
+  use omp_lib, only : omp_get_default_device, omp_get_num_devices, omp_set_default_device
 #endif
 #ifdef HAVE_NVTX
   use nvtx
@@ -151,6 +153,10 @@ program ecrad_ifs_driver
 #ifdef ECRAD_BENCHMARK
   integer(kind=int64) :: benchmark_start, benchmark_stop, benchmark_rate
   integer :: benchmark_execution
+# if defined(OMPGPU)
+  character(len=32) :: devnum_str
+  integer :: devnum, devstat
+# endif
 #endif
 
   ! Loop index
@@ -469,6 +475,22 @@ program ecrad_ifs_driver
   !$acc end serial
   if (benchmark_execution /= 0) error stop 'GPU benchmark requires device execution'
   write(nulout,'(a,i0)') 'PERF_GPU_DEVICE ',acc_get_device_num(acc_get_device_type())
+#elif defined(ECRAD_BENCHMARK) && defined(OMPGPU)
+  ! Mirror the ACC binding: the campaign harness pins each rank to its GPU
+  ! through ACC_DEVICE_NUM, which the OpenACC runtime reads directly; map
+  ! it onto the OpenMP default device.  A device-side omp_get_device_num
+  ! region is not used here (nvfortran 24.5 aborts it with a misaligned
+  ! copy); device execution instead is enforced by the harness setting
+  ! OMP_TARGET_OFFLOAD=MANDATORY, and by the numerics gates that compare
+  ! these runs against the OpenACC device outputs.
+  call get_environment_variable('ACC_DEVICE_NUM', devnum_str, status=devstat)
+  if (devstat == 0) then
+    read(devnum_str,*,iostat=devstat) devnum
+    if (devstat == 0 .and. devnum >= 0) call omp_set_default_device(devnum)
+  end if
+  if (omp_get_num_devices() < 1) error stop 'GPU benchmark requires device execution'
+  benchmark_execution = omp_get_default_device()
+  write(nulout,'(a,i0)') 'PERF_GPU_DEVICE ',benchmark_execution
 #endif
   do jrepeat = 1,driver_config%nrepeat
      total_dt = 0.0_jprd

@@ -26,8 +26,8 @@ Enforced:
     maint-tc CPU cases (same CPU binary); every GPU case cross-checked
     against the same-job OpenACC outputs at the smoke-validated SP pair
     tolerance (observed maxima 1.22e-4 flux / 1.9e-6 rest; gates 1e-3 / 1e-5);
-    execution-tile invariance (tile-8192 vs default NPROMA-32) bit-exact,
-    as for the deterministic solver.  Timing reported informationally
+    repeat-determinism bit-exact.  Main phase only: OMP tile residency
+    follows with the driver milestones.  Timing reported informationally
     (no OMP base to ratio against).
   - Timing: maint/base median ratio <= 0.5% per case.
 """
@@ -87,10 +87,12 @@ def compare_tol(reference, candidate, flux_tol, other_tol, what):
     return maxima
 
 
-def medians(root, job, tree, scheme):
+def medians(root, job, tree, scheme, tile_ok=True):
     """Median per case; CPU labels from tile8192 runs are ignored."""
     out = {}
     for suffix in ("", "-tile8192"):
+        if suffix and not tile_ok:
+            continue
         r = json.load(open(f"{root}/matrix-campaign/{tree}-{scheme}{suffix}-{job}/results.json"))
         for label, case in r["cases"].items():
             if suffix and label.startswith("cpu"):
@@ -186,9 +188,8 @@ def main():
     for rank in range(4):
         check_zero(compare(
             f"{root}/matrix-campaign/maint-omp-tc-{job}/gpu-nproma-32-p0-r{rank}.nc",
-            [f"{root}/matrix-campaign/maint-omp-tc-tile8192-{job}"
-             f"/gpu-nproma-32-tile-8192-resident-p0-r{rank}.nc"]),
-            f"omp-tc tile-8192 r{rank} vs nproma-32 r{rank}")
+            [f"{root}/matrix-campaign/maint-omp-tc-{job}/gpu-nproma-32-p1-r{rank}.nc"]),
+            f"omp-tc nproma-32 repeat-determinism r{rank}")
     summary["recorded"]["omp_tc_gpu_vs_acc_max"] = omp_rec
 
     # 6) Timing table and the 0.5% ratio gate.
@@ -209,8 +210,9 @@ def main():
             print(row)
         if scheme == "tc":
             # Informational: the OMP backend has no base tree to ratio
-            # against, so its medians are recorded, not gated.
-            d = medians(root, job, "maint-omp", "tc")
+            # against, so its medians are recorded, not gated.  Main phase
+            # only -- OMP tile residency follows with the driver milestones.
+            d = medians(root, job, "maint-omp", "tc", tile_ok=False)
             row = f"  {'tc omp (recorded)':<24}"
             for c in cols:
                 row += (f"{d[c]*1e3:>14.2f}" if c in d else f"{'--':>14}")
