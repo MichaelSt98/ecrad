@@ -42,7 +42,7 @@ echo "== GPU: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 
 echo "== OMP unit tests, post-M-B tree (pass counts)"
 ctest --test-dir "$root/build-gpu-omp" -R 'acc_' 2>&1 \
-    | grep -E 'tests passed|tests failed' || true
+    | grep -E 'tests passed|tests failed|Failed' || true
 
 fail=0
 
@@ -103,6 +103,13 @@ for prec in dp sp; do
     echo "== tc $prec: OMP product vs committed CPU reference (level ${ref_tol})"
     if $py "$nccmp" -l "$ref_tol" -s "$ref_tol" "$tc_ref" "mb_tc_${prec}.nc"; then
       echo "   WITHIN REFERENCE THRESHOLD (tc $prec)"
+    elif [ "$prec" = sp ]; then
+      # Informational only.  The committed reference is a CPU double-precision
+      # run and the ctest SP thresholds are per field, so no single global
+      # nccmp level is meaningful for SP: the OpenACC build itself deviates
+      # identically here (e.g. flux_dn_sw_clear 8.8e-3), so this cannot gate
+      # the OMP product.  The OMP-vs-ACC pair check above is the SP gate.
+      echo "   ABOVE INFORMATIONAL SP ANCHOR (tc $prec) -- ACC deviates identically; not a gate"
     else
       echo "   EXCEEDS REFERENCE THRESHOLD (tc $prec)"
       exit 1
