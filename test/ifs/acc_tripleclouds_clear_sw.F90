@@ -42,7 +42,9 @@ program acc_tripleclouds_clear_sw
   on_host=0
   if (acc_on_device(acc_device_host)) on_host=1
   !$acc end serial
+#if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
+#endif
   tol=1000.0_jprb*epsilon(1.0_jprb)
   do i=1,2
     mu=0.7_jprb

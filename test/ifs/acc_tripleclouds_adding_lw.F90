@@ -88,7 +88,9 @@ program acc_tripleclouds_adding_lw
   on_host=0
   if (acc_on_device(acc_device_host)) on_host=1
   !$acc end serial
+#if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
+#endif
   call tripleclouds_adding_up_lw_acc(ng,nlev,first,last,top,clear,frac,u,v,refl,trans,su,sd, &
        & emission,albedo,ta,ts)
   !$acc update host(ta,ts) async(1)

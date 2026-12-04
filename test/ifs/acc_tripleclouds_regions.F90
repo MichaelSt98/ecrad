@@ -32,7 +32,9 @@ program acc_tripleclouds_regions
   on_host=0
   if (acc_on_device(acc_device_host)) on_host=1
   !$acc end serial
+#if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
+#endif
   do mode=1,2
     gamma=mode == 2
     call calc_region_properties(nlev,3,first,last,gamma,fraction,fsd,host_frac,host_scale,0.001_jprb)

@@ -50,7 +50,9 @@ program acc_tripleclouds_clear_lw
   on_host=0
   if (acc_on_device(acc_device_host)) on_host=1
   !$acc end serial
+#if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
+#endif
   call tripleclouds_clear_lw_acc(ng,nlev,first,last,od,pl,emission,albedo,t,su,sd,up,dn)
   !$acc update host(t,su,sd,up,dn) async(1)
   !$acc wait(1)

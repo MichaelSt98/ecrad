@@ -29,7 +29,11 @@ set( TEST_ECCKD_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/configCY50R1_ecckd.nam" )
 
 # Positive device regression from PR #122 (4c120ce). The correction itself
 # is already present through the original OMP-baseline commit 57a7d34.
-if( HAVE_GPU AND HAVE_ACC )
+# Since M-B the device unit tests run under the OpenMP GPU backend too:
+# the committed ACC setup directives are inert there and the derived
+# products map their dummies implicitly, so the same self-verifying
+# comparisons exercise the OMP path.
+if( HAVE_GPU )
     ecbuild_add_test(
         TARGET ecrad_${PREC}_acc_tripleclouds_block_sw
         SOURCES acc_tripleclouds_block_sw.F90

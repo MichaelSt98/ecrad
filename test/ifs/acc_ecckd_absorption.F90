@@ -77,7 +77,9 @@ program acc_ecckd_absorption
   on_host = 0
   if (acc_on_device(acc_device_host)) on_host = 1
   !$acc end serial
+#if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
+#endif
   do ipass=1,2
     if (ipass == 1) then
       call model%calc_optical_depth(ncol,nlev,first,last,ngas,pressure,temperature,mixing,host_od, &

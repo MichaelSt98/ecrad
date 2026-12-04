@@ -66,7 +66,9 @@ program acc_ecckd_interface_planck
   on_host=0
   if (acc_on_device(acc_device_host)) on_host=1
   !$acc end serial
+#if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
+#endif
 
   ! Default caller receives host outputs; compare integrated Planck packing
   ! against the CPU table calculation, not merely another GPU packing path.

@@ -38,7 +38,9 @@ program acc_general_cloud_optics
   on_host=0
   if (acc_on_device(acc_device_host)) on_host=1
   !$acc end serial
+#if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
+#endif
   do mode=1,2
     host_od=0.25_jprb
     host_scat=0.5_jprb

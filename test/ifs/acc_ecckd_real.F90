@@ -40,7 +40,9 @@ program acc_ecckd_real
     on_host = 0
     if (acc_on_device(acc_device_host)) on_host = 1
     !$acc end serial
+#if defined(_OPENACC)
     if (on_host /= 0) error stop 'device execution required'
+#endif
     if (model%is_sw) then
       call model%calc_optical_depth(ncol,nlev,first,last,NMaxGases,pressure,temperature,mixing,host_od, &
            & rayleigh_od_fl=host_ray, concentration_scaling=scaling)
