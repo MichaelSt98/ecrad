@@ -229,13 +229,18 @@ def timing(logs, iterations):
     return result
 
 
-def benchmark_cases(gpu_only=False, tiles=None):
+def benchmark_cases(gpu_only=False, tiles=None, no_resident=False):
     if tiles and (len(set(tiles)) != len(tiles) or
                   any(tile < 32 or tile % 32 for tile in tiles)):
         raise ValueError("Execution tiles must be distinct positive multiples of logical NPROMA 32")
     cases = [] if gpu_only else [("cpu", [(8, 0), (32, 0)])]
-    cases.append(("gpu", [(32, tile // 32) for tile in tiles] if tiles else
-                  [(32, 0), (1024, 0), (32, 32), (1024, 1)]))
+    gpu_cases = [(32, tile // 32) for tile in tiles] if tiles else \
+        [(32, 0), (1024, 0), (32, 32), (1024, 1)]
+    if no_resident:
+        # Backends whose driver does not implement model residency yet
+        # (the OpenMP build follows with the driver milestones).
+        gpu_cases = [case for case in gpu_cases if case[1] == 0]
+    cases.append(("gpu", gpu_cases))
     return cases
 
 
@@ -248,6 +253,9 @@ def main():
                         help="Reuse frozen reference outputs; do not rerun CPU cases")
     parser.add_argument("--tiles", type=int, nargs="+",
                         help="Run only logical NPROMA 32 with these resident execution tile sizes")
+    parser.add_argument("--no-resident", action="store_true",
+                        help="Skip the resident execution-tile GPU cases (backends whose "
+                             "driver does not implement model residency yet)")
     parser.add_argument("--process-repeats", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=10)
     parser.add_argument("--cores", type=int, default=128)
@@ -269,7 +277,7 @@ def main():
         raise ValueError("--cpu is required unless --gpu-only")
     if args.gpu_only and not args.gpu_reference:
         raise ValueError("--gpu-only requires frozen --gpu-reference")
-    cases = benchmark_cases(args.gpu_only, args.tiles)
+    cases = benchmark_cases(args.gpu_only, args.tiles, args.no_resident)
     if args.precision == "dp" and (args.record_sp_baseline or args.gpu_reference):
         raise ValueError("SP reference options must not change DP benchmark validation")
     if args.precision == "sp" and args.record_sp_baseline == bool(args.gpu_reference):
