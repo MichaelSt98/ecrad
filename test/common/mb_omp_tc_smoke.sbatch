@@ -41,7 +41,7 @@ ln -sfn "$root/data" data
 echo "== GPU: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | head -1)"
 
 echo "== OMP unit tests, post-M-B tree (pass counts)"
-ctest --test-dir "$root/build-gpu-omp" -R 'flux_helper_ranges' 2>&1 \
+ctest --test-dir "$root/build-gpu-omp" -R 'acc_' 2>&1 \
     | grep -E 'tests passed|tests failed' || true
 
 fail=0
