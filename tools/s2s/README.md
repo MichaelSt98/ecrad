@@ -72,6 +72,9 @@ sentinels and OMP-style trailing-`&` lines, including continuation pieces
 that sit under different cpp branches (`#ifdef __NVCOMPILER` splits where
 the tail clause is `THREAD_LIMIT(128)` on NVHPC and something else
 elsewhere).  Merged constructs therefore legitimately carry two
+cpp-branch continuations.  Clause arguments are scanned with depth
+counting, so nested parentheses (array sections inside a data list)
+cannot truncate a clause -- required by the Tripleclouds data regions.
 `THREAD_LIMIT` values; element-level clause comparison and the tuning class
 absorb that.
 
