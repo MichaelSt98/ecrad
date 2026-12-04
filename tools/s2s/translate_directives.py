@@ -120,6 +120,7 @@ def scan_file(path):
 
 ACC_HEADS = [
     "ENTER DATA", "EXIT DATA", "END PARALLEL LOOP", "PARALLEL LOOP",
+    "END PARALLEL", "PARALLEL",
     "END DATA", "DATA", "END KERNELS", "KERNELS", "END SERIAL", "SERIAL",
     "UPDATE HOST", "UPDATE DEVICE", "UPDATE", "ROUTINE", "WAIT", "LOOP",
 ]
@@ -130,9 +131,11 @@ OMP_HEADS = [
     "END TARGET PARALLEL", "TARGET PARALLEL",
     "END DISTRIBUTE PARALLEL DO", "DISTRIBUTE PARALLEL DO",
     "END PARALLEL DO", "PARALLEL DO",
-    "TARGET ENTER DATA", "TARGET EXIT DATA", "END TARGET DATA", "TARGET DATA",
+    "END TARGET DATA", "TARGET DATA",
+    "END TARGET DATA", "TARGET DATA",
+    "TARGET ENTER DATA", "TARGET EXIT DATA",
     "END TARGET", "TARGET UPDATE", "TARGET", "TASKWAIT", "BARRIER", "LOOP",
-    "END LOOP",
+    "END LOOP", "END SIMD", "SIMD", "DECLARE TARGET",
 ]
 
 CLAUSE_RE = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)\s*(\([^()]*\))?", re.A)
@@ -192,6 +195,12 @@ def parse(directive):
 #   ENTER DATA CREATE(x)  -> TARGET ENTER DATA MAP(ALLOC: x); ASYNC dropped
 #                            (target enter/exit data are synchronous).
 #   EXIT DATA DELETE(x)   -> TARGET EXIT DATA MAP(DELETE: x); ASYNC dropped.
+#   DATA COPYIN/COPYOUT/CREATE/COPY/PRESENT
+#                         -> TARGET DATA MAP(TO:/FROM:/ALLOC:/TOFROM:/
+#                            PRESENT: x) per clause, in order.
+#   END DATA              -> END TARGET DATA.
+#   UPDATE HOST(x)        -> TARGET UPDATE FROM(x); UPDATE DEVICE(x) ->
+#                            TARGET UPDATE TO(x); ASYNC dropped.
 #   PARALLEL LOOP         -> TARGET TEAMS DISTRIBUTE PARALLEL DO; GANG/VECTOR
 #                            map onto the teams-distribute-parallel-do nesting,
 #                            DEFAULT(PRESENT) and PRESENT(...) are implicit for
@@ -199,36 +208,171 @@ def parse(directive):
 #                            scalars may need explicit PRIVATE/FIRSTPRIVATE
 #                            (deviation class D1).
 #   END PARALLEL LOOP     -> END TARGET TEAMS DISTRIBUTE PARALLEL DO.
+#   PARALLEL              -> TARGET TEAMS block region; NUM_GANGS(n) becomes
+#                            NUM_TEAMS(n) (gangs == teams); plain loops inside
+#                            run once per team, matching the ACC block region.
+#   END PARALLEL          -> END TARGET TEAMS.
+#   LOOP                  -> dropped when SEQ (a sequential nested loop inside
+#                            a parallel-do iteration is sequential in OpenMP
+#                            too); otherwise (WORKER/VECTOR) -> SIMD with the
+#                            recorded PRIVATE list, a conservative single-
+#                            thread mapping of the worker/vector lanes.
+#   ROUTINE [names]       -> DECLARE TARGET [names]; the ACC parallelism
+#                            level (seq/worker/vector) has no OpenMP device-
+#                            function counterpart and is dropped.
 #   WAIT                  -> dropped: target constructs synchronise implicitly.
-#   UPDATE HOST(x)        -> TARGET UPDATE FROM(x) (housekeeping, unused so far).
 
 DROP_IN_LOOP = {"GANG", "VECTOR", "DEFAULT", "ASYNC", "PRESENT",
                 "VECTOR_LENGTH", "NUM_WORKERS"}
+
+# Clauses kept on translated PARALLEL LOOP constructs (M-A precedent: the
+# hand twins carry exactly these; scheduling/tuning clauses are dropped).
+_KEPT_PARALLEL_LOOP = ("COLLAPSE", "PRIVATE", "FIRSTPRIVATE", "IF")
+# Clauses kept on translated PARALLEL block regions.
+_KEPT_PARALLEL = ("PRIVATE", "IF")
+
+_DROPPED_TUNING = {"ASYNC", "GANG", "VECTOR", "WORKER", "DEFAULT",
+                   "VECTOR_LENGTH", "NUM_WORKERS",
+                   # PRESENT asserts presence under the enclosing data
+                   # region; the OpenMP twins rely on the mapped data
+                   # environment instead (M-A precedent, byte fixed point).
+                   "PRESENT"}
+
+
+def _reject_unknown(con, allowed, what):
+    """Hard failure on clauses outside the recorded vocabulary: a silently
+    dropped data-mapping or reduction clause would corrupt the product."""
+    allowed = set(allowed) | _DROPPED_TUNING
+    unknown = [n for n, _ in con.clauses if n not in allowed]
+    if unknown:
+        raise ValueError(
+            "unmapped clause(s) %s on ACC %s at line %d"
+            % (", ".join(unknown), what, con.directive.spans[0][0]))
+
+
+def _paren_args(con):
+    """Raw parenthesised argument list directly after the construct head.
+
+    The clause grammar cannot parse it (it starts with '('), e.g.
+    ROUTINE(name1,name2) or UPDATE HOST(x(:),y).  Returns (inner, rest):
+    the text between the outer parentheses and anything that follows.
+    The matching close paren is found by depth counting so nested array
+    sections and a trailing clause list cannot steal the boundary."""
+    rest = con.directive.text[len(con.head):].strip()
+    if not rest.startswith("("):
+        return None, rest
+    depth = 0
+    for idx, char in enumerate(rest):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return rest[1:idx], rest[idx + 1:].strip()
+    raise ValueError("unbalanced parentheses in ACC %s at line %d"
+                     % (con.head, con.directive.spans[0][0]))
+
+
+_MAP_TYPES = {"COPYIN": "TO", "COPYOUT": "FROM", "CREATE": "ALLOC",
+              "COPY": "TOFROM", "PRESENT": "PRESENT"}
 
 
 def translate(con):
     if con.directive.family != "acc":
         raise ValueError("translate() expects an ACC construct")
     if con.head == "ENTER DATA":
-        names = con.clause("CREATE")
-        if names is None:
+        clauses = []
+        for acc_name, map_type in (("CREATE", "ALLOC"), ("COPYIN", "TO")):
+            names = con.clause(acc_name)
+            if names is not None:
+                clauses.append(("MAP", "(%s:%s)" % (map_type, names[1:-1])))
+        _reject_unknown(con, {"CREATE", "COPYIN"}, "ENTER DATA")
+        if not clauses:
             return None
-        return Construct(con.directive, "TARGET ENTER DATA",
-                         [("MAP", f"(ALLOC:{names[1:-1]})")])
+        return Construct(con.directive, "TARGET ENTER DATA", clauses)
     if con.head == "EXIT DATA":
-        names = con.clause("DELETE")
-        if names is None:
+        clauses = []
+        for acc_name, map_type in (("DELETE", "DELETE"), ("COPYOUT", "FROM")):
+            names = con.clause(acc_name)
+            if names is not None:
+                clauses.append(("MAP", "(%s:%s)" % (map_type, names[1:-1])))
+        _reject_unknown(con, {"DELETE", "COPYOUT"}, "EXIT DATA")
+        if not clauses:
             return None
-        return Construct(con.directive, "TARGET EXIT DATA",
-                         [("MAP", f"(DELETE:{names[1:-1]})")])
+        return Construct(con.directive, "TARGET EXIT DATA", clauses)
+    if con.head == "DATA":
+        clauses = []
+        for acc_name in ("COPYIN", "COPYOUT", "CREATE", "COPY", "PRESENT"):
+            names = con.clause(acc_name)
+            if names is not None:
+                clauses.append(("MAP", "(%s:%s)"
+                                % (_MAP_TYPES[acc_name], names[1:-1])))
+        _reject_unknown(con, {"COPYIN", "COPYOUT", "CREATE", "COPY",
+                              "PRESENT"}, "DATA")
+        if not clauses:
+            return None
+        return Construct(con.directive, "TARGET DATA", clauses)
+    if con.head == "END DATA":
+        return Construct(con.directive, "END TARGET DATA", [])
+    if con.head == "UPDATE HOST" or con.head == "UPDATE DEVICE":
+        direction = "FROM" if con.head == "UPDATE HOST" else "TO"
+        inner, rest = _paren_args(con)
+        if inner is None:
+            raise ValueError("ACC %s without a variable list at line %d"
+                             % (con.head, con.directive.spans[0][0]))
+        if rest and not re.match(r"ASYNC\s*\(", rest, re.I):
+            raise ValueError("unmapped trailing clause(s) %r on ACC %s "
+                             "at line %d"
+                             % (rest, con.head, con.directive.spans[0][0]))
+        return Construct(con.directive, "TARGET UPDATE",
+                         [(direction, "(%s)" % inner)])
     if con.head == "PARALLEL LOOP":
         kept = [(n, a) for n, a in con.clauses
-                if n in ("COLLAPSE", "PRIVATE")]
+                if n in _KEPT_PARALLEL_LOOP]
+        _reject_unknown(con, _KEPT_PARALLEL_LOOP, "PARALLEL LOOP")
         return Construct(con.directive,
                          "TARGET TEAMS DISTRIBUTE PARALLEL DO", kept)
     if con.head == "END PARALLEL LOOP":
         return Construct(con.directive,
                          "END TARGET TEAMS DISTRIBUTE PARALLEL DO", [])
+    if con.head == "PARALLEL":
+        clauses = []
+        for n, a in con.clauses:
+            if n == "NUM_GANGS":
+                clauses.append(("NUM_TEAMS", a))
+            elif n in _KEPT_PARALLEL:
+                clauses.append((n, a))
+        _reject_unknown(con, _KEPT_PARALLEL + ("NUM_GANGS",), "PARALLEL")
+        return Construct(con.directive, "TARGET TEAMS", clauses)
+    if con.head == "END PARALLEL":
+        return Construct(con.directive, "END TARGET TEAMS", [])
+    if con.head == "LOOP":
+        clause_names = set(n for n, _ in con.clauses)
+        if "SEQ" in clause_names:
+            # A sequential nested loop: sequential in OpenMP too; the
+            # directive line simply has no counterpart.
+            _reject_unknown(con, {"SEQ", "PRIVATE"}, "LOOP SEQ")
+            return None
+        if clause_names <= {"WORKER", "VECTOR", "PRIVATE"}:
+            kept = [(n, a) for n, a in con.clauses if n == "PRIVATE"]
+            return Construct(con.directive, "SIMD", kept)
+        raise ValueError("unmapped ACC LOOP clauses %s at line %d"
+                         % (sorted(clause_names), con.directive.spans[0][0]))
+    if con.head == "ROUTINE":
+        names, rest = _paren_args(con)
+        if rest:
+            # Only ACC parallelism-level qualifiers may follow.
+            leftover = [tok for tok in rest.replace(",", " ").split()
+                        if tok.upper() not in ("SEQ", "WORKER", "VECTOR")]
+            if leftover:
+                raise ValueError("unmapped ACC ROUTINE clause(s) %r at "
+                                 "line %d"
+                                 % (leftover, con.directive.spans[0][0]))
+        if names is None:
+            # Bare in-function form marks the containing procedure.
+            return Construct(con.directive, "DECLARE TARGET", [])
+        return Construct(con.directive, "DECLARE TARGET",
+                         [("", "(%s)" % names)])
     if con.head == "WAIT":
         return None  # implicit synchronisation in the OMP backend
     return None

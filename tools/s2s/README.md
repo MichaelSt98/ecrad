@@ -53,6 +53,20 @@ associated loop nest; the directive table itself does not emit them.
 | `WAIT` | (nothing) | implicit synchronisation |
 | `UPDATE HOST(x)` | `TARGET UPDATE FROM(x)` | reserved, unused so far |
 
+M-B additions (Tripleclouds derivation, 2026-12-04): the table now also
+covers the TC-path vocabulary.  Structured data regions map clause by
+clause (`DATA COPYIN/COPYOUT/CREATE/COPY/PRESENT` ->
+`TARGET DATA MAP(TO:/FROM:/ALLOC:/TOFROM:/PRESENT:)`, `END DATA` ->
+`END TARGET DATA`); `UPDATE HOST/DEVICE` -> `TARGET UPDATE FROM/TO`;
+the bare `PARALLEL` block region -> `TARGET TEAMS` with
+`NUM_GANGS(n)` -> `NUM_TEAMS(n)`; `ROUTINE [names]` ->
+`DECLARE TARGET [names]` (ACC parallelism levels have no OpenMP
+device-function counterpart); a nested `LOOP SEQ` is dropped (a
+sequential loop inside a parallel-do iteration is sequential in OpenMP
+too) while `LOOP WORKER [VECTOR]` maps to the conservative single-thread
+`SIMD`; `IF` joins the kept clause set.  Anything outside this recorded
+vocabulary is a hard error, never a silent rewrite.
+
 Continuations are merged before parsing: ACC-style `!$ACC&` next-line
 sentinels and OMP-style trailing-`&` lines, including continuation pieces
 that sit under different cpp branches (`#ifdef __NVCOMPILER` splits where
