@@ -265,3 +265,135 @@ adopted. Remaining validation limitations are the full-suite/ecCKD baseline
 failures documented above; do not claim a clean complete regression suite.
 No branch push has been performed. Preserve frozen builds/results for
 subsequent experiments, and use GPU-only paired runs between milestones.
+
+## Reproducing the benchmark results
+
+Launchers live in `test/ifs/` next to the benchmark driver
+`benchmark_rrtmg_mcica_node.py` (its helper tests are
+`test_benchmark_rrtmg_mcica_node.py`, 5/5). Configuration is entirely by
+environment variables; the `#SBATCH` headers record the resources used for
+the published numbers and may need adapting to the target system (module
+names, partition, qos). Recorded results on the reference system used
+Slurm jobs 35259345 (SP baseline), 35262991 (DP baseline), 35276116
+(controlled validation), 35263359 (profiling) and 35277613 (milestone).
+
+### Prerequisites
+
+- One node with exactly 128 physical cores and four A100-class (cc80) GPUs
+  visible; the harness verifies this and aborts otherwise.
+- NVHPC 24.5 (`nvfortran`, `nvc`), NetCDF-Fortran, CMake (ecbuild is
+  downloaded if absent), GNU make or Ninja.
+- Python 3 with netCDF4 and numpy, for example:
+
+  ```sh
+  python3 -m venv ~/venvs/ecrad-bench
+  ~/venvs/ecrad-bench/bin/pip install netCDF4 numpy
+  export ECRAD_BENCH_PYTHON=~/venvs/ecrad-bench/bin/python
+  ```
+
+- A benchmark input NetCDF file with 16,960 columns and 12 aerosol types,
+  such as `rad4NN_inputs_2020010100_0c0.nc`. If it contains no `iseed`
+  variable, the harness materializes global `init_seed_simple` column
+  seeds in the cloned full input before sharding; explicit `iseed` values
+  are preserved.
+
+### 1. Builds
+
+All benchmark binaries need `-DECRAD_ENABLE_BENCHMARK=ON` (driver-only
+synchronized timing instrumentation; defaults OFF and leaves the
+preprocessed radiation code unchanged). Release, NVHPC 24.5:
+
+```sh
+# CPU baseline: OpenMP host code, no GPU feature
+cmake -S . -B build/cpu-baseline -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_Fortran_COMPILER=nvfortran -DCMAKE_C_COMPILER=nvc \
+  -DECRAD_Fortran_FLAGS='-O3 -Mrecursive' -DECRAD_ENABLE_GPU=OFF \
+  -DENABLE_FIAT=OFF -DENABLE_SINGLE_PRECISION=ON \
+  -DENABLE_BITIDENTITY_TESTING=ON -DECRAD_ENABLE_BENCHMARK=ON
+cmake --build build/cpu-baseline --parallel 6 \
+  --target ecrad_ifs_blocked_sp ecrad_ifs_blocked_dp
+
+# GPU baseline: OpenACC on A100, host OpenMP off
+cmake -S . -B build/gpu-baseline -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_Fortran_COMPILER=nvfortran -DCMAKE_C_COMPILER=nvc \
+  -DECRAD_ENABLE_GPU=ON -DECRAD_ENABLE_ACC=ON \
+  -DECRAD_ENABLE_NVHPC_INLINE_LIBRARY=ON -DENABLE_NVTX=OFF \
+  -DECRAD_Fortran_FLAGS='-O3 -Mrecursive -gpu=cc80' \
+  -DENABLE_OMP=OFF -DENABLE_FIAT=OFF -DENABLE_SINGLE_PRECISION=ON \
+  -DENABLE_BITIDENTITY_TESTING=ON -DECRAD_ENABLE_BENCHMARK=ON
+cmake --build build/gpu-baseline --parallel 6 \
+  --target ecrad_ifs_blocked_sp ecrad_ifs_blocked_dp
+
+# Candidate: as GPU baseline plus the opt-in register cap
+cmake -S . -B build/gpu-reg128 -G Ninja <as above> \
+  -DECRAD_NVHPC_SW_GPU_OPTIONS=cc80,maxregcount:128
+
+# Optional profiling build: as GPU baseline plus -DENABLE_NVTX=ON
+```
+
+### 2. Freeze the baseline (once per precision)
+
+```sh
+export ECRAD_INPUT=/path/to/rad4NN_inputs_2020010100_0c0.nc
+export ECRAD_CPU_BUILD=$PWD/build/cpu-baseline
+export ECRAD_GPU_BUILD=$PWD/build/gpu-baseline
+sbatch test/ifs/benchmark_rrtmg_mcica_node.sh            # ECRAD_PRECISION=sp
+ECRAD_PRECISION=dp sbatch test/ifs/benchmark_rrtmg_mcica_node.sh
+```
+
+Each run produces `node-bench-<prec>-<jobid>/results.json` and freezes the
+reference matrix (cloned seeded full input, four column shards, ordinary
+tile-0 outputs, CPU cases). Roughly 35 minutes per precision.
+
+### 3. Candidate milestone (CPU refresh plus referenced GPU runs)
+
+```sh
+export ECRAD_GPU_BUILD=$PWD/build/gpu-reg128
+export ECRAD_BENCH_REFERENCE=$PWD/node-bench-sp-<jobid>   # or the dp one
+sbatch test/ifs/benchmark_rrtmg_mcica_node.sh
+```
+
+Every candidate GPU saved field must match the frozen reference exactly or
+the run fails. Report the `cpu-native-8` and `gpu-tile-8192` medians for
+the headline comparison; see the confirmed milestone table above for the
+recorded values.
+
+### 4. Controlled validation (single GPU)
+
+```sh
+export ECRAD_GPU_BASELINE_BUILD=$PWD/build/gpu-baseline
+export ECRAD_GPU_CANDIDATE_BUILD=$PWD/build/gpu-reg128
+sbatch test/ifs/benchmark_rrtmg_mcica_validate.sh
+```
+
+Expected on this branch: all 24 RRTMG cases exact (SP/DP, standard,
+delta-scaling and no-aerosol settings, standalone/IFS/blocked drivers,
+97 columns, resident tiles, original and changed inputs). The eight
+`rrtmg-lwscat` cases fail in the baseline itself because GPU longwave
+aerosol scattering is unsupported, and some `ecckd` cases fail in the
+baseline; these are recorded as errors and are not candidate failures.
+
+### 5. Optional profiling
+
+```sh
+export ECRAD_BENCH_REFERENCE=$PWD/node-bench-sp-<jobid>
+export ECRAD_GPU_PROFILE_BUILD=$PWD/build/gpu-profile    # NVTX enabled
+sbatch test/ifs/benchmark_rrtmg_mcica_profile.sh
+```
+
+Produces per-rank `nsys-rep`, sqlite exports and `stats-*.csv` kernel
+tables plus `manifest.json`. Interpret as attribution only.
+
+### Interpreting results
+
+- `results.json` records `median_seconds` per case, per-group
+  `iterations_seconds` and `saved_errors`, loaded-library fingerprints
+  before/after, topology, seed policy and the exact input/config hashes.
+- GPU node time is the latest rank completion minus the earliest rank
+  start per iteration (shared monotonic clocks, barrier outside the
+  timer, warm-up iteration dropped).
+- CPU native McICA and GPU McICA ACC are different samplers: performance
+  comparisons are valid, exact-output claims are only made between
+  same-sampler runs.
+- `gpu-tile-8192` means a 4240-column execution shard per GPU; logical
+  NPROMA stays 32 in all GPU cases.
