@@ -273,9 +273,12 @@ Launchers live in `test/ifs/` next to the benchmark driver
 `test_benchmark_rrtmg_mcica_node.py`, 5/5). Configuration is entirely by
 environment variables; the `#SBATCH` headers record the resources used for
 the published numbers and may need adapting to the target system (module
-names, partition, qos). Recorded results on the reference system used
-Slurm jobs 35259345 (SP baseline), 35262991 (DP baseline), 35276116
-(controlled validation), 35263359 (profiling) and 35277613 (milestone).
+names, partition, qos). The byte-exact milestone namelists and runner
+`results.json` for job 35277613 are committed under
+`test/ifs/reproduction/rrtmg-mcica-node/`; recorded results on the
+reference system used Slurm jobs 35259345 (SP baseline), 35262991 (DP
+baseline), 35276116 (controlled validation), 35263359 (profiling) and
+35277613 (milestone).
 
 ### Prerequisites
 
