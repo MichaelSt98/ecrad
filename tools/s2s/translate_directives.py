@@ -138,7 +138,8 @@ OMP_HEADS = [
     "END LOOP", "END SIMD", "SIMD", "DECLARE TARGET",
 ]
 
-CLAUSE_RE = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)\s*(\([^()]*\))?", re.A)
+# Clause arguments are scanned with depth counting in parse() so nested
+# parens (array sections inside data lists) cannot truncate a clause.
 
 
 class Construct:
@@ -177,13 +178,39 @@ def parse(directive):
     clauses = []
     pos = 0
     while pos < len(rest):
-        m = CLAUSE_RE.match(rest[pos:])
-        if not m or not m.group(1):
+        m = re.match(r"([A-Za-z_][A-Za-z_0-9]*)", rest[pos:])
+        if not m:
             break
-        clauses.append((m.group(1).upper(), m.group(2)))
+        name = m.group(1).upper()
         pos += m.end()
+        args = None
+        # Clause arguments may nest (array sections inside a data list):
+        # find the matching close paren by depth counting.
+        if pos < len(rest) and rest[pos] == "(":
+            depth = 0
+            args = None
+            for k in range(pos, len(rest)):
+                if rest[k] == "(":
+                    depth += 1
+                elif rest[k] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        args = rest[pos:k + 1]
+                        pos = k + 1
+                        break
+            if args is None:
+                raise ValueError(
+                    f"unbalanced clause parentheses in {directive.family} "
+                    f"directive: {directive.text!r} "
+                    f"(line {directive.spans[0][0]})")
+        clauses.append((name, args))
         while pos < len(rest) and rest[pos] in " \t":
             pos += 1
+        if pos < len(rest) and rest[pos] == ",":
+            # ACC separates clauses with commas or spaces.
+            pos += 1
+            while pos < len(rest) and rest[pos] in " \t":
+                pos += 1
     return Construct(directive, head, clauses)
 
 
@@ -277,13 +304,23 @@ _MAP_TYPES = {"COPYIN": "TO", "COPYOUT": "FROM", "CREATE": "ALLOC",
               "COPY": "TOFROM", "PRESENT": "PRESENT"}
 
 
+def _data_clause(con, name):
+    """A data-list clause's argument list; None means absent, and a bare
+    name without its list is malformed (never silently ignored)."""
+    args = con.clause(name)
+    if args is not None and not (args.startswith("(") and args.endswith(")")):
+        raise ValueError("malformed ACC %s clause %s at line %d"
+                         % (con.head, name, con.directive.spans[0][0]))
+    return args
+
+
 def translate(con):
     if con.directive.family != "acc":
         raise ValueError("translate() expects an ACC construct")
     if con.head == "ENTER DATA":
         clauses = []
         for acc_name, map_type in (("CREATE", "ALLOC"), ("COPYIN", "TO")):
-            names = con.clause(acc_name)
+            names = _data_clause(con, acc_name)
             if names is not None:
                 clauses.append(("MAP", "(%s:%s)" % (map_type, names[1:-1])))
         _reject_unknown(con, {"CREATE", "COPYIN"}, "ENTER DATA")
@@ -293,7 +330,7 @@ def translate(con):
     if con.head == "EXIT DATA":
         clauses = []
         for acc_name, map_type in (("DELETE", "DELETE"), ("COPYOUT", "FROM")):
-            names = con.clause(acc_name)
+            names = _data_clause(con, acc_name)
             if names is not None:
                 clauses.append(("MAP", "(%s:%s)" % (map_type, names[1:-1])))
         _reject_unknown(con, {"DELETE", "COPYOUT"}, "EXIT DATA")
@@ -303,7 +340,7 @@ def translate(con):
     if con.head == "DATA":
         clauses = []
         for acc_name in ("COPYIN", "COPYOUT", "CREATE", "COPY", "PRESENT"):
-            names = con.clause(acc_name)
+            names = _data_clause(con, acc_name)
             if names is not None:
                 clauses.append(("MAP", "(%s:%s)"
                                 % (_MAP_TYPES[acc_name], names[1:-1])))
