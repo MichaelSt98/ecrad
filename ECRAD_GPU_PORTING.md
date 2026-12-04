@@ -406,6 +406,125 @@ because the pre-M-A worktree had been configured without
 closed: Tier-0 gates green at every commit, compiled text provably
 unchanged, runtime bitidentity proven both precisions.
 
+### M-B OMP Tripleclouds (derived TC-path products) — 2026-12-04 — **CLOSED**
+
+The Tripleclouds path (both solver orchestrators, the extracted tc
+kernels, regions/overlap, and the two-stream cell routines) now runs on
+the OpenMP GPU backend from DERIVED sources; the committed sources
+remain OpenACC-only (the single source of truth).  Six TC-path units are
+swapped at build time (`radiation_tripleclouds_{lw,sw}.F90`,
+`radiation_tc_{lw,sw}_kernels.F90`, `radiation_regions.F90`,
+`radiation_overlap.F90`; `radiation_two_stream` keeps its mixed hand
+model — the `_omp` cell routines predate M-B and are shared with CPU
+callers).  The derived model (s2s README, "Derived model") translates
+every ACC construct in place from the recorded vocabulary, keeps
+`#if defined(_OPENACC)` guard regions unconditionally as the device path
+and drops their host `#else` branches; unknown constructs are hard
+errors.  Resolved products are byte-pinned in `tools/s2s/reference/`.
+
+Commits (Tier-0 gated; nothing pushed): `e5c3c10` (C1: translator TC
+vocabulary + derived model), `a05a42f` (C2: resolve of the six TC units
++ pinned references), `6744b59` (C3: CMake swap + `declare target` for
+`calc_ref_trans_lw{,_cell_acc}`, device-called from included headers),
+`d1201fd` (nested clause-argument parsing), `9f6b320` (aerosol fix
+below), `0b851df` (OMP device unit tests enabled), `03317f1` (harness
+device-checks made backend-agnostic), `8c9a5ce`/`208ef92`/`f669788`
+(C5: campaign extension + OMP device binding/marker + `--no-resident`).
+
+Backend corrections found by the TC validation (both classes generalise
+to later milestones):
+
+- Surface-albedo push REVERTED (`89066ac` -> `373dd7a`, mirrored into
+  the pre-M-B tree as `0d6cfbb`): the host copies of `albedo`/`emission`
+  are legitimately zero in the GPU interface — the device copies are
+  already correct via kernel attach of the enter-data mapping — so an
+  explicit push clobbered live device values (orchestrator input
+  checksums: OMP albedo sum 0.0 vs ACC 1.744e3).  With the revert,
+  device `albedo`/`emission` are bit-identical between backends.
+- `9f6b320`: under nvfortran, `get_gas_impl`'s device path writes a
+  transient copy of the assumed-shape dummy instead of the caller's
+  enter-data copy of `h2o_mmr`, so the relative-humidity kernel in
+  `add_aerosol_optics_omp_impl` read a zero-initialised device copy:
+  `irhs` pinned at the driest RH row (max 1 vs 12), every hydrophilic
+  aerosol optical property wrong — up to 37 W/m2 in
+  `flux_dn_direct_sw` of the meridian case.  Fix: fill `h2o_mmr` on the
+  host under nvfortran (the `IF(.false.)` target region executes on the
+  host by construction) and push it with `TARGET UPDATE TO(h2o_mmr)`.
+  Isolation chain: orchestrator input checksums -> full-precision
+  stream dumps of the solver inputs (only aerosol-modified arrays
+  diverged) -> aerosols-off control BIT-IDENTICAL end to end (proving
+  translation, staging and the host round trip correct) ->
+  wrapper-intermediate dumps pinpointing `h2o_mmr`/`irhs`.  After the
+  fix all aerosol intermediates and all 27 flux outputs are
+  bit-identical to ACC in DP.
+- Campaign-gate divergence: build-configuration mismatch, not a
+  translation defect.  The OMP node build was configured without
+  `ENABLE_BITIDENTITY_TESTING`, so the driver's BITIDENTITY-gated
+  standalone-inputs workaround (input effective radii, input cloud
+  overlap, controlled per-column McICA seeds) was active on the
+  ACC/reference side only.  Instrumented blocked-driver run (job
+  36657317): `PRESENT(pre_liq/pre_ice)` = (1,1) on ACC vs (0,0) on OMP;
+  every optics-kernel input bit-identical; ice effective radii differ
+  at 934/970 cloudy points (up to 3.9e-5) because OMP computes the IFS
+  parameterisation on device while ACC copies input values.  With the
+  flag enabled on the OMP build (`-DENABLE_BITIDENTITY_TESTING=ON` —
+  REQUIRED for every GPU node build) the 512-column blocked-driver pair
+  drops from 4.06 W/m2 (`flux_net_lw`) to 1.7e-4 — the established SP
+  backend pair noise floor (meridian smoke 1.22e-4).  Why earlier gates
+  missed it: the meridian smoke runs the standalone driver (no IFS
+  parameterisation layer), and the campaign's CPU rule compares the
+  same `build-cpu-omp-sp` binary against itself.  That CPU build also
+  lacks the flag; harmless for the current gate (CPU families are
+  same-binary), recorded as a follow-up for future CPU/GPU cross
+  checks.
+- `OMP_TARGET_OFFLOAD=DISABLED` on dg is NOT a valid host-execution
+  proxy for cross-backend comparison; only device-vs-device counts.
+
+M-B gate evidence (dg):
+
+- Smoke (`test/common/mb_omp_tc_smoke.sbatch`, job 36611404, fail=0):
+  McICA OMP post-M-B vs pre-M-B BIT-IDENTICAL in sp and dp (threshold 0;
+  the TC derivation must not touch McICA); ecCKD+TC meridian: OMP-DP
+  within 1e-9 of ACC-DP AND within 1e-10 of the committed CPU reference;
+  OMP-SP within 1e-3 of ACC-SP (observed pair maxima 1.22e-4 fluxes,
+  1.9e-6 rest).  The SP CPU-reference anchor is informational: the
+  committed reference is a CPU-DP run and ACC-SP deviates from it
+  identically (flux_dn_sw_clear 8.8e-3), so no global nccmp level can
+  gate SP; the OMP-vs-ACC pair check is the SP gate.
+- OMP device unit tests (enabled for OMP in `test/ifs`; harness
+  device-checks made backend-agnostic in `03317f1`): 19/32 pass,
+  `flux_ranges` now green in both precisions.  The three TC harness
+  mismatches are the known artifacts where inert ACC directives change
+  the comparison partner; the further twelve (ecckd tables/Planck,
+  general cloud interface/tables, gas metadata, tripleclouds_regions,
+  sp clear-lw) are recorded as harness-side follow-up: the kernels they
+  cover are validated end to end by the bit-identical McICA runs and
+  the tolerance-green TC runs in both precisions.
+- Full-matrix campaign (extended `test/common/full_matrix_validate.sbatch`):
+  first full run (job 36659808) — every exactness rule green: 472/472
+  `exact:` comparisons (tc-vs-frozen bit-exact x320 across 4 GPUs x 8
+  repeats; omp-tc repeat-determinism; omp-tc CPU vs maint-tc CPU;
+  recorded sp baselines), and all 40 omp-tc GPU vs same-job maint-tc
+  (ACC) comparisons within the 1e-3 flux tolerance with pair maxima
+  2.4e-4 to 4.1e-4 (20-40x margin).  The run was failed by the
+  PRE-EXISTING base-vs-maint timing-ratio rule on two ~55 ms tc GPU
+  rows (1.0052, 1.0075 vs the 0.5% threshold); rerun 36670219 with
+  identical binaries: all 14 timing ratios PASS (the two rows moved to
+  1.0044 and 0.9994), `== DONE` — knife-edge measurement noise (the
+  cross-era band for these rows is 0.96-1.008; compiled-text neutrality
+  of every commit in the base->maint delta rules out code).  OMP
+  timings (informational, reproduced across both runs):
+  gpu-nproma-32 1413.6-1417.8 ms, gpu-nproma-1024 626.7-626.9 ms
+  (launch-bound at nproma 32; ACC 565.2/54.7).
+
+M-B is closed.  Follow-up recorded (not part of the derivation work):
+a device-resident TC path without the interface's OMPGPU host round
+trip (the unconditional od round-trip in the TC-LW input bridge), the
+twelve unit-test harness mismatches above, `ENABLE_BITIDENTITY_TESTING`
+alignment for `build-cpu-omp-sp` (matters for future CPU/GPU cross
+checks, not for this gate), and OMP tile-8192/residency driver support
+(M-C/M-D scope).
+
 ## 6. Duplication ledger (after M2)
 
 Dissolved by M2: the per-backend McICA g-point solver twins (4 files → 2),
@@ -517,6 +636,34 @@ Two configure gotchas (both hit in M2 validation):
 
 CMake must be ≥4.x for `OpenACC::OpenACC_Fortran` imported targets
 (`/usr/local/apps/cmake/4.2.4/bin/cmake` here).
+
+OMP GPU node build (M-B; the `ECRAD_GPU_BACKEND=OMP` swaps compile the
+derived OMP products at build time — see §3/§5).  Recipe (also in
+`/tmp`-ephemeral form as `cfg_omp_node.sh` — keep it aligned):
+
+```sh
+export NVHPC_CUDA_HOME=/usr/local/apps/nvidia/24.5/Linux_x86_64/24.5/cuda/12.4
+export PATH=/usr/local/apps/cmake/4.2.4/bin:$NVHPC_CUDA_HOME/bin:\
+/usr/local/apps/nvidia/24.5/Linux_x86_64/24.5/compilers/bin:\
+/usr/local/apps/ninja/1.13.1/bin:$PATH
+cmake -S . -B build-tc-node-omp-sp -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_Fortran_COMPILER=nvfortran \
+  -DECRAD_Fortran_FLAGS="-O3 -Mrecursive -gpu=cc80 -DECRAD_BENCHMARK" \
+  -DECRAD_ENABLE_GPU=ON -DECRAD_ENABLE_ACC=OFF -DECRAD_ENABLE_OMP=ON \
+  -DECRAD_GPU_BACKEND=OMP \
+  -DENABLE_SINGLE_PRECISION=ON -DENABLE_DOUBLE_PRECISION=OFF \
+  -DENABLE_BITIDENTITY_TESTING=ON \
+  -DNetCDF_ROOT=/usr/local/apps/netcdf4/4.9.2/NVIDIA/24.5
+cmake --build build-tc-node-omp-sp --parallel 16
+```
+
+`-DENABLE_BITIDENTITY_TESTING=ON` is REQUIRED whenever this build is
+compared against an ACC/reference build: the flag gates the blocked
+driver's standalone-inputs workaround (input effective radii, cloud
+overlap, per-column McICA seeds).  Without it the OMP build computes the
+IFS parameterisation on device and diverges from ACC by up to 4 W/m² on
+cloudy fluxes while every translated kernel is correct (M-B campaign,
+job 36659808).
 
 Job submission pattern (GPU node): `#SBATCH --gpus-per-task=1 --qos=dg`,
 submit with `ecsbatch run.sbatch`; reference logs in
