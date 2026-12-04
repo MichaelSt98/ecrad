@@ -223,6 +223,27 @@ python3 tools/s2s/generate_omp_variant.py --strip    in.F90 out.F90  # retiremen
 python3 tools/s2s/generate_omp_variant.py --inventory in.F90         # site census
 ```
 
+### Derived model (M-B Tripleclouds family)
+
+The Tripleclouds sources never carried hand OpenMP text, so they use a
+second backend-variant model (`cfg.MODEL`, file name -> `derived`):
+resolve translates **every** ACC construct in place from the table
+(hard error outside the recorded vocabulary), keeps each pure
+`#if(/ifdef) _OPENACC` guard region unconditionally as the device path
+(possibly nested), and drops its host `#else` branch.  Unconditional
+OpenMP hints in the committed source (the `!$omp simd reduction` lines
+of the per-column host path) pass through verbatim.  A negated
+`_OPENACC` conditional reaching a kept block is a hard error (it would
+compile host text into the device product), and so is an ACC construct
+outside every region and every dropped branch.  Where the mechanical
+translation is not sufficient, `cfg.DERIVED_CONFIG` records per-construct
+OpenMP line slices keyed by `("head", occurrence)` with the construct's
+canonical signature as the drift guard; sections start empty.  The
+resolved products are byte-pinned in `tools/s2s/reference/` like the
+retired-model ones; `--inventory` is the derived-model census.  Generate,
+strip, check and scaffold-config are retired-model operations and refuse
+derived sources.
+
 A site is an `#if defined(_OPENACC)` region plus -- while the hand OpenMP
 text still exists -- the `#elif defined(OMPGPU)` branch, any following
 OpenMP-only cpp blocks (compiler-conditional tuning twins, second EXIT

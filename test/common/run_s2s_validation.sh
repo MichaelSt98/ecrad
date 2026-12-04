@@ -64,9 +64,40 @@ if [ "$rc1" -ne 0 ]; then
     echo "S2S gate: generation check FAILED"
     exit "$rc1"
 fi
+# Gate 1b: derived-model sources (M-B Tripleclouds family; no hand
+# OpenMP text).  The inventory classifies every construct and every
+# _OPENACC guard region; it must pass and be reproducible.
+derived_units=(radiation_tripleclouds_lw radiation_tripleclouds_sw
+               radiation_tc_lw_kernels radiation_tc_sw_kernels
+               radiation_regions radiation_overlap)
+inv_out=$(mktemp)
+inv_out2=$(mktemp)
+trap 'rm -f "$check_out" "$check_out2" "$gen_prod" "$gen_prod2" "$prod1" "$prod2" "$inv_out" "$inv_out2"' EXIT
+for unit in "${derived_units[@]}"; do
+    "$python_exe" "$gen" --inventory "$source_dir/radiation/$unit.F90" \
+        > "$inv_out" 2>&1
+    rc_inv=$?
+    "$python_exe" "$gen" --inventory "$source_dir/radiation/$unit.F90" \
+        > "$inv_out2" 2>&1
+    if ! diff "$inv_out" "$inv_out2" > /dev/null; then
+        echo "S2S gate: derived inventory is not deterministic for $unit"
+        diff "$inv_out" "$inv_out2" | head -10
+        exit 1
+    fi
+    if [ "$rc_inv" -ne 0 ]; then
+        cat "$inv_out"
+        echo "S2S gate: derived inventory FAILED for $unit"
+        exit "$rc_inv"
+    fi
+done
+tail -1 "$inv_out" | sed 's/^/   /'
+echo "   derived inventories: ${#derived_units[@]} units classified"
 # Gate 2: the resolved product must equal the committed reference product
-# byte for byte, and regenerate deterministically.
-for unit in radiation_mcica_gpoint_lw radiation_mcica_gpoint_sw; do
+# byte for byte, and regenerate deterministically.  Covers the retired
+# McICA units and the derived Tripleclouds units alike.
+units=(radiation_mcica_gpoint_lw radiation_mcica_gpoint_sw
+       "${derived_units[@]}")
+for unit in "${units[@]}"; do
     if ! "$python_exe" "$gen" --resolve "$source_dir/radiation/$unit.F90" \
             "$prod1" > /dev/null 2>&1; then
         echo "S2S gate: resolve FAILED for $unit"
@@ -96,7 +127,7 @@ if [ ! -r "$flat" ]; then
 fi
 if "$python_exe" -c "import loki" 2>/dev/null; then
     flat_out=$(mktemp -d)
-    trap 'rm -rf "$check_out" "$check_out2" "$gen_prod" "$gen_prod2" "$prod1" "$prod2" "$flat_out"' EXIT
+    trap 'rm -rf "$check_out" "$check_out2" "$gen_prod" "$gen_prod2" "$prod1" "$prod2" "$inv_out" "$inv_out2" "$flat_out"' EXIT
     if ! "$python_exe" "$flat" validate "${sources[@]}" > "$check_out" 2>&1; then
         cat "$check_out"
         echo "S2S gate: flattener validation FAILED"

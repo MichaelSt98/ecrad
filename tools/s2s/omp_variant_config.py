@@ -590,3 +590,33 @@ CONFIG = {
         },
     ],
 }
+
+# Backend-variant model per source file (generate_omp_variant.py).
+#
+#   "retired"  unified dual-backend source whose hand OpenMP text M-A
+#              retired; resolve reconstructs the OpenMP side from the
+#              translation plus the CONFIG slices above (guard+elif
+#              sites, structural ENDs re-inserted after the loop body).
+#   "derived"  source that never carried hand OpenMP text (M-B
+#              Tripleclouds family); resolve translates every ACC
+#              construct in place, keeps the guarded device path
+#              unconditionally and drops host `#else` branches.  A
+#              per-file CONFIG section may still record per-construct
+#              OpenMP slices ("omp" lines) for sites where the mechanical
+#              translation is not sufficient; sections start empty.
+MODEL = {
+    "radiation_tripleclouds_lw.F90": "derived",
+    "radiation_tripleclouds_sw.F90": "derived",
+    "radiation_tc_lw_kernels.F90": "derived",
+    "radiation_tc_sw_kernels.F90": "derived",
+    "radiation_regions.F90": "derived",
+    "radiation_overlap.F90": "derived",
+}
+
+# Per-construct OpenMP overrides for derived-model files, keyed by
+# ("head", occurrence) with occurrence counted over the file's ACC
+# constructs in source order.  "acc" pins the construct signature
+# (drift is a hard gate failure); "omp" is the recorded OpenMP line
+# slice that replaces the mechanical translation.
+DERIVED_CONFIG = {}
+

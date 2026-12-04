@@ -39,6 +39,22 @@ Modes
                retirement commit applies this to the committed sources).
   inventory    print every site: extent, kind, config verdict, pairing.
 
+Backend-variant models (cfg.MODEL)
+----------------------------------
+  retired      the unified dual-backend McICA sources; the modes above
+               apply as described.
+  derived      sources that never carried hand OpenMP text (M-B
+               Tripleclouds family).  resolve translates every ACC
+               construct in place (hard error outside the recorded
+               vocabulary), keeps pure _OPENACC guard regions
+               unconditionally as the device path (nested regions
+               included) and drops their host #else branches;
+               unconditional OpenMP hints in the committed source pass
+               through.  Per-construct overrides come from
+               cfg.DERIVED_CONFIG.  generate/strip/check/scaffold-config
+               are retired-model operations and refuse derived sources;
+               --inventory is the derived census.
+
 Validation (--check with generate; built into the other modes)
   - every OpenACC construct belongs to exactly one site; every OpenMP
     construct lies inside a site (complete coverage, nothing stray);
@@ -647,6 +663,11 @@ def _stray_directives(lines, sites):
 def generate(in_path, out_path, config_key=None):
     """In-place variant: simple sites from the translation, config sites
     from the recorded slices.  Byte fixed point on the committed sources."""
+    if _model_of(in_path) == "derived":
+        raise SystemExit(
+            "generate: %s is a derived-model source (no hand OpenMP text "
+            "to replace); use --resolve/--inventory"
+            % os.path.basename(in_path))
     lines, sites, acc_constructs = _analyze(in_path, config_key)
 
     replacements = []
@@ -761,6 +782,8 @@ def resolve(in_path, out_path):
     site, ACC branch and backend scaffolding dropped.  On a retired source
     the OpenMP text comes from the translation (simple sites) and the
     recorded config slices (config sites)."""
+    if _model_of(in_path) == "derived":
+        return resolve_derived(in_path, out_path)
     lines, sites, acc_constructs = _analyze(in_path)
     stray = _stray_directives(lines, sites)
     if stray:
@@ -841,6 +864,10 @@ def resolve(in_path, out_path):
 
 def strip(in_path, out_path):
     """Remove the entire OpenMP side (retirement transformation)."""
+    if _model_of(in_path) == "derived":
+        raise SystemExit(
+            "strip: %s is a derived-model source (nothing to retire); "
+            "use --resolve/--inventory" % os.path.basename(in_path))
     lines, sites, acc_constructs = _analyze(in_path)
     doomed = set()
     for site in sites:
@@ -865,6 +892,11 @@ def strip(in_path, out_path):
 
 def scaffold_config(in_path):
     """Print ready-to-paste config entries extracted from the source."""
+    if _model_of(in_path) == "derived":
+        raise SystemExit(
+            "scaffold-config: %s is a derived-model source; overrides are "
+            "recorded in cfg.DERIVED_CONFIG with \"omp\" line slices"
+            % os.path.basename(in_path))
     with open(in_path) as handle:
         lines = handle.read().splitlines()
     directives = td.scan_file(in_path)
@@ -895,6 +927,8 @@ def scaffold_config(in_path):
 
 
 def inventory(in_path):
+    if _model_of(in_path) == "derived":
+        return inventory_derived(in_path)
     with open(in_path) as handle:
         lines = handle.read().splitlines()
     directives = td.scan_file(in_path)
@@ -950,6 +984,11 @@ def wrap_directive(text, sentinel="!$OMP", width=100):
 
 def check(in_path, out_path):
     """Fixed point against the input; pairing intact; idempotent."""
+    if _model_of(in_path) == "derived":
+        raise SystemExit(
+            "check: %s is a derived-model source; validation is the "
+            "inventory plus a byte-pinned resolve product"
+            % os.path.basename(in_path))
     failures = 0
     with open(in_path) as a, open(out_path) as b:
         a_lines, b_lines = a.read().splitlines(), b.read().splitlines()
@@ -1054,6 +1093,310 @@ def main():
     if args.check:
         return check(args.source, args.output)
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Derived model (M-B): ACC-only sources that never carried hand OpenMP
+# text.  Resolve translates every ACC construct in place (table-driven,
+# hard error outside the recorded vocabulary), keeps pure _OPENACC guard
+# regions unconditionally as the device path, and drops their host
+# #else branches.  Per-construct recorded overrides come from
+# cfg.DERIVED_CONFIG when the mechanical translation is not sufficient.
+# ---------------------------------------------------------------------------
+
+CPP_OPENACC_IF = re.compile(
+    r"^#\s*(?:if\s+defined\s*\(\s*_OPENACC\s*\)|ifdef\s+_OPENACC)\s*$", re.I)
+CPP_NEGATED_OPENACC = re.compile(
+    r"^#\s*(?:ifndef\s+_OPENACC|if\s+!defined\s*\(\s*_OPENACC\s*\))\s*$",
+    re.I)
+
+
+class AccRegion(object):
+    """One pure `#if(/ifdef) _OPENACC` guard region (0-based indices)."""
+
+    __slots__ = ("open", "else_idx", "close", "children")
+
+    def __init__(self, open_idx):
+        self.open = open_idx
+        self.else_idx = None
+        self.close = None
+        self.children = []
+
+
+def _iter_regions(regions):
+    for region in regions:
+        yield region
+        for child in _iter_regions(region.children):
+            yield child
+
+
+def _find_acc_regions(lines):
+    """All _OPENACC guard regions of the file, nested.
+
+    An #elif directly inside such a region is a hard error: derived
+    sources never had an OpenMP branch."""
+    top = []
+    stack = []  # [region_or_None, else_seen]
+    for idx, raw in enumerate(lines):
+        stripped = raw.strip()
+        if not stripped.startswith("#"):
+            continue
+        if td.CPP_IF.match(stripped):
+            region = AccRegion(idx) if CPP_OPENACC_IF.match(stripped) else None
+            stack.append([region, False])
+        elif td.CPP_ELIF.match(stripped):
+            if stack and stack[-1][0] is not None:
+                raise SystemExit(
+                    "derived model: #elif at line %d inside an _OPENACC "
+                    "guard region -- no OpenMP branch is expected in a "
+                    "derived source" % (idx + 1))
+        elif td.CPP_ELSE.match(stripped):
+            if stack:
+                if stack[-1][0] is not None:
+                    stack[-1][0].else_idx = idx
+                stack[-1][1] = True
+        elif td.CPP_ENDIF.match(stripped):
+            if stack:
+                region = stack.pop()[0]
+                if region is not None:
+                    region.close = idx
+                    parent = None
+                    for entry in reversed(stack):
+                        if entry[0] is not None:
+                            parent = entry[0]
+                            break
+                    if parent is not None:
+                        parent.children.append(region)
+                    else:
+                        top.append(region)
+    if stack:
+        raise SystemExit("derived model: unbalanced cpp conditionals")
+    for region in _iter_regions(top):
+        if region.close is None:
+            raise SystemExit("derived model: unclosed _OPENACC region "
+                             "opened at line %d" % (region.open + 1))
+    return top
+
+
+class _DerivedContext(object):
+    """Per-file resolve state: construct lookup, occurrence keys, config
+    overrides, rendered bookkeeping."""
+
+    def __init__(self, lines, acc_constructs, entries):
+        self.lines = lines
+        self.start_at = {}
+        for con in acc_constructs:
+            self.start_at[con.directive.spans[0][0] - 1] = con
+        self.entries = entries
+        self.used = set()
+        self.counts = {}
+        self.report = []
+        self.rendered_starts = set()
+
+    def render(self, con):
+        """Resolved lines for one ACC construct (may be empty for the
+        recorded safe drops)."""
+        head = con.head
+        occurrence = self.counts.get(head, 0) + 1
+        self.counts[head] = occurrence
+        key = (head, occurrence)
+        start_idx = con.directive.spans[0][0] - 1
+        self.rendered_starts.add(start_idx)
+        indent = re.match(r"\s*", self.lines[start_idx]).group(0)
+        entry = None
+        for idx, cand in enumerate(self.entries):
+            if (cand.get("head"), cand.get("occurrence")) == key \
+                    and idx not in self.used:
+                entry = cand
+                self.used.add(idx)
+                break
+        if entry is not None:
+            if entry.get("acc") != [con.canonical()]:
+                raise SystemExit(
+                    "derived config entry %s#%d ACC signature drifted:\n"
+                    "      config: %s\n      source: %s"
+                    % (head, occurrence, entry.get("acc"),
+                       [con.canonical()]))
+            lines = list(entry.get("omp", []))
+            verdict = "config"
+        else:
+            gen = td.translate(con)
+            if gen is None:
+                # Recorded safe drop (WAIT, nested LOOP SEQ).
+                self.report.append((key, "dropped", 0, start_idx + 1))
+                return []
+            lines = [indent + l for l in wrap_directive(gen.canonical())]
+            verdict = "translated"
+        self.report.append((key, verdict, len(lines), start_idx + 1))
+        return lines
+
+
+def _resolve_block(lines, lo, hi, children, ctx):
+    """Resolved text of lines[lo:hi).
+
+    Guard regions among `children` contribute their kept block resolved
+    recursively (their #else branch, host fallback, is dropped); this
+    level's own ACC constructs translate in place."""
+    child_at = dict((region.open, region) for region in children)
+    out = []
+    i = lo
+    while i < hi:
+        region = child_at.get(i)
+        if region is not None:
+            kept_hi = region.else_idx if region.else_idx is not None \
+                else region.close
+            out.extend(_resolve_block(lines, region.open + 1, kept_hi,
+                                      region.children, ctx))
+            i = region.close + 1
+            continue
+        raw = lines[i]
+        if CPP_NEGATED_OPENACC.match(raw.strip()):
+            raise SystemExit(
+                "derived resolve: negated _OPENACC conditional at line %d "
+                "would compile host text into the device product"
+                % (i + 1))
+        con = ctx.start_at.get(i)
+        if con is None:
+            out.append(raw)
+            i += 1
+            continue
+        out.extend(ctx.render(con))
+        # 1-based last-span line number == next 0-based index.
+        i = con.directive.spans[-1][0]
+    return out
+
+
+def resolve_derived(in_path, out_path):
+    """Backend-resolved OpenMP product of a derived-model source."""
+    with open(in_path) as handle:
+        lines = handle.read().splitlines()
+    directives = td.scan_file(in_path)
+    acc_constructs = []
+    omp_passthrough = 0
+    for d in directives:
+        if d.family != "acc":
+            # Unconditional OpenMP hints in the committed source (e.g.
+            # !$omp simd reduction on host summation loops) pass through
+            # verbatim; they are not site-managed.
+            omp_passthrough += 1
+            continue
+        try:
+            acc_constructs.append(td.parse(d))
+        except ValueError as exc:
+            raise SystemExit("derived resolve: %s" % exc)
+    top_regions = _find_acc_regions(lines)
+    entries = cfg.DERIVED_CONFIG.get(os.path.basename(in_path), [])
+    ctx = _DerivedContext(lines, acc_constructs, entries)
+    try:
+        out = _resolve_block(lines, 0, len(lines), top_regions, ctx)
+    except ValueError as exc:
+        raise SystemExit("derived resolve: %s" % exc)
+
+    # Coverage: every ACC construct is either rendered or sat inside a
+    # dropped #else branch (removed with the host fallback).
+    dropped_spans = [(region.else_idx, region.close)
+                     for region in _iter_regions(top_regions)
+                     if region.else_idx is not None]
+    uncovered = []
+    for start_idx, con in sorted(ctx.start_at.items()):
+        if start_idx in ctx.rendered_starts:
+            continue
+        if not any(else_idx < start_idx < close
+                   for else_idx, close in dropped_spans):
+            uncovered.append(start_idx + 1)
+    if uncovered:
+        raise SystemExit(
+            "derived resolve: ACC construct(s) outside every region and "
+            "every dropped branch, first at line %d" % uncovered[0])
+    unused = [entry for idx, entry in enumerate(entries)
+              if idx not in ctx.used]
+    if unused:
+        for entry in unused:
+            print("   UNUSED derived config entry %s#%s"
+                  % (entry.get("head"), entry.get("occurrence")))
+        raise SystemExit("derived resolve: unused config entries")
+
+    with open(out_path, "w") as handle:
+        handle.write("\n".join(out) + "\n")
+    n_regions = len(list(_iter_regions(top_regions)))
+    n_translated = sum(1 for _, verdict, _, _ in ctx.report
+                       if verdict == "translated")
+    n_dropped = sum(1 for _, verdict, _, _ in ctx.report
+                    if verdict == "dropped")
+    n_config = sum(1 for _, verdict, _, _ in ctx.report
+                   if verdict == "config")
+    print("resolved %s: %d guard regions, %d constructs translated, "
+          "%d dropped, %d from config, %d omp pass-through (%d ACC "
+          "constructs)"
+          % (out_path, n_regions, n_translated, n_dropped, n_config,
+             omp_passthrough, len(acc_constructs)))
+    return out_path
+
+
+def inventory_derived(in_path):
+    """Site inventory for a derived-model source."""
+    with open(in_path) as handle:
+        lines = handle.read().splitlines()
+    directives = td.scan_file(in_path)
+    acc_constructs = []
+    omp_count = 0
+    for d in directives:
+        if d.family != "acc":
+            omp_count += 1
+            continue
+        try:
+            acc_constructs.append(td.parse(d))
+        except ValueError as exc:
+            print("   PARSE FAILURE line %d: %s" % (d.spans[0][0], exc))
+    top_regions = _find_acc_regions(lines)
+    entries = cfg.DERIVED_CONFIG.get(os.path.basename(in_path), [])
+    ctx = _DerivedContext(lines, acc_constructs, entries)
+    failures = 0
+    print("== %s: %d ACC constructs, %d OMP constructs (pass-through), "
+          "%d guard regions (derived model)"
+          % (in_path, len(acc_constructs), omp_count,
+             len(list(_iter_regions(top_regions)))))
+    for region in _iter_regions(top_regions):
+        span = (region.else_idx or region.close) - region.open - 1
+        print("   region lines %5d-%-5d (kept %d lines, %s)"
+              % (region.open + 1, region.close + 1,
+                 span if region.else_idx is None
+                 else region.else_idx - region.open - 1,
+                 "with host #else" if region.else_idx is not None
+                 else "no #else"))
+    for start_idx, con in sorted(ctx.start_at.items()):
+        try:
+            ctx.render(con)
+        except ValueError as exc:
+            failures += 1
+            print("   TRANSLATE FAILURE line %d: %s" % (start_idx + 1, exc))
+        except SystemExit as exc:
+            failures += 1
+            print("   CONFIG FAILURE line %d: %s" % (start_idx + 1, exc))
+    for key, verdict, _, lineno in ctx.report:
+        print("   line %5d  %-12s %s#%s"
+              % (lineno, verdict, key[0], key[1]))
+    dropped_spans = [(region.else_idx, region.close)
+                     for region in _iter_regions(top_regions)
+                     if region.else_idx is not None]
+    for start_idx, con in sorted(ctx.start_at.items()):
+        if start_idx in ctx.rendered_starts:
+            continue
+        if not any(else_idx < start_idx < close
+                   for else_idx, close in dropped_spans):
+            failures += 1
+            print("   UNCOVERED construct at line %d (outside every "
+                  "region and dropped branch)" % (start_idx + 1))
+    if omp_count:
+        print("   %d OMP constructs pass through verbatim (unconditional "
+              "committed hints)" % omp_count)
+    print("INVENTORY %s" % ("FAILED" if failures else "PASSED"))
+    return 1 if failures else 0
+
+
+def _model_of(path):
+    """Backend-variant model of a source (cfg.MODEL, default retired)."""
+    return cfg.MODEL.get(os.path.basename(path), "retired")
 
 
 if __name__ == "__main__":
