@@ -377,17 +377,6 @@ contains
            &                        istartcol, iendcol, config, &
            &                        sw_albedo_direct, sw_albedo_diffuse, &
            &                        lw_albedo)
-#if defined(OMPGPU)
-      ! get_albedos leaves the host copies current in every branch: its
-      ! get_*_omp kernels round-trip through implicit mapping because the
-      ! map(present) wrapper in radiation_single_level is amdflang-only.
-      ! The device copies created by the target enter data above are
-      ! therefore still uninitialized, and the solvers' target data
-      ! regions attach to them instead of recopying from the host.  The
-      ! OpenACC path needs no push: its default(present) kernels write
-      ! the created copies directly.
-      !$OMP TARGET UPDATE TO(sw_albedo_direct, sw_albedo_diffuse, lw_albedo)
-#endif
 
 #ifdef HAVE_NVTX
       !$ACC WAIT(1)
