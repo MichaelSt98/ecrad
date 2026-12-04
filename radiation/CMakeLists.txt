@@ -102,7 +102,10 @@ if( GPU_OFFLOAD STREQUAL "OMP" )
         )
         set( S2S_OMP_DIR "${CMAKE_BINARY_DIR}/s2s/omp" )
         file( MAKE_DIRECTORY "${S2S_OMP_DIR}" )
-        foreach( _unit IN ITEMS radiation_mcica_gpoint_lw radiation_mcica_gpoint_sw )
+        foreach( _unit IN ITEMS radiation_mcica_gpoint_lw radiation_mcica_gpoint_sw
+                                radiation_tripleclouds_lw radiation_tripleclouds_sw
+                                radiation_tc_lw_kernels radiation_tc_sw_kernels
+                                radiation_regions radiation_overlap )
             add_custom_command(
                 OUTPUT "${S2S_OMP_DIR}/${_unit}.F90"
                 COMMAND "${Python3_EXECUTABLE}"
@@ -119,7 +122,10 @@ if( GPU_OFFLOAD STREQUAL "OMP" )
         set_property( GLOBAL PROPERTY ECRAD_S2S_OMP_COMMANDS_DEFINED TRUE )
     endif()
     set( S2S_OMP_PRODUCTS "" )
-    foreach( _unit IN ITEMS radiation_mcica_gpoint_lw radiation_mcica_gpoint_sw )
+    foreach( _unit IN ITEMS radiation_mcica_gpoint_lw radiation_mcica_gpoint_sw
+                            radiation_tripleclouds_lw radiation_tripleclouds_sw
+                            radiation_tc_lw_kernels radiation_tc_sw_kernels
+                            radiation_regions radiation_overlap )
         list( APPEND S2S_OMP_PRODUCTS "${CMAKE_BINARY_DIR}/s2s/omp/${_unit}.F90" )
         list( REMOVE_ITEM radiation_SOURCES "${_unit}.F90" )
     endforeach()

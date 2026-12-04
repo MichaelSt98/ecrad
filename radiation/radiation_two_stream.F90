@@ -53,6 +53,10 @@ module radiation_two_stream
   !$omp declare target(calc_ref_trans_lw_scalar_omp)
   !$omp declare target(calc_no_scattering_transmittance_lw_omp)
   !$omp declare target(calc_no_scattering_transmittance_lw_single_cell_omp)
+  ! The Tripleclouds scattering kernels call the vector base routine from
+  ! within OpenMP target regions; inert in the OpenACC and CPU builds.
+  !$omp declare target(calc_ref_trans_lw)
+  !$omp declare target(calc_ref_trans_lw_cell_acc)
 
   !$acc routine(calc_two_stream_gammas_sw_single_band_omp) seq
   !$acc routine(calc_reflectance_transmittance_sw_single_band_omp) seq
