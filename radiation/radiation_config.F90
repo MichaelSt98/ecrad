@@ -652,7 +652,11 @@ module radiation_config
      procedure :: create_device
      procedure :: update_host
      procedure :: update_device
-     procedure :: delete_device
+      procedure :: delete_device
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+      procedure :: map_omp_optics_tables
+      procedure :: unmap_omp_optics_tables
+#endif
 
   end type config_type
 
@@ -2221,7 +2225,7 @@ contains
   subroutine create_device(this)
 
     class(config_type), intent(inout) :: this
-#if defined(_OPENACC)
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
     integer :: jtype
 #endif
 
@@ -2271,7 +2275,7 @@ contains
     !$ACC ENTER DATA COPYIN(this%i_spec_from_reordered_g_lw) IF(allocated(this%i_spec_from_reordered_g_lw)) ASYNC(1)
     !$ACC ENTER DATA COPYIN(this%i_spec_from_reordered_g_sw) IF(allocated(this%i_spec_from_reordered_g_sw)) ASYNC(1)
 
-#if defined(_OPENACC)
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
     if (this%do_sw .and. this%i_gas_model_sw == IGasModelECCKD) then
       !$ACC ENTER DATA COPYIN(this%gas_optics_sw) ASYNC(1)
       call this%gas_optics_sw%create_device()
@@ -2286,7 +2290,7 @@ contains
     !$ACC ENTER DATA COPYIN(this%cloud_optics) ASYNC(1)
     call this%cloud_optics%create_device()
 
-#if defined(_OPENACC)
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
     if (allocated(this%cloud_optics_sw)) then
       !$acc enter data copyin(this%cloud_optics_sw) async(1)
       do jtype=1,size(this%cloud_optics_sw)
@@ -2431,7 +2435,7 @@ contains
   subroutine delete_device(this)
 
     class(config_type), intent(inout) :: this
-#if defined(_OPENACC)
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
     integer :: jtype
 #endif
 
@@ -2464,7 +2468,7 @@ contains
     !$ACC EXIT DATA DELETE(this%i_spec_from_reordered_g_lw) IF(allocated(this%i_spec_from_reordered_g_lw)) ASYNC(1)
     !$ACC EXIT DATA DELETE(this%i_spec_from_reordered_g_sw) IF(allocated(this%i_spec_from_reordered_g_sw)) ASYNC(1)
 
-#if defined(_OPENACC)
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
     if (this%do_sw .and. this%i_gas_model_sw == IGasModelECCKD) then
       call this%gas_optics_sw%delete_device()
       !$ACC EXIT DATA DELETE(this%gas_optics_sw) ASYNC(1)
@@ -2479,7 +2483,7 @@ contains
     !$ACC EXIT DATA DELETE(this%cloud_optics) ASYNC(1)
     call this%cloud_optics%delete_device()
 
-#if defined(_OPENACC)
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
     if (allocated(this%cloud_optics_sw)) then
       do jtype=1,size(this%cloud_optics_sw)
         call this%cloud_optics_sw(jtype)%delete_device()
@@ -2511,6 +2515,44 @@ contains
     end select
 #endif
   end subroutine delete_device
+
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+  ! A caller can hold the immutable tables across an entire batch or model
+  ! step. Inner configuration mappings acquire/release their own references.
+  subroutine map_omp_optics_tables(this)
+    class(config_type), intent(inout) :: this
+    integer :: jtype
+    if (this%do_sw .and. this%i_gas_model_sw == IGasModelECCKD) call this%gas_optics_sw%create_device()
+    if (this%do_lw .and. this%i_gas_model_lw == IGasModelECCKD) call this%gas_optics_lw%create_device()
+    if (allocated(this%cloud_optics_sw)) then
+      do jtype=1,size(this%cloud_optics_sw)
+        call this%cloud_optics_sw(jtype)%create_device()
+      end do
+    end if
+    if (allocated(this%cloud_optics_lw)) then
+      do jtype=1,size(this%cloud_optics_lw)
+        call this%cloud_optics_lw(jtype)%create_device()
+      end do
+    end if
+  end subroutine map_omp_optics_tables
+
+  subroutine unmap_omp_optics_tables(this)
+    class(config_type), intent(inout) :: this
+    integer :: jtype
+    if (this%do_sw .and. this%i_gas_model_sw == IGasModelECCKD) call this%gas_optics_sw%delete_device()
+    if (this%do_lw .and. this%i_gas_model_lw == IGasModelECCKD) call this%gas_optics_lw%delete_device()
+    if (allocated(this%cloud_optics_sw)) then
+      do jtype=1,size(this%cloud_optics_sw)
+        call this%cloud_optics_sw(jtype)%delete_device()
+      end do
+    end if
+    if (allocated(this%cloud_optics_lw)) then
+      do jtype=1,size(this%cloud_optics_lw)
+        call this%cloud_optics_lw(jtype)%delete_device()
+      end do
+    end if
+  end subroutine unmap_omp_optics_tables
+#endif
 
 
 end module radiation_config

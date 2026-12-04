@@ -21,6 +21,10 @@ module radiation_cloud_optics
 
   public
 
+#ifdef OMPGPU
+  !$omp declare target(delta_eddington_scat_od)
+#endif
+
 contains
 
 ! Provides elemental function "delta_eddington_scat_od"
@@ -365,7 +369,9 @@ contains
       !$acc& present(ssa_lw_cloud,g_lw_cloud) &
       !$acc& private(factor,lwp_in_cloud,iwp_in_cloud,od_lw_liq,scat_od_lw_liq, &
       !$acc& g_lw_liq,od_lw_ice,scat_od_lw_ice,g_lw_ice)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) &
+      !$OMP& PRIVATE(factor,lwp_in_cloud,iwp_in_cloud,od_lw_liq,scat_od_lw_liq, &
+      !$OMP& g_lw_liq,od_lw_ice,scat_od_lw_ice,g_lw_ice)
       do jlev = 1,nlev
          do jcol = istartcol,iendcol
             do jb = 1, nband_lw
@@ -459,7 +465,9 @@ contains
       !$acc parallel loop gang vector collapse(3) default(present) async(1) &
       !$acc& private(factor,lwp_in_cloud,iwp_in_cloud,od_sw_liq,scat_od_sw_liq, &
       !$acc& g_sw_liq,od_sw_ice,scat_od_sw_ice,g_sw_ice)
-      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3)
+      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(3) &
+      !$OMP& PRIVATE(factor,lwp_in_cloud,iwp_in_cloud,od_sw_liq,scat_od_sw_liq, &
+      !$OMP& g_sw_liq,od_sw_ice,scat_od_sw_ice,g_sw_ice)
       do jlev = 1,nlev
          do jcol = istartcol,iendcol
             do jb = 1, nband_sw

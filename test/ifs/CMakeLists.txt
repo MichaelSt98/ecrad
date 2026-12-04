@@ -27,6 +27,62 @@ set_target_properties( ecrad_${PREC}_mix_initialization PROPERTIES
 set( TEST_IFS_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/configCY50R1.nam" )
 set( TEST_ECCKD_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/configCY50R1_ecckd.nam" )
 
+if( HAVE_GPU AND GPU_OFFLOAD STREQUAL "OMP" )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_omp_ecckd_planck
+        SOURCES omp_ecckd_planck.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_omp_ecckd_planck PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/omp-ecckd-planck-module" )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_omp_ecckd_absorption
+        SOURCES omp_ecckd_absorption.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_omp_ecckd_absorption PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/omp-ecckd-absorption-module" )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_omp_tripleclouds_regions
+        SOURCES omp_tripleclouds_regions.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_omp_tripleclouds_regions PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/omp-tripleclouds-regions-module" )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_omp_tripleclouds_lw
+        SOURCES omp_tripleclouds_lw.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_omp_tripleclouds_lw PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/omp-tripleclouds-lw-module" )
+    ecbuild_add_test(
+        TARGET ecrad_${PREC}_omp_tripleclouds_sw
+        SOURCES omp_tripleclouds_sw.F90
+        LIBS ecrad.${PREC} ecrad_base.${PREC}
+    )
+    set_target_properties( ecrad_${PREC}_omp_tripleclouds_sw PROPERTIES
+        Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/omp-tripleclouds-sw-module" )
+    if( ECRAD_Fortran_FLAGS MATCHES "ECRAD_EXPERIMENTAL_OMP_TC_LW_BLOCK|ECRAD_OMPGPU_ECCKD_TC" )
+        ecbuild_add_test(
+            TARGET ecrad_${PREC}_omp_tripleclouds_lw_block
+            SOURCES omp_tripleclouds_lw_block.F90
+            LIBS ecrad.${PREC} ecrad_base.${PREC}
+        )
+        set_target_properties( ecrad_${PREC}_omp_tripleclouds_lw_block PROPERTIES
+            Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/omp-tripleclouds-lw-block-module" )
+    endif()
+    if( ECRAD_Fortran_FLAGS MATCHES "ECRAD_EXPERIMENTAL_OMP_TRIPLECLOUDS_SW|ECRAD_OMPGPU_ECCKD_TC" )
+        ecbuild_add_test(
+            TARGET ecrad_${PREC}_omp_tripleclouds_sw_block
+            SOURCES omp_tripleclouds_sw_block_experimental.F90
+            LIBS ecrad.${PREC} ecrad_base.${PREC}
+        )
+        set_target_properties( ecrad_${PREC}_omp_tripleclouds_sw_block PROPERTIES
+            Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/omp-tripleclouds-sw-block-module" )
+    endif()
+endif()
+
 # Positive device regression from PR #122 (4c120ce). The correction itself
 # is already present through the original OMP-baseline commit 57a7d34.
 if( HAVE_GPU AND HAVE_ACC )
@@ -242,7 +298,7 @@ function( add_ecrad_ifs_test )
             COMMAND
                 change_namelist.sh ${CONFIG_NAM} ${CONFIG_NET_NAM}
                     do_save_net_fluxes=true do_write_double_precision=true
-            DEPENDS config_${_PAR_NAME}_${PREC} ${PROJECT_SOURCE_DIR}/test/common/change_namelist.sh
+            DEPENDS config_${_PAR_NAME}_${PREC} ${CONFIG_NAM} ${PROJECT_SOURCE_DIR}/test/common/change_namelist.sh
         )
         add_custom_target( config_${_PAR_NAME}_${PREC}_net DEPENDS ${CONFIG_NET_NAM} )
 
@@ -513,6 +569,26 @@ add_ecrad_ifs_test(
     SP_LW_THRESHOLD 2.5e-4
     ENABLED ON
 )
+
+if( HAVE_GPU AND GPU_OFFLOAD STREQUAL "OMP" AND ECRAD_Fortran_FLAGS MATCHES "ECRAD_OMPGPU_ECCKD_TC" )
+    set( tc_minimal_options "do_clear=false" "do_sw_direct=false"
+         "do_save_spectral_flux=false" "do_lw_derivatives=false" )
+    set( tc_mixed_sw_options "sw_gas_model_name=\\\"RRTMG-IFS\\\"" )
+    set( tc_mixed_lw_options "lw_gas_model_name=\\\"RRTMG-IFS\\\"" )
+    set( tc_lw_fallback_options "do_lw_aerosol_scattering=true" )
+    foreach( mode IN ITEMS minimal mixed_sw mixed_lw lw_fallback )
+        add_ecrad_ifs_test(
+            NAME ecckd_tc_${mode}
+            CONFIG_FILE "${TEST_ECCKD_CONFIG}"
+            NAMELIST_OPTIONS ${tc_${mode}_options}
+            DP_SW_THRESHOLD 1e-10
+            DP_LW_THRESHOLD 1e-10
+            SP_SW_THRESHOLD 0.002
+            SP_LW_THRESHOLD 2.5e-4
+            ENABLED ON
+        )
+    endforeach()
+endif()
 
 # ecCKD gas optics with SPARTACUS solver (not currently correct)
 add_ecrad_ifs_test(

@@ -105,6 +105,7 @@ contains
   pure function calc_tripleclouds_beta_overlap_matrix(op,frac_upper,frac_lower,frac_threshold) result(overlap_matrix)
     use parkind1, only : jprb
     !$acc routine seq
+    !$omp declare target
     integer, parameter :: NReg=3
     real(jprb), intent(in) :: op(NReg),frac_upper(NReg),frac_lower(NReg),frac_threshold
     real(jprb) :: overlap_matrix(NReg,NReg),op_x_frac_min(NReg),denominator,factor
@@ -123,6 +124,7 @@ contains
 
     use parkind1, only : jprb
     !$acc routine seq
+    !$omp declare target
 
     integer, intent(in) :: nreg ! Number of regions
 
@@ -464,6 +466,11 @@ contains
     integer :: jcol,jlev,ju,jl
 
     !$acc parallel loop collapse(2) default(present) async(1) private(upper,lower,op,matrix,ju,jl)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do collapse(2) &
+    !$omp& map(present, alloc:region_fracs,overlap_param,u_matrix,v_matrix) &
+    !$omp& private(upper,lower,op,matrix,ju,jl)
+#endif
     do jcol=istartcol,iendcol
       do jlev=1,nlev+1
         if (jlev == 1) then
@@ -508,7 +515,14 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
     !$acc parallel loop default(present) async(1) private(clear_fraction)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do map(present, alloc:v_matrix,cloud_cover) &
+    !$omp& private(clear_fraction,jlev)
+#endif
     do jcol=istartcol,iendcol
       clear_fraction = 1.0_jprb
       do jlev=1,nlev+1
@@ -517,6 +531,9 @@ contains
       cloud_cover(jcol) = 1.0_jprb-clear_fraction
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
   end subroutine calc_tripleclouds_overlap_acc
 
 end module radiation_overlap

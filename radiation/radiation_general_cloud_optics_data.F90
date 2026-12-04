@@ -58,6 +58,9 @@ module radiation_general_cloud_optics_data
      procedure :: setup => setup_general_cloud_optics
      procedure :: add_optical_properties
      procedure :: add_optical_properties_acc
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+     procedure :: add_optical_properties_omp
+#endif
      procedure :: save => save_general_cloud_optics_data
      procedure :: create_device => create_device_general_cloud_optics
      procedure :: delete_device => delete_device_general_cloud_optics
@@ -65,6 +68,82 @@ module radiation_general_cloud_optics_data
   end type general_cloud_optics_type
 
 contains
+
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+  subroutine add_optical_properties_omp(this,ng,ncol,nlev,first,last,jtype,ntype, &
+       & fraction,mixing,radius,pressure,homogeneous,threshold,delta_scale,do_scatter,od,scat_od,scat_g)
+    use radiation_constants, only : AccelDueToGravity
+    class(general_cloud_optics_type), intent(in) :: this
+    integer, intent(in) :: ng,ncol,nlev,first,last,jtype,ntype
+    logical, intent(in) :: homogeneous,delta_scale,do_scatter
+    real(jprb), intent(in) :: threshold,fraction(ncol,nlev),pressure(ncol,nlev+1)
+    real(jprb), intent(in) :: mixing(ncol,nlev,ntype),radius(ncol,nlev,ntype)
+    real(jprb), intent(inout) :: od(ng,nlev,first:last)
+    ! Absorption-only callers pass mapped one-element placeholders, which
+    ! are not accessed by the kernel. Do not map absent optional arrays.
+    real(jprb), intent(inout) :: scat_od(:,:,first:),scat_g(:,:,first:)
+    integer :: jc,jl,jg,ir,nr
+    real(jprb) :: r0,dr,weight,rindex,path,frac,layer_od,layer_scat,ext,sca,asym
+    nr=this%n_effective_radius
+    r0=this%effective_radius_0
+    dr=this%d_effective_radius
+    associate(ext_table=>this%mass_ext,ssa_table=>this%ssa,g_table=>this%asymmetry)
+      !$omp target teams distribute parallel do collapse(3) &
+      !$omp& map(present, alloc:fraction,pressure,mixing,radius,od,ext_table,ssa_table,g_table) &
+      !$omp& map(present, alloc:scat_od,scat_g) &
+      !$omp& private(ir,weight,rindex,path,frac,layer_od,layer_scat,ext,sca,asym)
+      do jc=first,last
+        do jl=1,nlev
+          do jg=1,ng
+            frac=fraction(jc,jl)
+            ext=0.0_jprb
+            sca=0.0_jprb
+            asym=0.0_jprb
+            if (jtype /= 1) then
+              ext=od(jg,jl,jc)
+              if (do_scatter) then
+                sca=scat_od(jg,jl,jc)
+                asym=scat_g(jg,jl,jc)
+              end if
+            end if
+            path=mixing(jc,jl,jtype)*(pressure(jc,jl+1)-pressure(jc,jl))
+            if (homogeneous) then
+              path=path*(1.0_jprb/AccelDueToGravity)
+            else
+              path=path*(1.0_jprb/(AccelDueToGravity*max(threshold,frac)))
+            end if
+            if ((do_scatter .and. frac > 0.0_jprb) .or. (.not. do_scatter .and. path > 0.0_jprb)) then
+              rindex=max(1.0_jprb,min(1.0_jprb+(radius(jc,jl,jtype)-r0)/dr,nr-0.0001_jprb))
+              ir=int(rindex)
+              weight=rindex-ir
+              layer_od=path*((1.0_jprb-weight)*ext_table(jg,ir)+weight*ext_table(jg,ir+1))
+              layer_scat=(1.0_jprb-weight)*ssa_table(jg,ir)+weight*ssa_table(jg,ir+1)
+              if (do_scatter) then
+                ext=ext+layer_od
+                layer_scat=layer_od*layer_scat
+                sca=sca+layer_scat
+                asym=asym+layer_scat*((1.0_jprb-weight)*g_table(jg,ir)+weight*g_table(jg,ir+1))
+              else
+                ext=ext+layer_od*(1.0_jprb-layer_scat)
+              end if
+            end if
+            if (do_scatter) then
+              if (jtype == ntype .and. frac > 0.0_jprb) then
+                if (delta_scale) call delta_eddington_extensive(ext,sca,asym)
+                asym=asym/max(sca,1.0e-15_jprb)
+                sca=sca/max(ext,1.0e-15_jprb)
+              end if
+              scat_od(jg,jl,jc)=sca
+              scat_g(jg,jl,jc)=asym
+            end if
+            od(jg,jl,jc)=ext
+          end do
+        end do
+      end do
+      !$omp end target teams distribute parallel do
+    end associate
+  end subroutine add_optical_properties_omp
+#endif
 
   ! The enclosing array of general_cloud_optics_type must already be present.
   ! These lookup tables are immutable after setup.
@@ -77,6 +156,8 @@ contains
       !$acc enter data copyin(this%ssa) if(allocated(this%ssa)) async(1)
       !$acc enter data copyin(this%asymmetry) if(allocated(this%asymmetry)) async(1)
     end select
+#elif defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    call map_omp_cloud_tables(size(this%mass_ext),this%mass_ext,this%ssa,this%asymmetry,.true.)
 #endif
   end subroutine create_device_general_cloud_optics
 
@@ -89,8 +170,23 @@ contains
       !$acc exit data delete(this%ssa) if(allocated(this%ssa)) async(1)
       !$acc exit data delete(this%asymmetry) if(allocated(this%asymmetry)) async(1)
     end select
+#elif defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    call map_omp_cloud_tables(size(this%mass_ext),this%mass_ext,this%ssa,this%asymmetry,.false.)
 #endif
   end subroutine delete_device_general_cloud_optics
+
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+  subroutine map_omp_cloud_tables(n,mass_ext,ssa,asymmetry,create)
+    integer, intent(in) :: n
+    real(jprb), intent(in) :: mass_ext(n),ssa(n),asymmetry(n)
+    logical, intent(in) :: create
+    if (create) then
+      !$omp target enter data map(to:mass_ext,ssa,asymmetry)
+    else
+      !$omp target exit data map(release:mass_ext,ssa,asymmetry)
+    end if
+  end subroutine map_omp_cloud_tables
+#endif
 
   ! Provides elemental function "delta_eddington"
 #include "radiation_delta_eddington.h"

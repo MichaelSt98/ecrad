@@ -46,6 +46,7 @@ end subroutine delta_eddington
 elemental subroutine delta_eddington_extensive(od, scat_od, scat_od_g)
 
   !$ACC ROUTINE SEQ
+  !$OMP DECLARE TARGET
 
   use parkind1, only : jprb
 

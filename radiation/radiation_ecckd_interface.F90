@@ -179,7 +179,7 @@ contains
   subroutine gas_optics(ncol,nlev,istartcol,iendcol, &
        &  config, single_level, thermodynamics, gas, & 
        &  od_lw, od_sw, ssa_sw, lw_albedo, planck_hl, lw_emission, &
-       &  incoming_sw, do_resident_optics, do_resident_planck)
+       &  incoming_sw, do_resident_optics, do_resident_planck, do_omp_absorption)
 
     use parkind1, only : jprb
     use yomhook,  only : lhook, dr_hook, jphook
@@ -231,6 +231,10 @@ contains
     ! Independent OpenACC opt-in for mapped Planck outputs and inputs
     ! (thermodynamics, skin temperature and lw_albedo). Host copies stay stale.
     logical, optional, intent(in) :: do_resident_planck
+    ! Experimental OpenMP absorption only. Inputs and coefficient tables must
+    ! be current on the host. Existing device mappings are refreshed here.
+    ! Results retain the host-staged convention, including SW combination.
+    logical, optional, intent(in) :: do_omp_absorption
 
     ! Temperature at full levels (K)
     real(jprb) :: temperature_fl(istartcol:iendcol,nlev)
@@ -241,8 +245,17 @@ contains
     integer :: first_batch, batch_columns, batch_col, point_offset, batch_points, n_planck_batch
     logical :: use_resident_optics, use_resident_planck
 #endif
+#ifdef OMPGPU
+    ! Bounded host-staged batches for the initial OpenMP Planck port.
+    real(jprb), allocatable :: omp_planck_temperature(:), omp_planck_batch(:,:)
+    integer :: omp_first, omp_columns, omp_col, omp_offset, omp_points
+    logical :: use_omp_absorption
+#endif
 
     real(jprb) :: concentration_scaling(NMaxGases)
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    real(jprb) :: unused_rayleigh(1,1,1)
+#endif
     
     logical :: is_volume_mixing_ratio
     
@@ -251,11 +264,51 @@ contains
     real(jphook) :: hook_handle
 
     if (lhook) call dr_hook('radiation_ecckd_interface:gas_optics',0,hook_handle)
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC) && !defined(_OPENACC)
+    if (present(do_resident_optics)) then
+      if (do_resident_optics) then
+        call gas%get_scaling(IVolumeMixingRatio,concentration_scaling)
+        associate(pressure=>thermodynamics%pressure_hl, temperature=>thermodynamics%temperature_hl)
+          !$omp target data map(alloc:temperature_fl,unused_rayleigh)
+          !$omp target teams distribute parallel do collapse(2) map(present, alloc:pressure,temperature,temperature_fl)
+          do jlev=1,nlev
+            do jcol=istartcol,iendcol
+              temperature_fl(jcol,jlev) = &
+                   & (temperature(jcol,jlev)*pressure(jcol,jlev)+temperature(jcol,jlev+1)*pressure(jcol,jlev+1)) &
+                   & /(pressure(jcol,jlev)+pressure(jcol,jlev+1))
+            end do
+          end do
+          !$omp end target teams distribute parallel do
+          if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) then
+            call config%gas_optics_sw%calc_optical_depth_resident_omp(ncol,nlev,istartcol,iendcol,NMaxGases, &
+                 & pressure,temperature_fl,gas%mixing_ratio,concentration_scaling,od_sw,.true.,ssa_sw)
+            if (present(incoming_sw)) call config%gas_optics_sw%calc_solar_resident_omp(iendcol-istartcol+1, &
+                 & single_level%solar_irradiance,single_level%spectral_solar_cycle_multiplier,incoming_sw)
+          end if
+          if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) then
+            call config%gas_optics_lw%calc_optical_depth_resident_omp(ncol,nlev,istartcol,iendcol,NMaxGases, &
+                 & pressure,temperature_fl,gas%mixing_ratio,concentration_scaling,od_lw,.false.,unused_rayleigh)
+            if (present(planck_hl) .and. present(lw_emission) .and. present(lw_albedo)) then
+              call config%gas_optics_lw%calc_planck_resident_omp(ncol,nlev,istartcol,iendcol, &
+                   & temperature,single_level%skin_temperature,lw_albedo,planck_hl,lw_emission)
+            end if
+          end if
+          !$omp end target data
+        end associate
+        if (lhook) call dr_hook('radiation_ecckd_interface:gas_optics',1,hook_handle)
+        return
+      end if
+    end if
+#endif
 #ifdef _OPENACC
     use_resident_optics=.false.
     if (present(do_resident_optics)) use_resident_optics=do_resident_optics
     use_resident_planck=.false.
     if (present(do_resident_planck)) use_resident_planck=do_resident_planck
+#endif
+#if defined(OMPGPU) && !defined(_OPENACC)
+    use_omp_absorption=.false.
+    if (present(do_omp_absorption)) use_omp_absorption=do_omp_absorption
 #endif
     ECRAD_PROFILE_START("ecckd/temperature_scaling")
 
@@ -318,6 +371,19 @@ contains
       ECRAD_PROFILE_END
     end if
 #endif
+
+#if defined(OMPGPU) && !defined(_OPENACC)
+    if (use_omp_absorption) then
+      ! TARGET UPDATE is a no-op for unmapped objects. For existing mappings,
+      ! force the host-staged inputs and immutable setup tables to agree with
+      ! the host rather than silently reusing possibly stale device copies.
+      !$omp target update to(thermodynamics%pressure_hl,gas%mixing_ratio,temperature_fl)
+      if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) &
+           & call refresh_omp_tables(config%gas_optics_sw)
+      if (config%do_lw .and. config%i_gas_model_lw == IGasModelECCKD) &
+           & call refresh_omp_tables(config%gas_optics_lw)
+    end if
+#endif
     
     if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) then
       ECRAD_PROFILE_START("ecckd/sw_absorption")
@@ -328,6 +394,16 @@ contains
              &  NMaxGases, thermodynamics%pressure_hl, &
              &  temperature_fl, gas%mixing_ratio, &
              &  od_sw, rayleigh_od_fl=ssa_sw)
+#elif defined(OMPGPU)
+        if (use_omp_absorption) then
+          call config%gas_optics_sw%calc_optical_depth_omp(ncol,nlev,istartcol,iendcol, &
+               & NMaxGases, thermodynamics%pressure_hl, temperature_fl, gas%mixing_ratio, &
+               & od_sw, rayleigh_od_fl=ssa_sw)
+        else
+          call config%gas_optics_sw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
+               & NMaxGases, thermodynamics%pressure_hl, temperature_fl, gas%mixing_ratio, &
+               & od_sw, rayleigh_od_fl=ssa_sw)
+        end if
 #else
         call config%gas_optics_sw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
@@ -340,6 +416,16 @@ contains
              &  NMaxGases, thermodynamics%pressure_hl, &
              &  temperature_fl, gas%mixing_ratio, &
              &  od_sw, rayleigh_od_fl=ssa_sw, concentration_scaling=concentration_scaling)
+#elif defined(OMPGPU)
+        if (use_omp_absorption) then
+          call config%gas_optics_sw%calc_optical_depth_omp(ncol,nlev,istartcol,iendcol, &
+               & NMaxGases, thermodynamics%pressure_hl, temperature_fl, gas%mixing_ratio, &
+               & od_sw, rayleigh_od_fl=ssa_sw, concentration_scaling=concentration_scaling)
+        else
+          call config%gas_optics_sw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
+               & NMaxGases, thermodynamics%pressure_hl, temperature_fl, gas%mixing_ratio, &
+               & od_sw, rayleigh_od_fl=ssa_sw, concentration_scaling=concentration_scaling)
+        end if
 #else
         call config%gas_optics_sw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
@@ -347,6 +433,14 @@ contains
              &  od_sw, rayleigh_od_fl=ssa_sw, concentration_scaling=concentration_scaling)
 #endif
       end if
+#if defined(OMPGPU) && !defined(_OPENACC)
+      ! Existing mappings suppress the callee's implicit copy-back. Download
+      ! absorption and Rayleigh before the host combines them; when unmapped,
+      ! the callee's map(from:) has already returned them to the host.
+      if (use_omp_absorption) then
+        !$omp target update from(od_sw,ssa_sw)
+      end if
+#endif
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("ecckd/sw_combine")
       ! At this point od_sw = absorption optical depth and ssa_sw =
@@ -409,6 +503,14 @@ contains
         call config%gas_optics_lw%calc_optical_depth_acc(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
              &  temperature_fl, gas%mixing_ratio, od_lw)
+#elif defined(OMPGPU)
+        if (use_omp_absorption) then
+          call config%gas_optics_lw%calc_optical_depth_omp(ncol,nlev,istartcol,iendcol, &
+               & NMaxGases, thermodynamics%pressure_hl, temperature_fl, gas%mixing_ratio, od_lw)
+        else
+          call config%gas_optics_lw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
+               & NMaxGases, thermodynamics%pressure_hl, temperature_fl, gas%mixing_ratio, od_lw)
+        end if
 #else
         call config%gas_optics_lw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
@@ -421,6 +523,16 @@ contains
              &  NMaxGases, thermodynamics%pressure_hl, &
              &  temperature_fl, gas%mixing_ratio, &
              &  od_lw, concentration_scaling=concentration_scaling)
+#elif defined(OMPGPU)
+        if (use_omp_absorption) then
+          call config%gas_optics_lw%calc_optical_depth_omp(ncol,nlev,istartcol,iendcol, &
+               & NMaxGases, thermodynamics%pressure_hl, temperature_fl, gas%mixing_ratio, &
+               & od_lw, concentration_scaling=concentration_scaling)
+        else
+          call config%gas_optics_lw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
+               & NMaxGases, thermodynamics%pressure_hl, temperature_fl, gas%mixing_ratio, &
+               & od_lw, concentration_scaling=concentration_scaling)
+        end if
 #else
         call config%gas_optics_lw%calc_optical_depth(ncol,nlev,istartcol,iendcol, &
              &  NMaxGases, thermodynamics%pressure_hl, &
@@ -428,6 +540,11 @@ contains
              &  od_lw, concentration_scaling=concentration_scaling)
 #endif
       end if
+#if defined(OMPGPU) && !defined(_OPENACC)
+      if (use_omp_absorption) then
+        !$omp target update from(od_lw)
+      end if
+#endif
       ECRAD_PROFILE_END
       ECRAD_PROFILE_START("ecckd/lw_download")
 #if defined(_OPENACC)
@@ -541,6 +658,28 @@ contains
         !$acc end data
       end do
       deallocate(planck_temperature,planck_batch,planck_emissivity)
+#elif defined(OMPGPU)
+      allocate(omp_planck_temperature((nlev+2)*min(1024,iendcol-istartcol+1)), &
+           & omp_planck_batch(config%n_g_lw,(nlev+2)*min(1024,iendcol-istartcol+1)))
+      do omp_first=istartcol,iendcol,1024
+        omp_columns = min(1024,iendcol-omp_first+1)
+        omp_points = (nlev+2)*omp_columns
+        do omp_col=1,omp_columns
+          jcol = omp_first+omp_col-1
+          omp_offset = (omp_col-1)*(nlev+2)
+          omp_planck_temperature(omp_offset+1:omp_offset+nlev+1) = thermodynamics%temperature_hl(jcol,:)
+          omp_planck_temperature(omp_offset+nlev+2) = single_level%skin_temperature(jcol)
+        enddo
+        call config%gas_optics_lw%calc_planck_function_omp(omp_points, &
+             & omp_planck_temperature(1:omp_points),omp_planck_batch(:,1:omp_points))
+        do omp_col=1,omp_columns
+          jcol = omp_first+omp_col-1
+          omp_offset = (omp_col-1)*(nlev+2)
+          planck_hl(:,:,jcol) = omp_planck_batch(:,omp_offset+1:omp_offset+nlev+1)
+          lw_emission(:,jcol) = omp_planck_batch(:,omp_offset+nlev+2)*(1.0_jprb-lw_albedo(:,jcol))
+        enddo
+      enddo
+      deallocate(omp_planck_temperature,omp_planck_batch)
 #else
       do jcol = istartcol,iendcol
         call config%gas_optics_lw%calc_planck_function(nlev+1, &
@@ -559,7 +698,35 @@ contains
     !$ACC END DATA
 
     if (lhook) call dr_hook('radiation_ecckd_interface:gas_optics',1,hook_handle)
-    
+
+#if defined(OMPGPU) && !defined(_OPENACC)
+  contains
+    subroutine refresh_omp_tables(model)
+      use radiation_ecckd, only : ckd_model_type
+      type(ckd_model_type), intent(in) :: model
+      integer :: jgas
+      associate(table => model%temperature1)
+        !$omp target update to(table)
+      end associate
+      if (allocated(model%rayleigh_molar_scat)) then
+        associate(table => model%rayleigh_molar_scat)
+          !$omp target update to(table)
+        end associate
+      end if
+      do jgas=1,model%ngas
+        if (allocated(model%single_gas(jgas)%molar_abs)) then
+          associate(table => model%single_gas(jgas)%molar_abs)
+            !$omp target update to(table)
+          end associate
+        end if
+        if (allocated(model%single_gas(jgas)%molar_abs_conc)) then
+          associate(table => model%single_gas(jgas)%molar_abs_conc)
+            !$omp target update to(table)
+          end associate
+        end if
+      end do
+    end subroutine refresh_omp_tables
+#endif
   end subroutine gas_optics
 
   ! !---------------------------------------------------------------------

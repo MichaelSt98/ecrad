@@ -51,6 +51,8 @@ $(LIBRAD): $(OBJECTS)
 
 radiation_tripleclouds_sw.o: radiation_tripleclouds_sw_block.h
 radiation_tripleclouds_lw.o: radiation_tripleclouds_lw_block.h
+radiation_tripleclouds_sw.o radiation_tripleclouds_lw.o: radiation_tripleclouds_omp_pack.h
+radiation_tripleclouds_sw.o radiation_tripleclouds_lw.o: radiation_tripleclouds_omp_diagnostics.h
 radiation_tripleclouds_lw.o radiation_tripleclouds_sw.o radiation_interface.o radiation_ecckd_interface.o: radiation_component_ranges.h
 
 # Name of the inline library (a directory):

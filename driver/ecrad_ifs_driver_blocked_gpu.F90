@@ -73,6 +73,9 @@ program ecrad_ifs_driver
 #if defined(ECRAD_BENCHMARK) && defined(_OPENACC)
   use openacc, only : acc_on_device,acc_device_host,acc_get_device_num,acc_get_device_type
 #endif
+#if defined(ECRAD_BENCHMARK) && defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#endif
 #ifdef HAVE_NVTX
   use nvtx
 #endif
@@ -163,7 +166,7 @@ program ecrad_ifs_driver
   real(jprb), allocatable :: full_fields(:,:)
   integer(jpim), allocatable :: full_seed(:)
   logical :: do_batch, do_acc_resident
-#ifdef _OPENACC
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
   character(len=32) :: resident_argument
 #endif
 
@@ -426,7 +429,7 @@ program ecrad_ifs_driver
 
   nexecution = driver_config%execution_blocksize(ncol, do_batch)
   do_acc_resident = .false.
-#ifdef _OPENACC
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
   call get_environment_variable('ECRAD_ACC_RESIDENT_FIELDS', resident_argument, status=istatus)
   if (istatus == -1) call radiation_abort('ECRAD_ACC_RESIDENT_FIELDS must be 0 or 1')
   if (istatus == 0) then
@@ -458,7 +461,13 @@ program ecrad_ifs_driver
   ! Optional caller-owned model residency, matching the ACC tiled fork.
   ! Only model storage scales with ncol; radiation scratch stays tile-bounded.
   !$acc enter data create(zrgp) if(do_acc_resident)
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+  if (do_batch) call yradiation%rad_config%map_omp_optics_tables()
+  !$omp target enter data map(alloc:zrgp) if(do_acc_resident)
+  if (do_acc_resident) write(nulout,'(a)') 'OMP_SOURCE_RESIDENT enabled'
+#else
   if (do_acc_resident) write(nulout,'(a)') 'ACC_SOURCE_RESIDENT enabled'
+#endif
 
   ! Option of repeating calculation multiple time for more accurate
   ! profiling
@@ -469,6 +478,15 @@ program ecrad_ifs_driver
   !$acc end serial
   if (benchmark_execution /= 0) error stop 'GPU benchmark requires device execution'
   write(nulout,'(a,i0)') 'PERF_GPU_DEVICE ',acc_get_device_num(acc_get_device_type())
+#endif
+#if defined(ECRAD_BENCHMARK) && defined(OMPGPU)
+  !$omp target map(from:benchmark_execution)
+  benchmark_execution=0
+  if (omp_is_initial_device()) benchmark_execution=1
+  !$omp end target
+  if (benchmark_execution /= 0) error stop 'GPU benchmark requires device execution'
+  ! The runner exposes one ROCm device per rank.
+  write(nulout,'(a,i0)') 'PERF_GPU_DEVICE ',0
 #endif
   do jrepeat = 1,driver_config%nrepeat
      total_dt = 0.0_jprd
@@ -527,6 +545,11 @@ program ecrad_ifs_driver
         ! Refresh inputs inside every timed iteration, including repeats.
         !$acc update device(zrgp(:,1:ifs_config%iinend,:), &
         !$acc& zrgp(:,ifs_config%ioutend+1:ifs_config%ifldstot,:)) async(1)
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+        ! Use contiguous transfers rather than a pitched update per model
+        ! block on AFAR; the gather ignores output slots.
+        !$omp target update to(zrgp)
+#endif
 #ifdef HAVE_NVTX
         call nvtxEndRange
 #endif
@@ -572,6 +595,12 @@ program ecrad_ifs_driver
         call scatter_execution_tile(nproma, ifs_config%ifldstot, nblocks, &
              & nexecution, nactive, full_fields, zrgp(:,:,ibfirst:iblast), do_acc_resident)
 #else
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+        if (do_acc_resident) then
+          call scatter_execution_tile(nproma, ifs_config%ifldstot, nblocks, &
+               & nexecution, nactive, full_fields, zrgp(:,:,ibfirst:iblast), do_acc_resident)
+        else
+#endif
         ! Retain contiguous downloads on other backends: pitched multi-block
         ! updates are not supported consistently by their runtimes.
         !$acc update host(full_fields(:,ifs_config%ioutbeg:ifs_config%ioutend)) async(1)
@@ -586,6 +615,9 @@ program ecrad_ifs_driver
             enddo
           enddo
         enddo
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+        end if
+#endif
 #endif
       enddo
 #if defined(_OPENACC) && defined(__NVCOMPILER)
@@ -601,6 +633,11 @@ program ecrad_ifs_driver
         call nvtxEndRange
 #endif
       endif
+#endif
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+      if (do_acc_resident) then
+        !$omp target update from(zrgp)
+      end if
 #endif
       call system_clock(count=t(2))
       total_dt = (t(2)-t(1))/dble(count_rate)
@@ -801,6 +838,10 @@ program ecrad_ifs_driver
 !$acc wait
 #endif
   !$acc exit data delete(zrgp) if(do_acc_resident)
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+  !$omp target exit data map(delete:zrgp) if(do_acc_resident)
+  if (do_batch) call yradiation%rad_config%unmap_omp_optics_tables()
+#endif
 
   ! --------------------------------------------------------
   ! Section 4c: Copy fluxes from blocked memory data
@@ -912,7 +953,7 @@ contains
     if (lhook) call dr_hook('ECRAD_IFS_DRIVER%GATHER_EXECUTION_TILE',1,zhook_handle)
   end subroutine gather_execution_tile
 
-#if defined(_OPENACC) && defined(__NVCOMPILER)
+#if (defined(_OPENACC) && defined(__NVCOMPILER)) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
   ! Bounded output staging is acquired after radiation scratch is released.
   ! Resident model outputs instead remain on device until the step ends.
   ! Pitched updates avoid a host transpose of every output field.
@@ -933,6 +974,7 @@ contains
     ioutend = ifs_config%ioutend
     !$acc data create(pblocks) present(pfields)
     !$acc parallel loop gang vector collapse(3) present(pblocks,pfields) private(jc) async(1)
+    !$omp target teams distribute parallel do collapse(3) map(present, alloc:pblocks,pfields) private(jc)
     do jb = 1, kblocks
       do jf = ioutbeg, ioutend
         do jl = 1, kproma
@@ -945,6 +987,7 @@ contains
         enddo
       enddo
     enddo
+    !$omp end target teams distribute parallel do
     if (.not. ld_source_resident) then
       !$acc update host(pblocks(:,ioutbeg:ioutend,:)) async(1)
     endif

@@ -170,6 +170,9 @@ contains
     ! preparation, scaling and outputs.
     logical, optional, intent(in) :: do_device_outputs
     logical :: use_device_outputs
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    real(jprb) :: unused_scatter(1,1,1),unused_asymmetry(1,1,1)
+#endif
 
     ! In-cloud water path of one cloud type (kg m-2)
     real(jprb), dimension(istartcol:iendcol,nlev) :: water_path
@@ -179,6 +182,40 @@ contains
     real(jphook) :: hook_handle
 
     if (lhook) call dr_hook('radiation_general_cloud_optics:general_cloud_optics',0,hook_handle)
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC) && !defined(_OPENACC)
+    if (present(do_device_outputs)) then
+      if (do_device_outputs) then
+        !$omp target data map(alloc:unused_scatter,unused_asymmetry)
+        do jtype=1,config%n_cloud_types
+          if (config%do_lw) then
+            if (config%do_lw_cloud_scattering) then
+              call config%cloud_optics_lw(jtype)%add_optical_properties_omp(config%n_bands_lw, &
+                   & size(cloud%fraction,1),nlev,istartcol,iendcol,jtype,config%n_cloud_types, &
+                   & cloud%fraction,cloud%mixing_ratio,cloud%effective_radius,thermodynamics%pressure_hl, &
+                   & config%is_homogeneous,config%cloud_fraction_threshold,.true.,.true., &
+                   & od_lw_cloud,ssa_lw_cloud,g_lw_cloud)
+            else
+              call config%cloud_optics_lw(jtype)%add_optical_properties_omp(config%n_bands_lw, &
+                   & size(cloud%fraction,1),nlev,istartcol,iendcol,jtype,config%n_cloud_types, &
+                   & cloud%fraction,cloud%mixing_ratio,cloud%effective_radius,thermodynamics%pressure_hl, &
+                   & config%is_homogeneous,config%cloud_fraction_threshold,.false.,.false., &
+                   & od_lw_cloud,unused_scatter,unused_asymmetry)
+            end if
+          end if
+          if (config%do_sw) then
+            call config%cloud_optics_sw(jtype)%add_optical_properties_omp(config%n_bands_sw, &
+                 & size(cloud%fraction,1),nlev,istartcol,iendcol,jtype,config%n_cloud_types, &
+                 & cloud%fraction,cloud%mixing_ratio,cloud%effective_radius,thermodynamics%pressure_hl, &
+                 & config%is_homogeneous,config%cloud_fraction_threshold,.not. config%do_sw_delta_scaling_with_gases,.true., &
+                 & od_sw_cloud,ssa_sw_cloud,g_sw_cloud)
+          end if
+        end do
+        !$omp end target data
+        if (lhook) call dr_hook('radiation_general_cloud_optics:general_cloud_optics',1,hook_handle)
+        return
+      end if
+    end if
+#endif
     use_device_outputs=.false.
 #ifdef _OPENACC
     if (present(do_device_outputs)) use_device_outputs=do_device_outputs

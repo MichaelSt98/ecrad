@@ -332,6 +332,9 @@ contains
     character(*), parameter :: rad_prop_base_file_name = "radiative_properties"
 
     integer :: jcol, jlev, jband
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    logical :: omp_tc_lw_device
+#endif
 
     real(jphook) :: hook_handle
 
@@ -408,7 +411,7 @@ contains
         end if
         if (config%i_gas_model_sw == IGasModelECCKD &
              &   .or. config%i_gas_model_lw == IGasModelECCKD) then
-#if defined(OMPGPU)
+#if defined(OMPGPU) && !defined(ECRAD_OMPGPU_ECCKD_TC)
           ! OpenMP-target retains host ecCKD preparation. OpenACC preparation
           ! and all optical/Planck outputs are resident in device queue 1.
           !$ACC WAIT(1)
@@ -421,12 +424,16 @@ contains
                &  single_level, thermodynamics, gas, &
                &  od_lw, od_sw, ssa_sw, lw_albedo=lw_albedo, &
                &  planck_hl=planck_hl, lw_emission=lw_emission, &
-#ifdef _OPENACC
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
                &  incoming_sw=incoming_sw, do_resident_optics=.true., do_resident_planck=.true.)
+#elif defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_ABSORPTION)
+               ! Experimental opt-in, not a resident end-to-end gas path:
+               ! absorption is copied back for the host SW combination.
+               &  incoming_sw=incoming_sw, do_omp_absorption=.true.)
 #else
                &  incoming_sw=incoming_sw)
 #endif
-#if defined(_OPENACC) || defined(OMPGPU)
+#if defined(OMPGPU) && !defined(ECRAD_OMPGPU_ECCKD_TC)
           ! A mixed RRTMG/ecCKD configuration must not overwrite the other
           ! gas model's device results with uninitialized host arrays.
           if (config%do_sw .and. config%i_gas_model_sw == IGasModelECCKD) then
@@ -466,7 +473,7 @@ contains
                &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
                &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
         elseif (config%use_general_cloud_optics) then
-#if defined(OMPGPU)
+#if defined(OMPGPU) && !defined(ECRAD_OMPGPU_ECCKD_TC)
           ! General cloud optics is a host implementation; cloud cropping
           ! immediately above may have changed the device cloud fraction.
           !$ACC WAIT(1)
@@ -478,12 +485,12 @@ contains
           call general_cloud_optics(nlev, istartcol, iendcol, &
                &  config, thermodynamics, cloud, &
                &  od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
-#ifdef _OPENACC
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
                &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud, do_device_outputs=.true.)
 #else
                &  od_sw_cloud, ssa_sw_cloud, g_sw_cloud)
 #endif
-#if defined(OMPGPU)
+#if defined(OMPGPU) && !defined(ECRAD_OMPGPU_ECCKD_TC)
           if (config%do_lw) then
             !$ACC UPDATE DEVICE(od_lw_cloud) ASYNC(1)
             !$OMP TARGET UPDATE TO(od_lw_cloud)
@@ -651,11 +658,23 @@ contains
           end if
           !$ACC WAIT(1)
 #elif defined(OMPGPU)
+#ifdef ECRAD_OMPGPU_ECCKD_TC
+          omp_tc_lw_device=.false.
+          if (.not. config%do_lw_aerosol_scattering) then
+            if (allocated(config%i_band_from_reordered_g_lw)) then
+              omp_tc_lw_device=size(config%i_band_from_reordered_g_lw) == config%n_g_lw
+            end if
+          end if
+          if (.not. omp_tc_lw_device) then
+#endif
           !$OMP TARGET UPDATE FROM(od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
           !$OMP                    planck_hl, lw_emission, lw_albedo)
           call cloud%update_host()
           call flux%update_host()
           !$ACC WAIT(1)
+#ifdef ECRAD_OMPGPU_ECCKD_TC
+          end if
+#endif
 #endif
           ECRAD_PROFILE_END
           ! Compute fluxes using the Tripleclouds longwave solver
@@ -664,6 +683,8 @@ contains
                &  od_lw, ssa_lw, g_lw, od_lw_cloud, ssa_lw_cloud, g_lw_cloud, &
 #if defined(_OPENACC)
                &  planck_hl, lw_emission, lw_albedo, flux, do_device_flux=.not. config%do_lw_aerosol_scattering)
+#elif defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+               &  planck_hl, lw_emission, lw_albedo, flux, do_device_flux=omp_tc_lw_device)
 #else
                &  planck_hl, lw_emission, lw_albedo, flux)
 #endif
@@ -672,7 +693,11 @@ contains
           if (config%do_lw_aerosol_scattering) call flux%update_device()
           !$ACC WAIT(1)
 #elif defined(OMPGPU)
+#ifdef ECRAD_OMPGPU_ECCKD_TC
+          if (.not. omp_tc_lw_device) call flux%update_device()
+#else
           call flux%update_device()
+#endif
           !$ACC WAIT(1)
 #endif
           ECRAD_PROFILE_END
@@ -768,7 +793,7 @@ contains
           ! angle are still inspected by its host dispatch/packing code.
           !$ACC UPDATE HOST(cloud%fraction,single_level%cos_sza) ASYNC(1)
           !$ACC WAIT(1)
-#elif defined(OMPGPU)
+#elif defined(OMPGPU) && !defined(ECRAD_OMPGPU_ECCKD_TC)
           !$OMP TARGET UPDATE FROM(od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, g_sw_cloud, &
           !$OMP                    sw_albedo_direct, sw_albedo_diffuse, incoming_sw, single_level%cos_sza)
           call cloud%update_host()
@@ -781,13 +806,13 @@ contains
                &  config, single_level, cloud, &
                &  od_sw, ssa_sw, g_sw, od_sw_cloud, ssa_sw_cloud, &
                &  g_sw_cloud, sw_albedo_direct, sw_albedo_diffuse, &
-#if defined(_OPENACC)
+#if defined(_OPENACC) || (defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC))
                &  incoming_sw, flux, do_device_flux=.true.)
 #else
                &  incoming_sw, flux)
 #endif
           ECRAD_PROFILE_START("tc/sw/output_bridge")
-#if defined(OMPGPU)
+#if defined(OMPGPU) && !defined(ECRAD_OMPGPU_ECCKD_TC)
           call flux%update_device()
           !$ACC WAIT(1)
 #endif

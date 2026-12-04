@@ -553,12 +553,18 @@ contains
     integer :: jcol, jlev, jg, jtype, jband, iband, irh, itype
 
 #if defined(__amdflang__)
+    ! Zero-extent LW scattering arrays have no device allocation when LW
+    ! aerosol scattering is disabled; the kernels only access them when enabled.
+    if (do_lw_aerosol_scattering) then
+      !$OMP TARGET DATA MAP(PRESENT, ALLOC: ssa_lw, g_lw, scat_lw_aerosol, scat_g_lw_aerosol)
+      !$OMP END TARGET DATA
+    endif
     !$OMP TARGET DATA MAP(PRESENT, ALLOC: i_band_from_reordered_g_sw, i_band_from_reordered_g_lw, &
     !$OMP   ao_iclass, ao_itype, rh_lower, mixrat, h2o_mmr, h2o_sat_liq, pressure_hl, &
     !$OMP   mass_ext_sw_phobic, ssa_sw_phobic, g_sw_phobic, mass_ext_lw_phobic, ssa_lw_phobic, g_lw_phobic, &
     !$OMP   mass_ext_sw_philic, ssa_sw_philic, g_sw_philic, mass_ext_lw_philic, ssa_lw_philic, g_lw_philic, &
-    !$OMP   od_lw, ssa_lw, g_lw, od_sw, ssa_sw, g_sw, od_sw_aerosol, scat_sw_aerosol, scat_g_sw_aerosol, &
-    !$OMP   od_lw_aerosol, scat_lw_aerosol, scat_g_lw_aerosol, factor, irhs)
+    !$OMP   od_lw, od_sw, ssa_sw, g_sw, od_sw_aerosol, scat_sw_aerosol, scat_g_sw_aerosol, &
+    !$OMP   od_lw_aerosol, factor, irhs)
 #endif
       ! Set variables to zero that may not have been previously
       !$acc parallel loop gang vector collapse(3) default(present) async(1)
@@ -989,8 +995,12 @@ contains
       !
       !"The PRESENT, ALLOC check below breaks with nvhpc and perhaps other omp offload compilers."
       !
+      if (config%do_lw_aerosol_scattering) then
+        !$OMP TARGET DATA MAP(PRESENT, ALLOC: ssa_lw, g_lw)
+        !$OMP END TARGET DATA
+      endif
       !$OMP TARGET DATA MAP(PRESENT, ALLOC: thermodynamics, thermodynamics%h2o_sat_liq, thermodynamics%pressure_hl, &
-      !$OMP           aerosol, aerosol%mixing_ratio, ssa_sw, ssa_lw, od_sw, od_lw, g_sw, g_lw, gas, &
+      !$OMP           aerosol, aerosol%mixing_ratio, ssa_sw, od_sw, od_lw, g_sw, gas, &
       !$OMP           config, config%aerosol_optics, config%aerosol_optics%iclass, config%aerosol_optics%itype, &
       !$OMP           config%aerosol_optics%mass_ext_sw_phobic, config%aerosol_optics%mass_ext_lw_phobic, &
       !$OMP           config%aerosol_optics%ssa_sw_phobic, config%aerosol_optics%g_sw_phobic, &

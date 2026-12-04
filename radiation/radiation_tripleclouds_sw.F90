@@ -21,6 +21,9 @@
 !   2020-09-18  R. Hogan  Replaced some array expressions with loops for speed
 !   2021-10-01  P. Ukkonen Performance optimizations: batched computations
 
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC) && !defined(ECRAD_EXPERIMENTAL_OMP_TRIPLECLOUDS_SW)
+#define ECRAD_EXPERIMENTAL_OMP_TRIPLECLOUDS_SW
+#endif
 #include "radiation_component_ranges.h"
 module radiation_tripleclouds_sw
 #ifdef HAVE_NVTX
@@ -28,6 +31,11 @@ module radiation_tripleclouds_sw
 #endif
 
   public
+#ifdef ECRAD_EXPERIMENTAL_OMP_TRIPLECLOUDS_SW
+  private :: pack_tc_profiles,pack_tc_edges,pack_tc_spectral
+  private :: tc_spectral_indices,tc_transpose_profiles,tc_transpose_direct
+  private :: pack_tc_profile_pair,pack_tc_profile,pack_tc_edge_pair,pack_tc_edge,pack_tc_band_pair,pack_tc_band
+#endif
 #ifdef HAVE_NVTX
   private :: nvtxStartRange,nvtxEndRange
 #endif
@@ -54,6 +62,10 @@ contains
     real(jprb), intent(out) :: trans_dir_diff(ng,nlev),trans_dir_dir(ng,nlev)
     integer :: jg,jlev
     !$acc parallel loop collapse(2) default(present) async(1)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do collapse(2) &
+    !$omp& map(present, alloc:od,ssa,g,reflectance,transmittance,ref_dir,trans_dir_diff,trans_dir_dir)
+#endif
     do jlev=1,nlev
       do jg=1,ng
         call calc_ref_trans_sw_scalar_omp(mu0,od(jg,jlev),ssa(jg,jlev),g(jg,jlev), &
@@ -62,6 +74,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
   end subroutine tripleclouds_clear_optics_sw_acc
 
   ! Staged cloudy-region optics for one level of one column.
@@ -79,6 +94,11 @@ contains
     integer :: jg,jreg,iband
     !$acc data copyin(band,od,ssa,g,od_cloud,ssa_cloud,g_cloud,scaling) copyout(r,t,rd,td,tt)
     !$acc parallel loop collapse(2) private(iband,scatter,cloud_scatter,ot,st,gt,f)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do collapse(2) &
+    !$omp& map(present, alloc:band,od,ssa,g,od_cloud,ssa_cloud,g_cloud,scaling,r,t,rd,td,tt) &
+    !$omp& private(iband,scatter,cloud_scatter,ot,st,gt,f)
+#endif
     do jreg=1,2
       do jg=1,ng
         iband=band(jg)
@@ -98,6 +118,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
     !$acc end data
   end subroutine tripleclouds_cloudy_optics_sw_acc
 
@@ -117,6 +140,11 @@ contains
     integer :: jg,jreg,jlev,iband
     !$acc data copyin(band,clear,od,ssa,g,od_cloud,ssa_cloud,g_cloud,scaling) copyout(r,t,rd,td,tt)
     !$acc parallel loop collapse(3) private(iband,scatter,cloud_scatter,ot,st,gt,f)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do collapse(3) &
+    !$omp& map(present, alloc:band,clear,od,ssa,g,od_cloud,ssa_cloud,g_cloud,scaling,r,t,rd,td,tt) &
+    !$omp& private(iband,scatter,cloud_scatter,ot,st,gt,f)
+#endif
     do jlev=1,nlev
       do jreg=1,2
         do jg=1,ng
@@ -146,6 +174,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
     !$acc end data
   end subroutine tripleclouds_cloudy_column_sw_acc
 
@@ -160,6 +191,10 @@ contains
     integer :: jg,jlev
     !$acc data copyin(r,t,rd,td,tt) copy(albedo,albedo_direct)
     !$acc parallel loop private(inverse,jlev)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do &
+    !$omp& map(present, alloc:r,t,rd,td,tt,albedo,albedo_direct) private(inverse,jlev)
+#endif
     do jg=1,ng
       !$acc loop seq
       do jlev=nlev,1,-1
@@ -170,6 +205,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
     !$acc end data
   end subroutine tripleclouds_clear_adding_sw_acc
 
@@ -189,6 +227,11 @@ contains
     integer :: jg,jlev,jreg,jreg2
     !$acc data copyin(clear,v,rc,tc,rdc,tdc,ttc,r,t,rd,td,tt) copy(albedo,albedo_direct)
     !$acc parallel loop private(jlev,jreg,jreg2,below,below_direct,inverse)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do &
+    !$omp& map(present, alloc:clear,v,rc,tc,rdc,tdc,ttc,r,t,rd,td,tt,albedo,albedo_direct) &
+    !$omp& private(jlev,jreg,jreg2,below,below_direct,inverse)
+#endif
     do jg=1,ng
       !$acc loop seq
       do jlev=nlev,1,-1
@@ -222,6 +265,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
     !$acc end data
   end subroutine tripleclouds_adding_sw_acc
 
@@ -242,6 +288,10 @@ contains
     !$acc data copyin(rc,tc,tdc,ttc,r,t,td,tt,a,ad,ac,adc) &
     !$acc      copy(dn,direct,dnc,directc) copyout(up,upc)
     !$acc parallel loop private(jreg)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do &
+    !$omp& map(present, alloc:rc,tc,tdc,ttc,r,t,td,tt,a,ad,ac,adc,dn,up,direct,dnc,upc,directc) private(jreg)
+#endif
     do jg=1,ng
       if (do_clear) then
         dnc(jg)=(tc(jg)*dnc(jg)+directc(jg)*(ttc(jg)*adc(jg)*rc(jg)+tdc(jg))) &
@@ -268,6 +318,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
     !$acc end data
   end subroutine tripleclouds_down_layer_sw_acc
 
@@ -292,6 +345,12 @@ contains
     !$acc data copyin(clear,v,rc,tc,tdc,ttc,r,t,td,tt,a,ad,ac,adc,dn0,direct0,dnc0,directc0) &
     !$acc      copyout(dn,up,direct,dnc,upc,directc)
     !$acc parallel loop private(diff,beam,diff_below,beam_below,diff_clear,beam_clear,jlev,jreg,jreg2)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do &
+    !$omp& map(present, alloc:clear,v,rc,tc,tdc,ttc,r,t,td,tt,a,ad,ac,adc,dn0,direct0,dnc0,directc0, &
+    !$omp& dn,up,direct,dnc,upc,directc) &
+    !$omp& private(diff,beam,diff_below,beam_below,diff_clear,beam_clear,jlev,jreg,jreg2)
+#endif
     do jg=1,ng
       diff(:)=dn0(jg,:)
       beam(:)=direct0(jg,:)
@@ -353,6 +412,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
     !$acc end data
   end subroutine tripleclouds_down_column_sw_acc
 
@@ -539,6 +601,37 @@ contains
          & od,ssa,g,od_cloud,ssa_cloud,g_cloud,od_scaling,region_fracs,v_matrix, &
          & albedo_direct,albedo_diffuse,incoming_sw,flux,use_device_flux)
     !$ACC END DATA
+    if (lhook) call dr_hook('radiation_tripleclouds_sw:solver_tripleclouds_sw',1,hook_handle)
+    return
+#elif defined(OMPGPU) && defined(ECRAD_EXPERIMENTAL_OMP_TRIPLECLOUDS_SW)
+    ! Device-flux callers own current mappings for input and output fields.
+    ! Host-output callers keep their previous host-current input contract.
+    use_device_flux=.false.
+    if (present(do_device_flux)) use_device_flux=do_device_flux
+    ECRAD_PROFILE_START("tc/sw/regions_overlap")
+    !$omp target data map(to:cloud%fraction,cloud%fractional_std,cloud%overlap_param,single_level%cos_sza, &
+    !$omp& od,ssa,g,od_cloud,ssa_cloud,g_cloud,albedo_direct,albedo_diffuse,incoming_sw) &
+    !$omp& map(alloc:flux%cloud_cover_sw) &
+    !$omp& map(alloc:region_fracs,od_scaling,u_matrix,v_matrix)
+    if (.not. use_device_flux) then
+      !$omp target update to(cloud%fraction,cloud%fractional_std,cloud%overlap_param,single_level%cos_sza, &
+      !$omp& od,ssa,g,od_cloud,ssa_cloud,g_cloud,albedo_direct,albedo_diffuse,incoming_sw)
+    end if
+    call calc_tripleclouds_regions_acc(nlev,istartcol,iendcol, &
+         &  config%i_cloud_pdf_shape == IPdfShapeGamma, &
+         &  cloud%fraction,cloud%fractional_std,region_fracs, &
+         &  od_scaling,config%cloud_fraction_threshold)
+    call calc_tripleclouds_overlap_acc(nlev,istartcol,iendcol,region_fracs,cloud%overlap_param, &
+         &  u_matrix,v_matrix,config%cloud_inhom_decorr_scaling,config%cloud_fraction_threshold, &
+         &  config%use_beta_overlap,flux%cloud_cover_sw)
+    if (.not. use_device_flux) then
+      !$omp target update from(flux%cloud_cover_sw(istartcol:iendcol))
+    end if
+    ECRAD_PROFILE_END
+    call solver_tripleclouds_sw_block_omp(nlev,istartcol,iendcol,config,single_level%cos_sza,cloud%fraction, &
+         & od,ssa,g,od_cloud,ssa_cloud,g_cloud,od_scaling,region_fracs,v_matrix, &
+         & albedo_direct,albedo_diffuse,incoming_sw,flux,use_device_flux)
+    !$omp end target data
     if (lhook) call dr_hook('radiation_tripleclouds_sw:solver_tripleclouds_sw',1,hook_handle)
     return
 #else

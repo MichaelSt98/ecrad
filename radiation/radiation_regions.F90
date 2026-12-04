@@ -56,7 +56,8 @@ contains
   end subroutine calc_tripleclouds_cloud_flags_acc
 
   ! Device variant for the three-region Tripleclouds representation.
-  ! Arrays are already present on the accelerator.
+  ! Arrays are already present on the accelerator. OpenMP execution is
+  ! synchronous; callers retain ownership of the existing device mappings.
   subroutine calc_tripleclouds_regions_acc(nlev,istartcol,iendcol,do_gamma, &
        &  cloud_fraction,frac_std,reg_fracs,od_scaling,frac_threshold)
     use parkind1, only : jprb
@@ -70,6 +71,10 @@ contains
     integer :: jcol,jlev
 
     !$acc parallel loop collapse(2) default(present) async(1)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do collapse(2) &
+    !$omp& map(present, alloc:cloud_fraction,frac_std,reg_fracs,od_scaling)
+#endif
     do jcol=istartcol,iendcol
       do jlev=1,nlev
         if (cloud_fraction(jcol,jlev) < frac_threshold) then
@@ -102,6 +107,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
   end subroutine calc_tripleclouds_regions_acc
 
   !---------------------------------------------------------------------

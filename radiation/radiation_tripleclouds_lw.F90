@@ -20,6 +20,9 @@
 !   2020-09-18  R. Hogan  Replaced some array expressions with loops
 !   2020-09-19  R. Hogan  Implement the cloud-only-scattering optimization
 
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC) && !defined(ECRAD_EXPERIMENTAL_OMP_TC_LW_BLOCK)
+#define ECRAD_EXPERIMENTAL_OMP_TC_LW_BLOCK
+#endif
 #include "radiation_component_ranges.h"
 module radiation_tripleclouds_lw
 #ifdef HAVE_NVTX
@@ -27,6 +30,11 @@ module radiation_tripleclouds_lw
 #endif
 
   public
+#if defined(OMPGPU) && defined(ECRAD_EXPERIMENTAL_OMP_TC_LW_BLOCK) && !defined(_OPENACC)
+  private :: pack_tc_profiles,pack_tc_edges,pack_tc_spectral,pack_tc_derivative
+  private :: tc_spectral_indices,tc_transpose_profiles,tc_transpose_direct
+  private :: pack_tc_profile_pair,pack_tc_profile,pack_tc_edge_pair,pack_tc_edge,pack_tc_band_pair,pack_tc_band
+#endif
 #ifdef HAVE_NVTX
   private :: nvtxStartRange,nvtxEndRange
 #endif
@@ -103,6 +111,11 @@ contains
     integer :: jcol,jg,jlev
 
     !$acc parallel loop collapse(2) default(present) async(1)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do collapse(2) &
+    !$omp& map(present, alloc:od,planck_hl,emission,albedo,trans,source_up,source_dn,flux_up,flux_dn) &
+    !$omp& private(jlev)
+#endif
     do jcol=istartcol,iendcol
       do jg=1,ng
         flux_dn(jg,1,jcol)=0.0_jprb
@@ -121,6 +134,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
   end subroutine tripleclouds_clear_lw_acc
 
   ! Absorption-only cloudy-region layer properties. The region-dependent
@@ -145,6 +161,11 @@ contains
     integer :: jcol,jlev,jreg,jg
 
     !$acc parallel loop collapse(4) default(present) private(od_total) async(1)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do collapse(4) &
+    !$omp& map(present, alloc:band,od,od_cloud,od_scaling,region_fracs,planck_hl,trans,source_up,source_dn) &
+    !$omp& private(od_total)
+#endif
     do jcol=istartcol,iendcol
       do jlev=1,nlev
         do jreg=2,3
@@ -160,6 +181,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
   end subroutine tripleclouds_cloud_absorption_lw_acc
 
   ! Bottom-up part of the three-region adding method. Each g-point and
@@ -190,6 +214,12 @@ contains
     ! assignments make NVHPC reserve a whole gang for each independent pair.
     !$acc parallel loop gang vector collapse(2) default(present) &
     !$acc private(below_albedo,below_source,inv_denom,nreg,jlev,jreg,jreg2) async(1)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do collapse(2) &
+    !$omp& map(present, alloc:cloud_top,clear_layer,region_fracs,u_matrix,v_matrix,reflectance, &
+    !$omp& transmittance,source_up,source_dn,emission,albedo,total_albedo,total_source) &
+    !$omp& private(below_albedo,below_source,inv_denom,nreg,jlev,jreg,jreg2)
+#endif
     do jcol=istartcol,iendcol
       do jg=1,ng
         !$acc loop seq
@@ -245,6 +275,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
   end subroutine tripleclouds_adding_up_lw_acc
 
   ! Downward multi-region flux sweep after the bottom-up adding recurrence.
@@ -265,6 +298,12 @@ contains
     integer :: jg,jlev,jreg,jreg2,nreg
 
     !$acc parallel loop default(present) private(down,up,down_below,nreg) async(1)
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp target teams distribute parallel do &
+    !$omp& map(present, alloc:clear_layer,v_matrix,reflectance,transmittance,source_dn, &
+    !$omp& total_albedo,total_source,flux_dn_top,flux_up,flux_dn) &
+    !$omp& private(down,up,down_below,nreg,jlev,jreg,jreg2)
+#endif
     do jg=1,ng
       do jreg=1,3
         down(jreg)=v_matrix(jreg,1,cloud_top)*flux_dn_top(jg)
@@ -297,6 +336,9 @@ contains
       end do
     end do
     !$acc end parallel loop
+#if defined(OMPGPU) && !defined(_OPENACC)
+    !$omp end target teams distribute parallel do
+#endif
   end subroutine tripleclouds_sweep_down_lw_acc
 
   !---------------------------------------------------------------------
@@ -478,6 +520,37 @@ contains
 
     ! Compute the wavelength-independent region fractions and
     ! optical-depth scalings
+#if defined(OMPGPU) && defined(ECRAD_EXPERIMENTAL_OMP_TC_LW_BLOCK) && !defined(_OPENACC)
+    ! As in OpenACC, the block handles cloud but not aerosol scattering.
+    use_device_flux=.false.
+    if (present(do_device_flux)) use_device_flux=do_device_flux
+    if (.not. config%do_lw_aerosol_scattering .and. nlev > 0 .and. istartcol <= iendcol &
+#ifdef ECRAD_OMPGPU_ECCKD_TC
+         & .and. use_device_flux &
+#endif
+         & ) then
+      if (allocated(config%i_band_from_reordered_g_lw)) then
+        if (size(config%i_band_from_reordered_g_lw) == ng) then
+          !$omp target data map(to:cloud%fraction,cloud%fractional_std,cloud%overlap_param) &
+          !$omp& map(alloc:flux%cloud_cover_lw,region_fracs,od_scaling,u_matrix,v_matrix)
+          call calc_tripleclouds_regions_acc(nlev,istartcol,iendcol, &
+               & config%i_cloud_pdf_shape == IPdfShapeGamma,cloud%fraction,cloud%fractional_std, &
+               & region_fracs,od_scaling,config%cloud_fraction_threshold)
+          call calc_tripleclouds_overlap_acc(nlev,istartcol,iendcol,region_fracs,cloud%overlap_param, &
+               & u_matrix,v_matrix,config%cloud_inhom_decorr_scaling,config%cloud_fraction_threshold, &
+               & config%use_beta_overlap,flux%cloud_cover_lw)
+          if (.not. use_device_flux) then
+            !$omp target update from(flux%cloud_cover_lw(istartcol:iendcol))
+          end if
+          call solver_tripleclouds_lw_block_acc(nlev,istartcol,iendcol,config,cloud%fraction,od,od_cloud, &
+               & ssa_cloud,g_cloud,planck_hl,emission,albedo,region_fracs,od_scaling,u_matrix,v_matrix,flux,use_device_flux)
+          !$omp end target data
+          if (lhook) call dr_hook('radiation_tripleclouds_lw:solver_tripleclouds_lw',1,hook_handle)
+          return
+        end if
+      end if
+    end if
+#endif
 #if defined(_OPENACC)
     ECRAD_PROFILE_START("tc/lw/regions_overlap")
     !$ACC DATA COPYIN(cloud%fraction, cloud%fractional_std, cloud%overlap_param, flux%cloud_cover_lw) &

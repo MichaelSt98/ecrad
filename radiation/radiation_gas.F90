@@ -903,20 +903,18 @@ contains
 
     !$ACC PARALLEL IF(LLACC)
     if (.not. this%is_present(igas)) then
-#if defined(OMPGPU) && defined(__amdflang__)
-       IF (LLACC) THEN
-          write(0,*) "Can't run this on device until after AFAR 7.1. The OMP offload pragmas are commented out for now. Exiting in case this code is entered at runtime."
-          STOP
-       ENDIF
+#if defined(OMPGPU)
+       !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)
 #endif
-       !!$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)
        !$ACC LOOP GANG VECTOR COLLAPSE(2)
        do jcol = 1,ncol_out
           do jlev = 1,nlev
              mixing_ratio(jcol,jlev) = 0.0_jprb
           end do
        end do
-       !!$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
+#if defined(OMPGPU)
+       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
+#endif
     else
        if (iunits == IMassMixingRatio &
             &   .and. this%iunits(igas) == IVolumeMixingRatio) then
@@ -928,20 +926,18 @@ contains
        sf = sf * this%scale_factor(igas)
 
        if (sf /= 1.0_jprb) then
-#if defined(OMPGPU) && defined(__amdflang__)
-          IF (LLACC) THEN
-             write(0,*) "Can't run this on device until after AFAR 7.1. The OMP offload pragmas are commented out for now. Exiting in case this code is entered at runtime."
-             STOP
-          ENDIF
+#if defined(OMPGPU)
+          !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)
 #endif
-          !!$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)
           !$ACC LOOP GANG VECTOR COLLAPSE(2)
           do jcol = i1,i2
              do jlev = 1,nlev
                 mixing_ratio(jcol-i1+1,jlev) = this%mixing_ratio(jcol,jlev,igas) * sf
              end do
           end do
-          !!$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
+#if defined(OMPGPU)
+          !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO
+#endif
        else
 #if defined(OMPGPU)
           !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) IF(LLACC)

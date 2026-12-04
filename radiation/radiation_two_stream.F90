@@ -51,6 +51,7 @@ module radiation_two_stream
 
   !$omp declare target(calc_ref_trans_lw_single_level_omp)
   !$omp declare target(calc_ref_trans_lw_scalar_omp)
+  !$omp declare target(calc_ref_trans_lw_cell_acc)
   !$omp declare target(calc_no_scattering_transmittance_lw_omp)
   !$omp declare target(calc_no_scattering_transmittance_lw_single_cell_omp)
 

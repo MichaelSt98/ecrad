@@ -100,6 +100,14 @@ module radiation_ecckd
     ! Shortwave: true, longwave: false
     logical :: is_sw
 
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    ! Immutable packed coefficient storage, owned by create/delete_device.
+    ! A running table offset replaces device traversal of allocatable
+    ! components of single_gas(:); g-point remains the contiguous dimension.
+    real(jprb), allocatable :: omp_abs(:,:,:,:), omp_gas_parameters(:,:), omp_ray(:)
+    integer, allocatable :: omp_gas_indices(:,:)
+#endif
+
   contains
 
     procedure :: read => read_ckd_model
@@ -114,8 +122,16 @@ module radiation_ecckd
     procedure :: print => print_ckd_model
     procedure :: calc_planck_function
     procedure :: calc_planck_function_acc
+    procedure :: calc_planck_function_omp
     procedure :: calc_incoming_sw_acc
     procedure :: calc_optical_depth_acc
+    procedure :: calc_optical_depth_omp
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    procedure, private :: pack_omp_tables
+    procedure :: calc_optical_depth_resident_omp
+    procedure :: calc_planck_resident_omp
+    procedure :: calc_solar_resident_omp
+#endif
     procedure :: calc_incoming_sw
     procedure :: create_device => create_device_ckd_model
     procedure :: delete_device => delete_device_ckd_model
@@ -125,6 +141,179 @@ module radiation_ecckd
 
 
 contains
+
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+  subroutine calc_optical_depth_resident_omp(this,ncol,nlev,first,last,nmaxgas, &
+       & pressure,temperature,mixing,scaling,depth,do_rayleigh,rayleigh)
+    use radiation_constants, only : AccelDueToGravity
+    class(ckd_model_type), intent(in) :: this
+    integer, intent(in) :: ncol,nlev,first,last,nmaxgas
+    real(jprb), intent(in) :: pressure(ncol,nlev+1),temperature(first:last,nlev)
+    real(jprb), intent(in) :: mixing(ncol,nlev,nmaxgas),scaling(nmaxgas)
+    real(jprb), intent(out) :: depth(this%ng,nlev,first:last)
+    logical, intent(in) :: do_rayleigh
+    ! LW supplies a mapped one-element placeholder. AFAR can try to map the
+    ! full explicit extent of an absent optional dummy, even behind PRESENT.
+    real(jprb), intent(out) :: rayleigh(:,:,first:)
+    real(jprb), parameter :: multiplier0=1.0_jprb/(AccelDueToGravity*0.001_jprb*AirMolarMass)
+    integer :: ng,ngas,np,nt,jc,jl,jg,jgas,ig,ip,it,ic,k,nc,mode
+    real(jprb) :: lp,dp,dt,pidx,tidx,cidx,pw1,pw2,tw1,tw2,cw1,cw2,concentration
+    real(jprb) :: p1,p2,amount,scaled,base,od
+    ng=this%ng
+    ngas=this%ngas
+    np=this%npress
+    nt=this%ntemp
+    lp=this%log_pressure1
+    dp=this%d_log_pressure
+    dt=this%d_temperature
+    associate(table=>this%omp_abs, indices=>this%omp_gas_indices, &
+         & params=>this%omp_gas_parameters, tref=>this%temperature1, ray=>this%omp_ray)
+      ! This mirrors the OpenACC per-cell gas loop. No per-gas launches or
+      ! intermediate optical depth transfers, including the SW Rayleigh sum.
+      !$omp target teams distribute parallel do collapse(3) &
+      !$omp& map(present, alloc:pressure,temperature,mixing,table,indices,params,tref,depth,ray,rayleigh) &
+      !$omp& map(to:scaling) private(jgas,ig,ip,it,ic,k,nc,mode,pidx,tidx,cidx,pw1,pw2,tw1,tw2,cw1,cw2, &
+      !$omp& concentration,p1,p2,amount,scaled,base,od)
+      do jc=first,last
+        do jl=1,nlev
+          do jg=1,ng
+            p1=pressure(jc,jl)
+            p2=pressure(jc,jl+1)
+            pidx=1.0_jprb+max(0.0_jprb,min((log(0.5_jprb*(p1+p2))-lp)/dp,np-1.0001_jprb))
+            ip=int(pidx)
+            pw2=pidx-ip
+            pw1=1.0_jprb-pw2
+            tidx=(temperature(jc,jl)-(pw1*tref(ip)+pw2*tref(ip+1)))/dt
+            tidx=1.0_jprb+max(0.0_jprb,min(tidx,nt-1.0001_jprb))
+            it=int(tidx)
+            tw2=tidx-it
+            tw1=1.0_jprb-tw2
+            base=multiplier0*(p2-p1)
+            od=0.0_jprb
+            do jgas=1,ngas
+              ig=indices(1,jgas)
+              mode=indices(2,jgas)
+              k=indices(3,jgas)
+              nc=indices(4,jgas)
+              amount=base
+              if (ig > 0) then
+                concentration=mixing(jc,jl,ig)
+                scaled=concentration*scaling(ig)
+                select case(mode)
+                case(IConcDependenceLinear,IConcDependenceLUT)
+                  amount=base*concentration*scaling(ig)
+                case(IConcDependenceRelativeLinear)
+                  amount=base*(scaled-params(1,jgas))
+                end select
+              end if
+              if (mode == IConcDependenceLUT) then
+                cidx=(log(max(scaled,exp(params(2,jgas))))-params(2,jgas))/params(3,jgas)
+                cidx=1.0_jprb+max(0.0_jprb,min(cidx,nc-1.0001_jprb))
+                ic=int(cidx)
+                cw2=cidx-ic
+                cw1=1.0_jprb-cw2
+                k=k+ic-1
+                od=od+amount*((cw1*tw1*pw1)*table(jg,ip,it,k) &
+                     &       +(cw1*tw1*pw2)*table(jg,ip+1,it,k) &
+                     &       +(cw1*tw2*pw1)*table(jg,ip,it+1,k) &
+                     &       +(cw1*tw2*pw2)*table(jg,ip+1,it+1,k) &
+                     &       +(cw2*tw1*pw1)*table(jg,ip,it,k+1) &
+                     &       +(cw2*tw1*pw2)*table(jg,ip+1,it,k+1) &
+                     &       +(cw2*tw2*pw1)*table(jg,ip,it+1,k+1) &
+                     &       +(cw2*tw2*pw2)*table(jg,ip+1,it+1,k+1))
+              else
+                od=od+amount*(tw1*(pw1*table(jg,ip,it,k)+pw2*table(jg,ip+1,it,k)) &
+                     &       +tw2*(pw1*table(jg,ip,it+1,k)+pw2*table(jg,ip+1,it+1,k)))
+              end if
+            end do
+            od=max(0.0_jprb,od)
+            if (do_rayleigh) then
+              amount=base*ray(jg)
+              od=od+amount
+              rayleigh(jg,jl,jc)=amount/od
+            end if
+            depth(jg,jl,jc)=od
+          end do
+        end do
+      end do
+      !$omp end target teams distribute parallel do
+    end associate
+  end subroutine calc_optical_depth_resident_omp
+
+  subroutine calc_planck_resident_omp(this,ncol,nlev,first,last,temperature,skin,albedo,planck,emission)
+    class(ckd_model_type), intent(in) :: this
+    integer, intent(in) :: ncol,nlev,first,last
+    real(jprb), intent(in) :: temperature(ncol,nlev+1),skin(ncol),albedo(this%ng,first:last)
+    real(jprb), intent(out) :: planck(this%ng,nlev+1,first:last),emission(this%ng,first:last)
+    integer :: jc,jl,jg,it,ng,nt
+    real(jprb) :: t0,inv_dt,t,idx,w,value
+    ng=this%ng
+    nt=this%nplanck
+    t0=this%temperature1_planck
+    inv_dt=1.0_jprb/this%d_temperature_planck
+    associate(table=>this%planck_function)
+      !$omp target teams distribute parallel do collapse(3) &
+      !$omp& map(present, alloc:temperature,skin,albedo,table,planck,emission) private(t,idx,it,w,value)
+      do jc=first,last
+        do jl=1,nlev+2
+          do jg=1,ng
+            if (jl <= nlev+1) then
+              t=temperature(jc,jl)
+            else
+              t=skin(jc)
+            end if
+            idx=(t-t0)*inv_dt
+            if (idx >= 0.0_jprb) then
+              idx=1.0_jprb+idx
+              it=min(int(idx),nt-1)
+              w=idx-it
+              value=(1.0_jprb-w)*table(jg,it)+w*table(jg,it+1)
+            else
+              value=table(jg,1)*(t/t0)
+            end if
+            if (jl <= nlev+1) then
+              planck(jg,jl,jc)=value
+            else
+              emission(jg,jc)=value*(1.0_jprb-albedo(jg,jc))
+            end if
+          end do
+        end do
+      end do
+      !$omp end target teams distribute parallel do
+    end associate
+  end subroutine calc_planck_resident_omp
+
+  subroutine calc_solar_resident_omp(this,ncol,solar,multiplier,incoming)
+    use radiation_io, only : radiation_abort
+    class(ckd_model_type), intent(in) :: this
+    integer, intent(in) :: ncol
+    real(jprb), intent(in) :: solar,multiplier
+    real(jprb), intent(out) :: incoming(this%ng,ncol)
+    integer :: jc,jg,ng
+    ng=this%ng
+    associate(norm=>this%norm_solar_irradiance,amplitude=>this%norm_amplitude_solar_irradiance)
+      if (multiplier == 0.0_jprb) then
+        !$omp target teams distribute parallel do collapse(2) map(present, alloc:norm,incoming)
+        do jc=1,ncol
+          do jg=1,ng
+            incoming(jg,jc)=solar*norm(jg)
+          end do
+        end do
+        !$omp end target teams distribute parallel do
+      else
+        if (.not. allocated(this%norm_amplitude_solar_irradiance)) &
+             & call radiation_abort('ecCKD solar cycle coefficients are missing')
+        !$omp target teams distribute parallel do collapse(2) map(present, alloc:norm,amplitude,incoming)
+        do jc=1,ncol
+          do jg=1,ng
+            incoming(jg,jc)=solar*(norm(jg)+multiplier*amplitude(jg))
+          end do
+        end do
+        !$omp end target teams distribute parallel do
+      end if
+    end associate
+  end subroutine calc_solar_resident_omp
+#endif
 
   !---------------------------------------------------------------------
   ! Compute ecCKD absorption with independent column/layer/g-point work.
@@ -228,6 +417,147 @@ contains
     !$acc end parallel loop
   end subroutine calc_optical_depth_acc
 
+  ! Experimental OpenMP absorption stage. The caller may keep all arrays and
+  ! individual gas tables resident using target data mappings. Map clauses do
+  ! not refresh already-present mappings: update inputs/tables explicitly and
+  ! update outputs from the device before reading them on the host. Model and
+  ! gas metadata are captured from the host on each call. Synchronous kernels
+  ! preserve gas accumulation order; this is not yet a production fast path.
+  subroutine calc_optical_depth_omp(this,ncol,nlev,istartcol,iendcol,nmaxgas, &
+       & pressure_hl,temperature_fl,mole_fraction_fl,optical_depth_fl,rayleigh_od_fl,concentration_scaling)
+    use radiation_constants, only : AccelDueToGravity
+    class(ckd_model_type), intent(in) :: this
+    integer, intent(in) :: ncol,nlev,istartcol,iendcol,nmaxgas
+    real(jprb), intent(in) :: pressure_hl(ncol,nlev+1),temperature_fl(istartcol:iendcol,nlev)
+    real(jprb), intent(in) :: mole_fraction_fl(ncol,nlev,nmaxgas)
+    real(jprb), intent(out) :: optical_depth_fl(this%ng,nlev,istartcol:iendcol)
+    real(jprb), optional, intent(out) :: rayleigh_od_fl(this%ng,nlev,istartcol:iendcol)
+    real(jprb), optional, intent(in) :: concentration_scaling(nmaxgas)
+    real(jprb) :: dummy3(1,1,1),dummy4(1,1,1,1),scale,global_multiplier
+    integer :: jgas,jcol,jlev,jg,ng,code,dependence,nconc,npress,ntemp
+    real(jprb) :: lp,dp,dt,ref,lc,dc
+
+    ng=this%ng
+    npress=this%npress
+    ntemp=this%ntemp
+    lp=this%log_pressure1
+    dp=this%d_log_pressure
+    dt=this%d_temperature
+    global_multiplier=1.0_jprb/(AccelDueToGravity*0.001_jprb*AirMolarMass)
+    dummy3=0.0_jprb
+    dummy4=0.0_jprb
+    !$omp target teams distribute parallel do collapse(3) map(from:optical_depth_fl) firstprivate(ng)
+    do jcol=istartcol,iendcol
+      do jlev=1,nlev
+        do jg=1,ng
+          optical_depth_fl(jg,jlev,jcol)=0.0_jprb
+        end do
+      end do
+    end do
+    !$omp end target teams distribute parallel do
+
+    do jgas=1,this%ngas
+      code=this%single_gas(jgas)%i_gas_code
+      dependence=this%single_gas(jgas)%i_conc_dependence
+      scale=1.0_jprb
+      if (present(concentration_scaling)) then
+        if (code > 0) scale=concentration_scaling(code)
+      end if
+      ref=this%single_gas(jgas)%reference_mole_frac
+      lc=this%single_gas(jgas)%log_mole_frac1
+      dc=this%single_gas(jgas)%d_log_mole_frac
+      nconc=this%single_gas(jgas)%n_mole_frac
+      if (dependence == IConcDependenceLUT) then
+        call add_gas(dummy3,this%single_gas(jgas)%molar_abs_conc,this%temperature1)
+      else
+        call add_gas(this%single_gas(jgas)%molar_abs,dummy4,this%temperature1)
+      end if
+    end do
+    !$omp target teams distribute parallel do collapse(3) map(tofrom:optical_depth_fl) firstprivate(ng)
+    do jcol=istartcol,iendcol
+      do jlev=1,nlev
+        do jg=1,ng
+          optical_depth_fl(jg,jlev,jcol)=max(0.0_jprb,optical_depth_fl(jg,jlev,jcol))
+        end do
+      end do
+    end do
+    !$omp end target teams distribute parallel do
+    if (this%is_sw .and. present(rayleigh_od_fl)) then
+      associate(rayleigh => this%rayleigh_molar_scat)
+        !$omp target teams distribute parallel do collapse(3) map(to:pressure_hl,rayleigh) &
+        !$omp& map(from:rayleigh_od_fl) firstprivate(ng,global_multiplier)
+        do jcol=istartcol,iendcol
+          do jlev=1,nlev
+            do jg=1,ng
+              rayleigh_od_fl(jg,jlev,jcol)=global_multiplier &
+                   & *(pressure_hl(jcol,jlev+1)-pressure_hl(jcol,jlev))*rayleigh(jg)
+            end do
+          end do
+        end do
+        !$omp end target teams distribute parallel do
+      end associate
+    end if
+  contains
+    subroutine add_gas(table,table_conc,temperature_table)
+      real(jprb), intent(in) :: table(:,:,:),table_conc(:,:,:,:),temperature_table(:)
+      real(jprb) :: pindex,tindex,cindex,pw1,pw2,tw1,tw2,cw1,cw2,tbase,mult,log_conc,contribution
+      integer :: ip,it,ic,jcol,jlev,jg
+      !$omp target teams distribute parallel do collapse(3) &
+      !$omp& map(to:pressure_hl,temperature_fl,mole_fraction_fl,table,table_conc,temperature_table) &
+      !$omp& map(tofrom:optical_depth_fl) &
+      !$omp& firstprivate(ng,npress,ntemp,lp,dp,dt,global_multiplier,code,dependence,scale,ref,lc,dc,nconc) &
+      !$omp& private(pindex,tindex,cindex,pw1,pw2,tw1,tw2,cw1,cw2,tbase,mult,log_conc,contribution,ip,it,ic)
+      do jcol=istartcol,iendcol
+        do jlev=1,nlev
+          do jg=1,ng
+            pindex=(log(0.5_jprb*(pressure_hl(jcol,jlev)+pressure_hl(jcol,jlev+1)))-lp)/dp
+            pindex=1.0_jprb+max(0.0_jprb,min(pindex,npress-1.0001_jprb))
+            ip=int(pindex)
+            pw2=pindex-ip
+            pw1=1.0_jprb-pw2
+            tbase=pw1*temperature_table(ip)+pw2*temperature_table(ip+1)
+            tindex=(temperature_fl(jcol,jlev)-tbase)/dt
+            tindex=1.0_jprb+max(0.0_jprb,min(tindex,ntemp-1.0001_jprb))
+            it=int(tindex)
+            tw2=tindex-it
+            tw1=1.0_jprb-tw2
+            mult=global_multiplier*(pressure_hl(jcol,jlev+1)-pressure_hl(jcol,jlev))
+            contribution=0.0_jprb
+            select case(dependence)
+            case(IConcDependenceLinear,IConcDependenceRelativeLinear,IConcDependenceNone)
+              if (dependence == IConcDependenceLinear) then
+                mult=mult*mole_fraction_fl(jcol,jlev,code)
+                mult=mult*scale
+              else if (dependence == IConcDependenceRelativeLinear) then
+                mult=mult*(mole_fraction_fl(jcol,jlev,code)*scale-ref)
+              end if
+              contribution=mult*(tw1*(pw1*table(jg,ip,it)+pw2*table(jg,ip+1,it)) &
+                   & +tw2*(pw1*table(jg,ip,it+1)+pw2*table(jg,ip+1,it+1)))
+            case(IConcDependenceLUT)
+              log_conc=log(max(mole_fraction_fl(jcol,jlev,code)*scale,exp(lc)))
+              cindex=(log_conc-lc)/dc
+              cindex=1.0_jprb+max(0.0_jprb,min(cindex,nconc-1.0001_jprb))
+              ic=int(cindex)
+              cw2=cindex-ic
+              cw1=1.0_jprb-cw2
+              contribution=(mult*mole_fraction_fl(jcol,jlev,code)*scale)*( &
+                   & (cw1*tw1*pw1)*table_conc(jg,ip,it,ic) &
+                   & +(cw1*tw1*pw2)*table_conc(jg,ip+1,it,ic) &
+                   & +(cw1*tw2*pw1)*table_conc(jg,ip,it+1,ic) &
+                   & +(cw1*tw2*pw2)*table_conc(jg,ip+1,it+1,ic) &
+                   & +(cw2*tw1*pw1)*table_conc(jg,ip,it,ic+1) &
+                   & +(cw2*tw1*pw2)*table_conc(jg,ip+1,it,ic+1) &
+                   & +(cw2*tw2*pw1)*table_conc(jg,ip,it+1,ic+1) &
+                   & +(cw2*tw2*pw2)*table_conc(jg,ip+1,it+1,ic+1))
+            end select
+            optical_depth_fl(jg,jlev,jcol)=optical_depth_fl(jg,jlev,jcol)+contribution
+          end do
+        end do
+      end do
+      !$omp end target teams distribute parallel do
+    end subroutine add_gas
+  end subroutine calc_optical_depth_omp
+
   !---------------------------------------------------------------------
   ! The coefficient tables are read during setup and remain immutable during
   ! radiation calls. The enclosing ckd_model_type must already be present.
@@ -255,6 +585,8 @@ contains
         end do
       end if
     end select
+#elif defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    call map_omp_ckd_tables(this,.true.)
 #endif
   end subroutine create_device_ckd_model
 
@@ -283,8 +615,77 @@ contains
       !$ACC   IF(allocated(this%norm_amplitude_solar_irradiance)) ASYNC(1)
       !$ACC EXIT DATA DELETE(this%rayleigh_molar_scat) IF(allocated(this%rayleigh_molar_scat)) ASYNC(1)
     end select
+#elif defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    call map_omp_ckd_tables(this,.false.)
 #endif
   end subroutine delete_device_ckd_model
+
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+  subroutine map_omp_ckd_tables(this,create)
+    class(ckd_model_type), intent(inout) :: this
+    logical, intent(in) :: create
+    ! Map payloads through explicit-shape arguments. Mapping a component
+    ! directly can map its parent descriptor, making a later IFS mapping
+    ! of the enclosing configuration only partially present.
+    call map_real(size(this%omp_abs),this%omp_abs)
+    call map_real(size(this%omp_gas_parameters),this%omp_gas_parameters)
+    call map_indices(size(this%omp_gas_indices),this%omp_gas_indices)
+    call map_real(size(this%omp_ray),this%omp_ray)
+    call map_real(size(this%temperature1),this%temperature1)
+    if (allocated(this%planck_function)) call map_real(size(this%planck_function),this%planck_function)
+    if (allocated(this%norm_solar_irradiance)) &
+         & call map_real(size(this%norm_solar_irradiance),this%norm_solar_irradiance)
+    if (allocated(this%norm_amplitude_solar_irradiance)) &
+         & call map_real(size(this%norm_amplitude_solar_irradiance),this%norm_amplitude_solar_irradiance)
+  contains
+    subroutine map_real(n,array)
+      integer, intent(in) :: n
+      real(jprb), intent(in) :: array(n)
+      if (create) then
+        !$omp target enter data map(to:array)
+      else
+        !$omp target exit data map(release:array)
+      end if
+    end subroutine map_real
+    subroutine map_indices(n,array)
+      integer, intent(in) :: n,array(n)
+      if (create) then
+        !$omp target enter data map(to:array)
+      else
+        !$omp target exit data map(release:array)
+      end if
+    end subroutine map_indices
+  end subroutine map_omp_ckd_tables
+
+  ! Build once when loading the model. Only immutable lookup data is cached,
+  ! never atmospheric fields or values computed from them.
+  subroutine pack_omp_tables(this)
+    class(ckd_model_type), intent(inout) :: this
+    integer :: jgas,n,k,ntable
+    ntable=0
+    do jgas=1,this%ngas
+      ntable=ntable+max(1,this%single_gas(jgas)%n_mole_frac)
+    end do
+    allocate(this%omp_abs(this%ng,this%npress,this%ntemp,max(1,ntable)), &
+         & this%omp_gas_parameters(3,max(1,this%ngas)),this%omp_gas_indices(4,max(1,this%ngas)),this%omp_ray(this%ng))
+    k=1
+    do jgas=1,this%ngas
+      associate(gas=>this%single_gas(jgas))
+        n=max(1,gas%n_mole_frac)
+        this%omp_gas_indices(:,jgas)=[gas%i_gas_code,gas%i_conc_dependence,k,n]
+        this%omp_gas_parameters(:,jgas)=[gas%reference_mole_frac,gas%log_mole_frac1,gas%d_log_mole_frac]
+        if (gas%i_conc_dependence == IConcDependenceLUT) then
+          this%omp_abs(:,:,:,k:k+n-1)=gas%molar_abs_conc
+        else
+          this%omp_abs(:,:,:,k)=gas%molar_abs
+        end if
+        k=k+n
+      end associate
+    end do
+    this%omp_ray=0.0_jprb
+    if (allocated(this%rayleigh_molar_scat)) this%omp_ray=this%rayleigh_molar_scat
+  end subroutine pack_omp_tables
+#endif
 
   !---------------------------------------------------------------------
   ! Read a complete ecCKD gas optics model from a NetCDF file
@@ -401,6 +802,9 @@ contains
 
     if (lhook) call dr_hook('radiation_ecckd:read_ckd_model',1,hook_handle)
 
+#if defined(OMPGPU) && defined(ECRAD_OMPGPU_ECCKD_TC)
+    call this%pack_omp_tables()
+#endif
   end subroutine read_ckd_model
 
   !---------------------------------------------------------------------
@@ -1126,6 +1530,43 @@ contains
     end do
     !$acc end parallel loop
   end subroutine calc_planck_function_acc
+
+  ! Independent OpenMP-target stepping stone. This host-input/host-output
+  ! interface deliberately transfers current values on every call; it does not
+  ! yet implement the resident-storage contract of the OpenACC routine.
+  subroutine calc_planck_function_omp(this, nt, temperature, planck)
+    class(ckd_model_type), intent(in) :: this
+    integer, intent(in) :: nt
+    real(jprb), intent(in) :: temperature(:)
+    real(jprb), intent(out) :: planck(this%ng,nt)
+    integer :: ng, nplanck, it1, jt, jg
+    real(jprb) :: temperature1, delta_temperature, tindex1, tw1, tw2
+
+    ng = this%ng
+    nplanck = this%nplanck
+    temperature1 = this%temperature1_planck
+    delta_temperature = this%d_temperature_planck
+    associate(table => this%planck_function)
+      !$omp target teams distribute parallel do collapse(2) &
+      !$omp& map(to:temperature,table) map(from:planck) &
+      !$omp& firstprivate(ng,nplanck,temperature1,delta_temperature) private(tindex1,tw1,tw2,it1)
+      do jt = 1,nt
+        do jg = 1,ng
+          tindex1 = (temperature(jt)-temperature1) * (1.0_jprb/delta_temperature)
+          if (tindex1 >= 0) then
+            tindex1 = 1.0_jprb + tindex1
+            it1 = min(int(tindex1),nplanck-1)
+            tw2 = tindex1-it1
+            tw1 = 1.0_jprb-tw2
+            planck(jg,jt) = tw1*table(jg,it1) + tw2*table(jg,it1+1)
+          else
+            planck(jg,jt) = table(jg,1) * (temperature(jt)/temperature1)
+          endif
+        enddo
+      enddo
+      !$omp end target teams distribute parallel do
+    end associate
+  end subroutine calc_planck_function_omp
   
 
   !---------------------------------------------------------------------
