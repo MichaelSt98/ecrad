@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""M-G G1: generate the dual-dialect GPU taumol twin from the CPU source.
+
+The committed CPU taumol unit (e.g. ifsrrtm/rrtm_taumol1.F90) is the
+single source of truth for the per-element arithmetic.  This tool derives
+the `_gpu` twin's executable arithmetic from it (name folding, scalar
+privates, coefficient-layout index order, output permutation, recorded
+term drops) and wraps it in the twin's loop-shell scaffolding, emitting
+the dual-dialect (ACC + OMP + NEC) twin text.
+
+Derivation boundary: every executable statement inside the loop shells
+(the branch pre-statements and the g-point loop bodies) is DERIVED from
+the CPU source at generation time.  The twin's prologue, structural
+shell lines and directives are RECORDED verbatim in taumol_gpu_config.py
+(M-A S5 precedent), extracted from the committed hand twin with asserted
+boundaries.
+
+Gates:
+  --check   statement-sequence equality of the emitted text against the
+            committed hand twin: logical statements (continuations
+            joined over leading AND trailing '&', comments stripped,
+            whitespace collapsed, lower-cased, value-exact literal and
+            relational-operator normalisations) must be IDENTICAL in
+            order and content.  No G0 absorbed classes apply: both sides
+            are already in GPU form.  Statement-level identity plus the
+            dg bitidentity run (C2) establishes compiled-text
+            equivalence for the G2 retirement; the emitted product
+            itself is byte-pinned in tools/s2s/reference/ (two-run
+            determinism), so any emitter change that shifts even a byte
+            is caught.  Wrapping/blank-line/case differences between the
+            product and the hand twin are cosmetic and expected.
+  --emit    write the generated twin.
+  --inventory  signature drift check + segment census.
+
+Usage:
+  python3 tools/s2s/generate_taumol_gpu.py --emit  ifsrrtm/rrtm_taumol1.F90 out.F90
+  python3 tools/s2s/generate_taumol_gpu.py --check ifsrrtm/rrtm_taumol1.F90
+  python3 tools/s2s/generate_taumol_gpu.py --inventory ifsrrtm/rrtm_taumol1.F90
+"""
+
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from taumol_gpu_config import BAND_CONFIGS  # noqa: E402
+
+CONT_FIX = re.compile(r"&\s*$")
+LEAD_AMP = re.compile(r"^&\s*")
+
+
+# ---------------------------------------------------------------------------
+# Statement extraction
+# ---------------------------------------------------------------------------
+
+def strip_comment(line):
+    """Drop a trailing Fortran comment (quote-aware)."""
+    quote = None
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "!":
+            return line[:i]
+    return line
+
+
+def logical_statements(lines, start=0, end=None):
+    """Join continuation lines in [start, end) into (first_line_no, text).
+
+    Comments are stripped, blank lines dropped, trailing '&' removed from
+    continued pieces and a leading '&' removed from continuation pieces
+    (free-form style used by both the CPU sources and the twins).
+    """
+    end = len(lines) if end is None else end
+    out = []
+    buf = ""
+    first = None
+    for no in range(start, end):
+        code = strip_comment(lines[no]).strip()
+        if not code:
+            continue
+        piece = CONT_FIX.sub("", code).strip()
+        if first is None:
+            first = no + 1
+            buf = piece
+        else:
+            buf = buf + " " + LEAD_AMP.sub("", piece)
+        if not CONT_FIX.search(code):
+            out.append((first, buf))
+            buf = ""
+            first = None
+    if buf:
+        out.append((first, buf))
+    return out
+
+
+def parse_cpu_signature(lines):
+    for _, text in logical_statements(lines):
+        m = re.match(r"^SUBROUTINE\s+(\w+)\s*\((.*)\)\s*$", text, re.I)
+        if m:
+            return m.group(1).upper(), [a.strip() for a in m.group(2).split(",") if a.strip()]
+    raise SystemExit("could not parse CPU subroutine statement")
+
+
+def extract_branch_bodies(lines, cfg):
+    """Extract the lower/upper branch statement lists from the CPU unit.
+
+    The CPU body is a DO JLAY / DO JLON nest with one IF block per branch
+    (per the recorded branch markers).  Within each block: scalar
+    pre-statements (possibly with nested IFs) followed by the g-point
+    loop.  Returns {"lower": [...], "upper": [...]} as statement lists.
+    """
+    start_line = None
+    for fst, text in logical_statements(lines):
+        if re.match(r"^DO\s+JLAY\s*=\s*1\s*,\s*KLEV\s*$", text, re.I):
+            start_line = fst - 1
+            break
+    if start_line is None:
+        raise SystemExit("CPU DO JLAY loop not found")
+
+    stmts = [t for _, t in logical_statements(lines, start_line)]
+    branches = {}
+    for key, marker in cfg["branch_markers"].items():
+        pat = re.compile(marker, re.I)
+        body = []
+        inside = False
+        depth = 0
+        for text in stmts:
+            if not inside:
+                if pat.match(text):
+                    inside = True
+                    depth = 0
+                continue
+            if re.match(r"^IF\b.*\bTHEN\s*$", text, re.I):
+                depth += 1
+            elif re.match(r"^END\s*IF\s*$", text, re.I):
+                if depth == 0:
+                    branches[key] = body
+                    inside = False
+                    continue
+                depth -= 1
+            body.append(text)
+        if inside:
+            raise SystemExit("unterminated branch %s" % key)
+    if set(branches) != set(cfg["branch_markers"]):
+        raise SystemExit("branches not all found: %s" % sorted(branches))
+    return branches
+
+
+def split_ig_loop(body_stmts):
+    """Split a branch body into (pre_statements, ig_head, ig_body)."""
+    pre = []
+    for i, text in enumerate(body_stmts):
+        if re.match(r"^DO\s+IG\s*=\s*1\s*,\s*NG\d+\s*$", text, re.I):
+            ig_body = []
+            for text2 in body_stmts[i + 1:]:
+                if re.match(r"^ENDDO\s*$", text2, re.I):
+                    return pre, body_stmts[i], ig_body
+                ig_body.append(text2)
+            raise SystemExit("unterminated g-point loop")
+        pre.append(text)
+    raise SystemExit("g-point loop not found in branch body")
+
+
+# ---------------------------------------------------------------------------
+# Statement transformation (CPU form -> twin form)
+# ---------------------------------------------------------------------------
+
+def fold_names(text, renames):
+    return re.sub(r"[A-Za-z_][A-Za-z_0-9]*",
+                  lambda m: renames.get(m.group(0), m.group(0)), text)
+
+
+def strip_scratch_subscript(text, scratch):
+    for name in scratch:
+        text = re.sub(r"\b%s\s*\(\s*lay\s*\)" % name, name, text)
+    return text
+
+
+def swap_table_indices(text, tables):
+    # CPU writes tab(ig, <index>); the twin writes tab(<index>, ig) and
+    # the layout header macro permutes back to the g-leading storage.
+    for tab in tables:
+        text = re.sub(r"\b%s\s*\(\s*ig\s*,\s*([^,()]+)\)" % tab,
+                      r"%s(\1,ig)" % tab, text)
+    return text
+
+
+def permute_outputs(text, outputs):
+    for name, order in outputs.items():
+        text = re.sub(r"\b%s\s*\(\s*ig\s*,\s*jl\s*,\s*lay\s*\)" % name,
+                      "%s(%s)" % (name, ",".join(order)), text)
+    return text
+
+
+def apply_drop_terms(text, drop_terms):
+    for _desc, pattern in drop_terms:
+        new = re.sub(pattern, r"\1", text)
+        if new != text:
+            return new.strip()
+    return text
+
+
+def transform_statement(text, cfg):
+    text = fold_names(text.lower(), cfg["renames"])
+    text = strip_scratch_subscript(text, cfg["scratch_scalars"])
+    text = swap_table_indices(text, cfg["tables_swap"])
+    text = permute_outputs(text, cfg["outputs"])
+    text = apply_drop_terms(text, cfg["drop_terms"])
+    # The twin spells the bare unit literal with the kind suffix; the CPU
+    # form `x = 1.` is value-equal to the twin's `x = 1.0_JPRB`.
+    text = re.sub(r"^([a-z0-9_]+\s*=\s*)1\.\s*$", r"\g<1>1.0_jprb", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def reflow(text, indent, width=100):
+    """Wrap a logical statement at `width` with & continuations."""
+    words = text.split(" ")
+    cont_indent = indent + 5
+    limits = [width - indent, width - cont_indent - 2]
+    lines = []
+    cur = ""
+    li = 0
+    for w in words:
+        if not cur:
+            cur = w
+        elif len(cur) + 1 + len(w) <= limits[li]:
+            cur += " " + w
+        else:
+            lines.append(cur)
+            cur = w
+            li = 1
+    lines.append(cur)
+    out = [" " * indent + lines[0] + (" &" if len(lines) > 1 else "")]
+    for ln in lines[1:-1]:
+        out.append(" " * cont_indent + "& " + ln + " &")
+    if len(lines) > 1:
+        out.append(" " * cont_indent + "& " + lines[-1])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Emission
+# ---------------------------------------------------------------------------
+
+def derive_branch(body_stmts, cfg, indent, shell):
+    """Emit one derived block: pre-statements, shell, g-point loop.
+
+    Simple nesting (IF...THEN / ELSE / END IF) inside the pre-statements
+    is re-indented by two spaces per level, matching the twin's style.
+    """
+    pre, ig_head, ig_body = split_ig_loop(body_stmts)
+    out = []
+    depth = 0
+    for text in pre:
+        t = transform_statement(text, cfg)
+        if re.match(r"^IF\b.*\bTHEN$", t, re.I):
+            out += reflow(t, indent + 2 * depth)
+            depth += 1
+        elif re.match(r"^(END\s*IF|ELSE)\b", t, re.I):
+            depth = max(0, depth - 1)
+            out += reflow(t, indent + 2 * depth)
+        else:
+            out += reflow(t, indent + 2 * depth)
+    out.extend(shell)
+    out.append(" " * indent + transform_statement(ig_head, cfg))
+    for text in ig_body:
+        out += reflow(transform_statement(text, cfg), indent + 2)
+    out.append(" " * indent + "enddo")
+    return out
+
+
+def emit_unit(cfg, branches):
+    parts = []
+    for seg in cfg["segments"]:
+        if seg[0] == "verbatim":
+            parts.append(seg[1])
+        elif seg[0] == "derived":
+            _, key, indent, shell = seg
+            parts.append("\n".join(derive_branch(branches[key], cfg, indent, shell)))
+        else:
+            raise SystemExit("unknown segment kind %r" % (seg[0],))
+    return "\n".join(parts) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Statement-equality gate
+# ---------------------------------------------------------------------------
+
+def normalized_statements(text):
+    stmts = []
+    for _, s in logical_statements(text.split("\n")):
+        s = re.sub(r"\s+", " ", s).strip().lower()
+        s = re.sub(r"\s*,\s*", ",", s)
+        s = re.sub(r"(?<![\w.])1\.(?![\d_])", "1.0", s)
+        for a, b in ((".lt.", "<"), (".gt.", ">"), (".le.", "<="), (".ge.", ">=")):
+            s = re.sub(r"\.%s\." % a[1:-1], b, s)
+        s = re.sub(r"\bend\s+do\b", "enddo", s)
+        stmts.append(s)
+    return stmts
+
+
+def statement_gate(emitted, twin_path):
+    twin_text = "\n".join(read_lines(twin_path))
+    a = normalized_statements(emitted)
+    b = normalized_statements(twin_text)
+    if a == b:
+        print("statement gate: IDENTICAL (%d statements)" % len(a))
+        return 0
+    print("statement gate: DIFFER (%d vs %d statements)" % (len(a), len(b)))
+    shown = 0
+    for i in range(max(len(a), len(b))):
+        x = a[i] if i < len(a) else "<missing>"
+        y = b[i] if i < len(b) else "<missing>"
+        if x != y:
+            print("  diff at statement %d:" % i)
+            print("   emitted: %s" % x)
+            print("   twin   : %s" % y)
+            shown += 1
+            if shown >= 8:
+                break
+    return 1
+
+
+# ---------------------------------------------------------------------------
+# Modes
+# ---------------------------------------------------------------------------
+
+def read_lines(path):
+    with open(path) as f:
+        return f.read().split("\n")
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] not in ("--emit", "--check", "--inventory"):
+        raise SystemExit(__doc__)
+    mode = argv[0]
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    src = argv[1] if os.path.isabs(argv[1]) else os.path.join(root, argv[1])
+
+    base = os.path.basename(src)
+    m = re.match(r"(rrtm|srtm)_taumol(\d+)\.F90$", base)
+    if not m:
+        raise SystemExit("unexpected taumol file name: %s" % base)
+    key = "%s_taumol%d" % (m.group(1), int(m.group(2)))
+    if key not in BAND_CONFIGS:
+        raise SystemExit("no band config for %s" % key)
+    cfg = BAND_CONFIGS[key]
+
+    lines = read_lines(src)
+    _name, cpu_args = parse_cpu_signature(lines)
+    if cpu_args != cfg["cpu_args"]:
+        print("SIGNATURE DRIFT for %s:" % key)
+        print("  config: %s" % cfg["cpu_args"])
+        print("  parsed: %s" % cpu_args)
+        return 1
+
+    if mode == "--inventory":
+        kinds = [s[0] for s in cfg["segments"]]
+        print("%s: signature OK (%d args); %d segments (%d verbatim, %d derived)"
+              % (key, len(cpu_args), len(kinds), kinds.count("verbatim"),
+                 kinds.count("derived")))
+        for seg in cfg["segments"]:
+            if seg[0] == "derived":
+                print("  derived %-5s indent=%d shell=%d line(s)"
+                      % (seg[1], seg[2], len(seg[3])))
+        return 0
+
+    branches = extract_branch_bodies(lines, cfg)
+    emitted = emit_unit(cfg, branches)
+
+    if mode == "--emit":
+        with open(argv[2], "w") as f:
+            f.write(emitted)
+        print("wrote %s" % argv[2])
+        return 0
+
+    return statement_gate(emitted, os.path.join(root, cfg["twin_file"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

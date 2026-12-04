@@ -327,6 +327,46 @@ only)`, `RECORDED-DEVIATION (accepted set)` — band 7's specparm forms
 run_s2s_validation.sh`; see ECRAD_GPU_PORTING.md §6 for the full G0
 finding.
 
+## generate_taumol_gpu.py (+ taumol_gpu_config.py)
+
+M-G G1 generator: emits the dual-dialect (ACC + OMP + NEC) `_gpu` twin
+of a taumol band FROM the directive-free CPU unit, which stays the
+single source of truth for the band's arithmetic.  Everything inside
+the loop shells (branch pre-statements, g-point loop bodies) is
+DERIVED at generation time (name folding, `IND0(JLAY)`-style
+layer-indexed scratch -> scalar privates, `(g,index)` -> `(index,g)`
+coefficient access with the layout header macro permuting storage,
+output index permutation, recorded term drops such as the aerosol
+`+ P_TAUAERL`); the twin's prologue, directives, cpp guards and shell
+lines are RECORDED verbatim in `taumol_gpu_config.py` as byte-exact
+slices extracted from the committed hand twin with content-anchored,
+asserted boundaries — so the config stays self-contained when G2
+retires the twins.
+
+Gates (both must be green before any product is used):
+
+```
+python3 tools/s2s/generate_taumol_gpu.py --check ifsrrtm/rrtm_taumol1.F90
+```
+
+`--check` requires STATEMENT-SEQUENCE equality with the hand twin
+(continuations joined, comments stripped, whitespace/case collapsed,
+value-exact literal and relational-op normalisations — no G0 absorbed
+classes apply since both sides are already in GPU form).  Second gate
+(dev-time harness, `/tmp`-ephemeral today): preprocessed-text
+equivalence against the twin under the build's exact DEFINES/FLAGS for
+each environment (omp / acc / cpu), continuation-joined and
+normalised — this covers directives and declarations as well and is
+the strongest static equivalence available.  Compiling the product
+requires the MATCHING build's module directory (`-I
+build-tc-node-sp/radiation.sp/module` for ACC etc.): the device
+attributes of the coefficient-table modules are backend-specific, and
+mixing them raises spurious `default(none)` presence errors.
+
+Products are byte-pinned in `reference/` (two-run determinism) when a
+band is accepted (C2).  `--inventory` reports the signature drift
+check and segment census.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
