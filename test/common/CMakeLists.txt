@@ -40,6 +40,16 @@ if( Python3_FOUND )
             ARGS "${LOKI_PYTHON}" "${CMAKE_SOURCE_DIR}"
         )
     endif()
+    # Taumol twin generation gate (M-G G1): stdlib-only generator,
+    # Loki-free.  Regenerates every configured band twice
+    # (determinism), pins the products byte-exact against
+    # tools/s2s/reference/, and runs the statement gate and signature
+    # drift checks against the committed hand twins.
+    ecbuild_add_test(
+        TARGET ecrad_s2s_taumol_generation
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/run_s2s_taumol_check.sh"
+        ARGS "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}"
+    )
 endif()
 
 # Set-up Python environment to enable the nccmp.py script
