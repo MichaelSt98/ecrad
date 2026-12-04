@@ -2,7 +2,11 @@
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_tripleclouds_overlap
   use parkind1, only : jprb
+#if defined(_OPENACC)
   use openacc, only : acc_on_device, acc_device_host
+#elif defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#endif
   use radiation_overlap, only : calc_overlap_matrices, calc_tripleclouds_overlap_acc
   implicit none
   integer, parameter :: ncol=5,nlev=4,first=2,last=4
@@ -27,10 +31,17 @@ program acc_tripleclouds_overlap
   ch=-1.0_jprb
   cd=-1.0_jprb
   !$acc enter data copyin(fracs,op,cd) create(ud,vd)
+#if defined(_OPENACC)
   !$acc serial copyout(on_host)
-  on_host=0
-  if (acc_on_device(acc_device_host)) on_host=1
+  on_host = 0
+  if (acc_on_device(acc_device_host)) on_host = 1
   !$acc end serial
+#elif defined(OMPGPU)
+  on_host = 0
+  !$omp target map(tofrom: on_host)
+  if (omp_is_initial_device()) on_host = 1
+  !$omp end target
+#endif
 #if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
 #endif

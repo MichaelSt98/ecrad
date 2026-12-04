@@ -2,7 +2,11 @@
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_ecckd_interface_planck
   use parkind1, only : jprb
+#if defined(_OPENACC)
   use openacc, only : acc_on_device, acc_device_host
+#elif defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#endif
   use radiation_config, only : config_type, IGasModelECCKD
   use radiation_ecckd_interface, only : gas_optics
   use radiation_gas, only : gas_type, IVolumeMixingRatio
@@ -62,10 +66,17 @@ program acc_ecckd_interface_planck
   call config%gas_optics_sw%create_device()
   !$acc enter data copyin(thermodynamics%pressure_hl,thermodynamics%temperature_hl, &
   !$acc single_level%skin_temperature,gas%mixing_ratio,albedo) create(od_lw,od_sw,ssa_sw,incoming,planck,emission)
+#if defined(_OPENACC)
   !$acc serial copyout(on_host)
-  on_host=0
-  if (acc_on_device(acc_device_host)) on_host=1
+  on_host = 0
+  if (acc_on_device(acc_device_host)) on_host = 1
   !$acc end serial
+#elif defined(OMPGPU)
+  on_host = 0
+  !$omp target map(tofrom: on_host)
+  if (omp_is_initial_device()) on_host = 1
+  !$omp end target
+#endif
 #if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
 #endif

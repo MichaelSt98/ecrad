@@ -1,7 +1,11 @@
 ! (C) Copyright 2026- ECMWF.
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_general_cloud_optics
+#if defined(_OPENACC)
   use openacc, only : acc_on_device, acc_device_host
+#elif defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#endif
   use parkind1, only : jprb
   use radiation_general_cloud_optics_data, only : general_cloud_optics_type
   implicit none
@@ -34,10 +38,17 @@ program acc_general_cloud_optics
   tol=100.0_jprb*epsilon(1.0_jprb)
   !$acc enter data copyin(optics,fraction,water,radius) create(dev_od,dev_scat,dev_g)
   call optics%create_device()
+#if defined(_OPENACC)
   !$acc serial copyout(on_host)
-  on_host=0
-  if (acc_on_device(acc_device_host)) on_host=1
+  on_host = 0
+  if (acc_on_device(acc_device_host)) on_host = 1
   !$acc end serial
+#elif defined(OMPGPU)
+  on_host = 0
+  !$omp target map(tofrom: on_host)
+  if (omp_is_initial_device()) on_host = 1
+  !$omp end target
+#endif
 #if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
 #endif

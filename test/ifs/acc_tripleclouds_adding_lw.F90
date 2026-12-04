@@ -3,7 +3,11 @@
 program acc_tripleclouds_adding_lw
   use parkind1, only : jprb
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+#if defined(_OPENACC)
   use openacc, only : acc_on_device, acc_device_host
+#elif defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#endif
   use radiation_tc_lw_kernels, only : tripleclouds_adding_up_lw_acc, tripleclouds_sweep_down_lw_acc, &
        & tripleclouds_block_sweep_lw_acc
   use radiation_matrix, only : singlemat_x_vec
@@ -84,10 +88,17 @@ program acc_tripleclouds_adding_lw
     end do
   end do
   !$acc enter data copyin(top,clear,frac,u,v,refl,trans,su,sd,emission,albedo) create(ta,ts)
+#if defined(_OPENACC)
   !$acc serial copyout(on_host)
-  on_host=0
-  if (acc_on_device(acc_device_host)) on_host=1
+  on_host = 0
+  if (acc_on_device(acc_device_host)) on_host = 1
   !$acc end serial
+#elif defined(OMPGPU)
+  on_host = 0
+  !$omp target map(tofrom: on_host)
+  if (omp_is_initial_device()) on_host = 1
+  !$omp end target
+#endif
 #if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
 #endif

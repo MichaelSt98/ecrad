@@ -1,7 +1,11 @@
 ! (C) Copyright 2026- ECMWF.
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_tripleclouds_regions
+#if defined(_OPENACC)
   use openacc, only : acc_on_device, acc_device_host
+#elif defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#endif
   use parkind1, only : jprb
   use radiation_regions, only : calc_region_properties, calc_tripleclouds_regions_acc, &
        & calc_tripleclouds_cloud_flags_acc
@@ -28,10 +32,17 @@ program acc_tripleclouds_regions
   fsd(4,4)=5.0_jprb
   tol=100.0_jprb*epsilon(1.0_jprb)
   !$acc enter data copyin(fraction,fsd) create(dev_frac,dev_scale)
+#if defined(_OPENACC)
   !$acc serial copyout(on_host)
-  on_host=0
-  if (acc_on_device(acc_device_host)) on_host=1
+  on_host = 0
+  if (acc_on_device(acc_device_host)) on_host = 1
   !$acc end serial
+#elif defined(OMPGPU)
+  on_host = 0
+  !$omp target map(tofrom: on_host)
+  if (omp_is_initial_device()) on_host = 1
+  !$omp end target
+#endif
 #if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
 #endif

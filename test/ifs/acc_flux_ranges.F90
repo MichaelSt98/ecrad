@@ -2,14 +2,25 @@
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_flux_ranges
   use parkind1, only : jprb
+#if defined(_OPENACC)
   use openacc, only : acc_on_device, acc_device_host
+#elif defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#endif
   use radiation_flux, only : flux_type, sum_surf_band_omp, canopy_nearest_gpu, sum_surf_lw_band_gpu
   implicit none
   logical :: on_host
 
+#if defined(_OPENACC)
   !$acc serial copyout(on_host)
   on_host = acc_on_device(acc_device_host)
   !$acc end serial
+#elif defined(OMPGPU)
+  on_host = .true.
+  !$omp target map(tofrom: on_host)
+  on_host = omp_is_initial_device()
+  !$omp end target
+#endif
   if (on_host) error stop 'Flux aggregation test requires device execution'
 
   call test_case(1, 8, 5, 8)

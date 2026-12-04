@@ -2,7 +2,11 @@
 ! Licensed under the Apache Licence Version 2.0; see COPYING.
 program acc_general_cloud_interface
   use parkind1, only : jprb
+#if defined(_OPENACC)
   use openacc, only : acc_on_device, acc_device_host
+#elif defined(OMPGPU)
+  use omp_lib, only : omp_is_initial_device
+#endif
   use ieee_arithmetic, only : ieee_is_finite
   use radiation_config, only : config_type
   use radiation_cloud, only : cloud_type
@@ -55,10 +59,17 @@ program acc_general_cloud_interface
     call config%cloud_optics_lw(jtype)%create_device()
     call config%cloud_optics_sw(jtype)%create_device()
   end do
+#if defined(_OPENACC)
   !$acc serial copyout(on_host)
-  on_host=0
-  if (acc_on_device(acc_device_host)) on_host=1
+  on_host = 0
+  if (acc_on_device(acc_device_host)) on_host = 1
   !$acc end serial
+#elif defined(OMPGPU)
+  on_host = 0
+  !$omp target map(tofrom: on_host)
+  if (omp_is_initial_device()) on_host = 1
+  !$omp end target
+#endif
 #if defined(_OPENACC)
   if (on_host /= 0) error stop 'device execution required'
 #endif
