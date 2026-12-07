@@ -176,14 +176,20 @@ def fold_names(text, renames):
 
 def strip_scratch_subscript(text, scratch):
     for name in scratch:
-        text = re.sub(r"\b%s\s*\(\s*lay\s*\)" % name, name, text)
+        text = re.sub(r"\b%s\s*\(\s*(?:lay|jl\s*,\s*lay)\s*\)" % name,
+                      name, text)
     return text
 
 
 def swap_table_indices(text, tables):
-    # CPU writes tab(ig, <index>); the twin writes tab(<index>, ig) and
-    # the layout header macro permutes back to the g-leading storage.
+    # CPU writes tab(ig, <index>) / tab(ig, <j>, <index>); the twin
+    # moves the g-point index to the LAST position and keeps the
+    # remaining indices in CPU order: tab(<index>, ig) /
+    # tab(<j>, <index>, ig).  The layout header macro permutes the
+    # declaration back to the g-leading storage.
     for tab in tables:
+        text = re.sub(r"\b%s\s*\(\s*ig\s*,\s*([^,()]+),\s*([^,()]+)\)" % tab,
+                      r"%s(\1,\2,ig)" % tab, text)
         text = re.sub(r"\b%s\s*\(\s*ig\s*,\s*([^,()]+)\)" % tab,
                       r"%s(\1,ig)" % tab, text)
     return text
@@ -191,7 +197,10 @@ def swap_table_indices(text, tables):
 
 def permute_outputs(text, outputs):
     for name, order in outputs.items():
-        text = re.sub(r"\b%s\s*\(\s*ig\s*,\s*jl\s*,\s*lay\s*\)" % name,
+        # CPU order is (ig, jl, lay) with an optional recorded g-point
+        # offset prefix on the first index (NGS1+IG in bands 2+); the
+        # replacement uses the recorded twin order verbatim.
+        text = re.sub(r"\b%s\s*\(\s*(?:ngs\d+\+)?ig\s*,\s*jl\s*,\s*lay\s*\)" % name,
                       "%s(%s)" % (name, ",".join(order)), text)
     return text
 
@@ -210,10 +219,96 @@ def transform_statement(text, cfg):
     text = swap_table_indices(text, cfg["tables_swap"])
     text = permute_outputs(text, cfg["outputs"])
     text = apply_drop_terms(text, cfg["drop_terms"])
+    # The twin spells `ELSEIF (...) THEN` as `ELSE IF (...) THEN`.
+    text = re.sub(r"\belseif\b", "else if", text)
+    # G0 bit-preserving class: MOD(x, 1.0_JPRB) == the twin's MOD1(x)
+    # helper (x - AINT(x), exact for the non-negative arguments here).
+    # MOD1 is a preprocessor macro defined in the twin prologue, so the
+    # call site must use the macro's uppercase spelling or it slips
+    # through preprocessing as an undefined external call.
+    if cfg.get("mod1_names"):
+        names = "|".join(cfg["mod1_names"])
+        text = re.sub(r"\bmod\s*\(\s*(%s)\s*,\s*1\.0_jprb\s*\)" % names,
+                      r"MOD1(\1)", text)
     # The twin spells the bare unit literal with the kind suffix; the CPU
     # form `x = 1.` is value-equal to the twin's `x = 1.0_JPRB`.
     text = re.sub(r"^([a-z0-9_]+\s*=\s*)1\.\s*$", r"\g<1>1.0_jprb", text)
+    # Band-3 class: the fp-chain unit literals are spelled with the bare
+    # integer `1` in the CPU (`p = fs - 1`, `fk1 = 1 - p - ...`) where
+    # the twin uses 1._JPRB; the exact value converts either way.
+    if cfg.get("real_one_literals"):
+        text = re.sub(r"^(p)\s*=\s*(fs1?)\s*-\s*1$", r"\1 = \2 - 1._jprb", text)
+        text = re.sub(r"^(fk1)\s*=\s*1\s*-\s*(.+)$", r"\1 = 1._jprb - \2", text)
+    # Normalise assignment spacing: the CPU spells some assignments
+    # without whitespace around `=` (`JPL= 1 + ...`), the twin spaces
+    # them.  Token-boundary anchored, so `>=`/`<=` are untouched.
+    text = re.sub(r"\b([a-z0-9_]+)\s*=\s*", r"\1 = ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def fuse_clamps(stmts, cfg):
+    """Fuse `x = <expr>` + clamp into `x = min(<expr>, oneminus)`.
+
+    G0 bit-preserving class (clamp fusion): the twin evaluates the
+    species ratio and its clamp in one statement.  Both recorded clamp
+    forms of the CPU sources are fused:
+      x = MIN(P_ONEMINUS, x)            and
+      IF (x >= P_ONEMINUS) x = P_ONEMINUS
+    """
+    if not cfg.get("clamp_fusion"):
+        return stmts
+    out = []
+    for s in stmts:
+        m = (re.match(r"^([a-z0-9_]+)\s*=\s*min\(oneminus,\s*\1\)$", s)
+             or re.match(r"^if \(([a-z0-9_]+) >= oneminus\) \1\s*=\s*oneminus$",
+                         s))
+        if m:
+            var = m.group(1)
+            for i in range(len(out) - 1, -1, -1):
+                m2 = re.match(r"^%s\s*=\s*(.+)$" % var, out[i])
+                if m2 and not out[i].startswith("min("):
+                    out[i] = "%s = min(%s,oneminus)" % (var, m2.group(1))
+                    break
+            else:
+                raise SystemExit("clamp fusion: no assignment found for %s" % var)
+            continue
+        out.append(s)
+    return out
+
+
+def drop_statements(stmts, patterns):
+    """Remove whole statements matching any recorded regex."""
+    pats = [re.compile(p, re.I) for p in patterns]
+    return [s for s in stmts if not any(p.match(s) for p in pats)]
+
+
+def drop_blocks(stmts, patterns):
+    """Remove whole IF blocks whose opening statement matches a regex.
+
+    Depth-aware: from a matching `IF (...) THEN` to its matching
+    `ENDIF`, including nested blocks.  Used for the band-3 ig-body
+    tau_major chains, which the twin hoists out of the g-point loop.
+    """
+    pats = [re.compile(p, re.I) for p in patterns]
+    out = []
+    skip_depth = None
+    for s in stmts:
+        if skip_depth is not None:
+            if re.match(r"^IF\b.*\bTHEN$", s, re.I):
+                skip_depth += 1
+            elif re.match(r"^END\s*IF$", s, re.I):
+                if skip_depth == 0:
+                    skip_depth = None
+                else:
+                    skip_depth -= 1
+            continue
+        if any(p.match(s) for p in pats) and re.match(r"^IF\b.*\bTHEN$", s, re.I):
+            skip_depth = 0
+            continue
+        out.append(s)
+    if skip_depth is not None:
+        raise SystemExit("drop_blocks: unterminated block")
+    return out
 
 
 def reflow(text, indent, width=100):
@@ -246,29 +341,62 @@ def reflow(text, indent, width=100):
 # Emission
 # ---------------------------------------------------------------------------
 
-def derive_branch(body_stmts, cfg, indent, shell):
-    """Emit one derived block: pre-statements, shell, g-point loop.
+def derive_branch(body_stmts, cfg, indent, shell, midtext=""):
+    """Emit one derived block: pre-statements, [recorded midtext],
+    shell, g-point loop.
 
-    Simple nesting (IF...THEN / ELSE / END IF) inside the pre-statements
-    is re-indented by two spaces per level, matching the twin's style.
+    Simple nesting (IF...THEN / ELSE IF / ELSE / END IF) inside the
+    pre-statements is re-indented by two spaces per level, matching the
+    twin's style.  `else_insertions` appends recorded statements (GPU
+    privatization zero-inits) at the end of the recorded ELSE branch,
+    just before the chain's END IF.  `drop_blocks` removes whole CPU
+    IF blocks from the g-point body (the twin hoists them out as
+    recorded midtext).
     """
     pre, ig_head, ig_body = split_ig_loop(body_stmts)
+    ig_body = drop_blocks(ig_body, cfg.get("drop_blocks", []))
+    pre = [transform_statement(t, cfg) for t in pre]
+    pre = drop_statements(pre, cfg.get("drop_statements", []))
+    pre = fuse_clamps(pre, cfg)
+    ig_body = [transform_statement(t, cfg) for t in ig_body]
+    ig_body = drop_statements(ig_body, cfg.get("drop_statements", []))
+    ig_body = fuse_clamps(ig_body, cfg)
     out = []
     depth = 0
-    for text in pre:
-        t = transform_statement(text, cfg)
+    if_stack = []
+    for t in pre:
         if re.match(r"^IF\b.*\bTHEN$", t, re.I):
             out += reflow(t, indent + 2 * depth)
             depth += 1
-        elif re.match(r"^(END\s*IF|ELSE)\b", t, re.I):
+            if_stack.append(t)
+        elif re.match(r"^ELSE\s+IF\b.*\bTHEN$", t, re.I):
             depth = max(0, depth - 1)
+            out += reflow(t, indent + 2 * depth)
+            depth += 1
+        elif re.match(r"^ELSE\b", t, re.I):
+            depth = max(0, depth - 1)
+            out += reflow(t, indent + 2 * depth)
+            depth += 1
+        elif re.match(r"^END\s*IF$", t, re.I):
+            # `else_insertions` land at the END of the recorded ELSE
+            # branch, just before the chain's END IF (GPU privatization
+            # zero-inits follow the CPU's ELSE-body statements).
+            for ins in cfg.get("else_insertions", []):
+                if if_stack and re.search(ins["chain_if"], if_stack[-1], re.I):
+                    for st in ins["stmts"]:
+                        out += reflow(st, indent + 2 * depth)
+            depth = max(0, depth - 1)
+            if if_stack:
+                if_stack.pop()
             out += reflow(t, indent + 2 * depth)
         else:
             out += reflow(t, indent + 2 * depth)
+    if midtext:
+        out.extend(midtext.split("\n"))
     out.extend(shell)
     out.append(" " * indent + transform_statement(ig_head, cfg))
-    for text in ig_body:
-        out += reflow(transform_statement(text, cfg), indent + 2)
+    for t in ig_body:
+        out += reflow(t, indent + 2)
     out.append(" " * indent + "enddo")
     return out
 
@@ -279,8 +407,10 @@ def emit_unit(cfg, branches):
         if seg[0] == "verbatim":
             parts.append(seg[1])
         elif seg[0] == "derived":
-            _, key, indent, shell = seg
-            parts.append("\n".join(derive_branch(branches[key], cfg, indent, shell)))
+            _, key, indent, shell = seg[:4]
+            midtext = seg[4] if len(seg) > 4 else ""
+            parts.append("\n".join(
+                derive_branch(branches[key], cfg, indent, shell, midtext)))
         else:
             raise SystemExit("unknown segment kind %r" % (seg[0],))
     return "\n".join(parts) + "\n"
@@ -295,6 +425,12 @@ def normalized_statements(text):
     for _, s in logical_statements(text.split("\n")):
         s = re.sub(r"\s+", " ", s).strip().lower()
         s = re.sub(r"\s*,\s*", ",", s)
+        # Spacing around arithmetic operators and assignments is
+        # cosmetic: the CPU and the hand twins disagree (e.g. the
+        # band-3 twin spells `jpl= 1` in the upper loops but
+        # `jpl = 1` in the lower one), so both sides are normalised.
+        s = re.sub(r"\s*([+\-*/])\s*", r"\1", s)
+        s = re.sub(r"\b([a-z0-9_]+)\s*=\s*", r"\1 = ", s)
         s = re.sub(r"(?<![\w.])1\.(?![\d_])", "1.0", s)
         for a, b in ((".lt.", "<"), (".gt.", ">"), (".le.", "<="), (".ge.", ">=")):
             s = re.sub(r"\.%s\." % a[1:-1], b, s)
