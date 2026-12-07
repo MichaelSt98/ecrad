@@ -506,6 +506,19 @@ tolerates the twins' `DO ig = 1 , ngN` spacing; both gates gained the
 `if(`-spacing and `)=`-spacing normalisations (cosmetic, symmetric;
 the committed products are byte-unchanged).
 
+Bands 26-29 (class C) added the third SW scaffold: three flat
+regions, no cpp guard, and NO `I_LAY_NEXT` scratch.  Bands 27/28/29
+keep the solfr detection and the sfluxzen write in the upper branch
+(the CPU spells both, so the derived upper body carries them; all
+three regions are COLLAPSE(2) in the CPU's own loop order).  Band 26
+(k_laytrop init, no detection, sfluxzen in the lower ig body) has a
+COLLAPSE(3) lower region in the CPU's i_lay/iplon/ig order —
+derivable — and a COLLAPSE(3) upper with ig outermost that the twin
+restructured; its statements are a verbatim twin slice, as in class
+B.  With these four bands the SW family is complete: all 14 SW
+products are generated, pinned, and runtime-proven alongside the 16
+LW products.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
