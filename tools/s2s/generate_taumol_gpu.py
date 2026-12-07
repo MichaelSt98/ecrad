@@ -650,9 +650,15 @@ def normalized_statements(text):
         s = re.sub(r"(?<![\w.])1\.(?![\d_])", "1.0", s)
         # Whitespace just inside parentheses is cosmetic the same way
         # (the band-17 CPU spells `... P_FAC11(IPLON,I_LAY) ) + ...`,
-        # the twin drops the space).
+        # the twin drops the space).  So is the space after the `if`
+        # keyword (bands 20/25 spell `IF(i_lay == ...)`, the products
+        # spell `if (i_lay == ...)`.
         s = re.sub(r"\(\s+", "(", s)
         s = re.sub(r"\s+\)", ")", s)
+        s = re.sub(r"\bif\s*\(", "if (", s)
+        # ... and assignment spacing when the left-hand side ends in a
+        # close paren (band 20/25 twins spell `p_sfluxzen(iplon,ig)=...`).
+        s = re.sub(r"\)\s*=(?!=)\s*", ") = ", s)
         for a, b in ((".lt.", "<"), (".gt.", ">"), (".le.", "<="), (".ge.", ">=")):
             s = re.sub(r"\.%s\." % a[1:-1], b, s)
         s = re.sub(r"\bend\s+do\b", "enddo", s)

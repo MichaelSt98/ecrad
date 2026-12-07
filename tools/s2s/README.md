@@ -487,6 +487,25 @@ pinned LW products are byte-unchanged.  Band 17's upper construct-2
 carries the speccomb chain, so the verbatim head segment ends at the
 `DO iplon` loop head instead of the first `ind0 =` line.
 
+Bands 18-25 (class B) added the second SW scaffold: the twin
+restructures the solfr bookkeeping (a `k_laytrop` column init, an
+OMP-only pre-loop-2 detection construct, the detection inline in the
+ACC lower and mixed-lower variants, and a flat dual-dialect upper).
+The derived lower body is emitted twice from the CPU's lower branch —
+with the detection dropped for the OMP variant (pre-loop-2 owns it)
+and kept for the ACC variant — and the mixed region derives both
+variants.  The CPUs hoist the detection's upper index into an
+`I_LAY_NEXT` scratch whose store sits outside the branch slices; a
+recorded value-equal replacement spells it `i_lay+1` like the twins.
+Bands 23/25 (the O3 bands) restructure their upper region into a flat
+COLLAPSE(3) ig-outermost constant writer that no longer follows the
+CPU's loop organisation; those two-loop statements are kept as a
+verbatim twin slice.  Band 22 (O2) suffixes its decimal/exponent
+real literals `_jprb` (recorded replacement); the ig-loop head regex
+tolerates the twins' `DO ig = 1 , ngN` spacing; both gates gained the
+`if(`-spacing and `)=`-spacing normalisations (cosmetic, symmetric;
+the committed products are byte-unchanged).
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
