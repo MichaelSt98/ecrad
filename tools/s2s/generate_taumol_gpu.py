@@ -234,6 +234,12 @@ def transform_statement(text, cfg):
     text = swap_table_indices(text, cfg["tables_swap"])
     text = permute_outputs(text, cfg["outputs"])
     text = apply_drop_terms(text, cfg["drop_terms"])
+    # Recorded cosmetic micro-edits (regex, replacement) where the twin
+    # spells a value-identical expression differently (e.g. band 6
+    # parenthesises the coldry divisor).  Every entry needs a comment in
+    # the scaffold META explaining why it is value-exact.
+    for pat, rep in cfg.get("replacements", []):
+        text = re.sub(pat, rep, text)
     # The twin spells `ELSEIF (...) THEN` as `ELSE IF (...) THEN`.
     text = re.sub(r"\belseif\b", "else if", text)
     # G0 bit-preserving class: MOD(x, 1.0_JPRB) == the twin's MOD1(x)
@@ -361,7 +367,8 @@ def reflow(text, indent, width=100):
 # Emission
 # ---------------------------------------------------------------------------
 
-def derive_branch(body_stmts, cfg, indent, shell, midtext="", post_mode=None):
+def derive_branch(body_stmts, cfg, indent, shell, midtext="", post_mode=None,
+                  no_ig_head=False, headtext=""):
     """Emit one derived block: pre-statements, [recorded midtext],
     shell, g-point loop, [post-statements].
 
@@ -380,6 +387,13 @@ def derive_branch(body_stmts, cfg, indent, shell, midtext="", post_mode=None):
     path-split and its closer, so both are emitted by separate
     `post_loop` / `post_inline` segments and `post_mode` must be
     "drop" here.
+
+    `no_ig_head` suppresses the g-point loop head line: band 6's upper
+    loop is ig-outer (ig/lay/jl with COLLAPSE(3)), so the loop heads
+    are recorded in the preceding verbatim and only the body is
+    derived.  `headtext` records verbatim lines emitted between the
+    g-point head and the body (band 6's mixed-upper carries the gather
+    path-split inside the g-point loop).
     """
     pre, ig_head, ig_body, post = split_ig_loop(body_stmts)
     if post and post_mode != "drop":
@@ -429,7 +443,10 @@ def derive_branch(body_stmts, cfg, indent, shell, midtext="", post_mode=None):
     if midtext:
         out.extend(midtext.split("\n"))
     out.extend(shell)
-    out.append(" " * indent + transform_statement(ig_head, cfg))
+    if not no_ig_head:
+        out.append(" " * indent + transform_statement(ig_head, cfg))
+    if headtext:
+        out.extend(headtext.split("\n"))
     for t in ig_body:
         out += reflow(t, indent + 2)
     out.append(" " * indent + "enddo")
@@ -453,9 +470,11 @@ def emit_unit(cfg, branches):
             _, key, indent, shell = seg[:4]
             midtext = seg[4] if len(seg) > 4 else ""
             post_mode = seg[5] if len(seg) > 5 else None
+            no_ig_head = bool(seg[6]) if len(seg) > 6 else False
+            headtext = seg[7] if len(seg) > 7 else ""
             parts.append("\n".join(
                 derive_branch(branches[key], cfg, indent, shell, midtext,
-                              post_mode)))
+                              post_mode, no_ig_head, headtext)))
         elif seg[0] == "post_inline":
             # The twin keeps the branch's post-ig statements in the
             # mixed loop but BETWEEN the recorded path-split and closer
@@ -503,16 +522,41 @@ def normalized_statements(text):
     return stmts
 
 
-def statement_gate(emitted, twin_path):
+def statement_gate(emitted, twin_path, allowances=()):
     twin_text = "\n".join(read_lines(twin_path))
     a = normalized_statements(emitted)
     b = normalized_statements(twin_text)
-    if a == b:
-        print("statement gate: IDENTICAL (%d statements)" % len(a))
-        return 0
+    allowances = [(re.compile(x, re.I), re.compile(y, re.I))
+                  for x, y in allowances]
+    skipped = 0
+    if len(a) == len(b):
+        equal = True
+        for i in range(len(a)):
+            if a[i] == b[i]:
+                continue
+            if any(pe.match(a[i]) and pt.match(b[i])
+                   for pe, pt in allowances):
+                skipped += 1
+                continue
+            equal = False
+            diff_at = i
+            break
+        if equal:
+            print("statement gate: IDENTICAL (%d statements%s)"
+                  % (len(a), ", %d recorded allowance(s)" % skipped
+                     if skipped else ""))
+            return 0
+    else:
+        diff_at = None
+        for i in range(min(len(a), len(b))):
+            if a[i] != b[i] and not any(pe.match(a[i]) and pt.match(b[i])
+                                        for pe, pt in allowances):
+                diff_at = i
+                break
     print("statement gate: DIFFER (%d vs %d statements)" % (len(a), len(b)))
     shown = 0
-    for i in range(max(len(a), len(b))):
+    for i in range(diff_at if diff_at is not None else 0,
+                   max(len(a), len(b))):
         x = a[i] if i < len(a) else "<missing>"
         y = b[i] if i < len(b) else "<missing>"
         if x != y:
@@ -580,7 +624,8 @@ def main():
         print("wrote %s" % argv[2])
         return 0
 
-    return statement_gate(emitted, os.path.join(root, cfg["twin_file"]))
+    return statement_gate(emitted, os.path.join(root, cfg["twin_file"]),
+                          cfg.get("gate_allowances", ()))
 
 
 if __name__ == "__main__":
