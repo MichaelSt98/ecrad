@@ -276,9 +276,10 @@ def fuse_clamps(stmts, cfg):
     """Fuse `x = <expr>` + clamp into `x = min(<expr>, oneminus)`.
 
     G0 bit-preserving class (clamp fusion): the twin evaluates the
-    species ratio and its clamp in one statement.  Both recorded clamp
+    species ratio and its clamp in one statement.  All recorded clamp
     forms of the CPU sources are fused:
       x = MIN(P_ONEMINUS, x)            and
+      x = MIN(x, P_ONEMINUS)            (bands 15/16 argument order) and
       IF (x >= P_ONEMINUS) x = P_ONEMINUS
 
     `twin_ratio_form` records variables for which the product spells
@@ -300,6 +301,7 @@ def fuse_clamps(stmts, cfg):
     out = []
     for s in stmts:
         m = (re.match(r"^([a-z0-9_]+)\s*=\s*min\(oneminus,\s*\1\)$", s)
+             or re.match(r"^([a-z0-9_]+)\s*=\s*min\(\1,\s*oneminus\)$", s)
              or re.match(r"^if \(([a-z0-9_]+) >= oneminus\) \1\s*=\s*oneminus$",
                          s))
         if m:

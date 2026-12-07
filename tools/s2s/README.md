@@ -407,6 +407,34 @@ G2 rollout notes (bands 2-7, 2026-12-07):
   `region_replacements` — applied by the emitter only to the derived
   segments of that branch — the first band where a cosmetic spelling
   is region-scoped.
+- Bands 9-16 (rollout complete, 2026-12-07): band 9 reuses band-3's
+  full chain machinery at the ngs8 offset plus the empirical N2O
+  adjustment in all four paths (its twin parenthesises the coldry
+  divisor in ALL chi_n2o statements — a band-global replacement,
+  unlike band 8's branch-scoped one).  Bands 10/14 are the band-1
+  shape (H2O/CO2 key species, four-fac interpolation, self+for in the
+  lower only).  Band 11 adds the O2 minor term to band 10's shape.
+  Band 12/15 are band-6's ig-outer trivial upper over band-3's chain
+  machinery (band 15 adds the N2 minor with the 3-index ka_mn2 and
+  scalen2 = colbrd*scaleminor); their CPU upper taug is only the
+  aerosol term, spelled as the twin's literal 0 via a recorded
+  replacement (value-exact under the G0 zero-init class).  Band 13 is
+  the richest chain band: five speccombs (mco2 chain in band-7
+  spelling plus a new mco chain), the band-8 CO2 adjustment with
+  band-13 constants, three minors (co2/co via 3-index tables in the
+  lower ig body, o3 via kb_mo3 in the upper), and the dead Z_COLCO
+  scratch kept as a real device array (declared/created/zero-filled in
+  the recorded verbatim — a plain rename, NOT a scratch scalar).  Band
+  16 is chains over a REAL upper (band-14's absb interpolation keyed
+  on colch4 — the fingerprint guess "ig-outer" was wrong; the scaffold
+  derives structure from the twin, so only the META vocabulary
+  mattered).  Two emitter generalisations landed, both inert for the
+  committed bands 1-12 (their products byte-unchanged): the clamp
+  fusion now recognises BOTH MIN argument orders (bands 15/16 spell
+  `MIN(x, P_ONEMINUS)` where bands 3/9/12/13 spell
+  `MIN(P_ONEMINUS, x)`), and the region shell may carry a wrapped
+  directive continuation (band 13's three-line `!$ACC LOOP SEQ`
+  shell).
 
 ## Adding a new unified source
 
