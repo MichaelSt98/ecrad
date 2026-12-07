@@ -519,6 +519,31 @@ B.  With these four bands the SW family is complete: all 14 SW
 products are generated, pinned, and runtime-proven alongside the 16
 LW products.
 
+### Build-time generation and hand-twin retirement (M-G close-out)
+
+At the M-G close-out the 30 hand-written `*_taumol*_gpu.F90` twins were
+REMOVED from the tree.  The GPU builds now generate every product at
+BUILD time: `ecrad_select_gpu_sources` (top-level `CMakeLists.txt`)
+derives the band list from the pinned references in
+`tools/s2s/reference/`, and each taumol unit is produced by
+`generate_taumol_gpu.py --emit` into
+`<build>/<dir>.<prec>/gpu_generated/<band>_gpu.F90`, with the CPU
+source, the generator and `taumol_gpu_config.py` as build
+dependencies.  The generated file is verified byte-identical to the
+pinned `.gen` by the `ecrad_s2s_taumol_generation` test at every Tier
+0, so a CPU taumol edit without the corresponding config and reference
+update fails the gate AND silently changes what the GPU backend
+compiles until the reference is re-pinned (deliberately: the pins are
+the compile-time contract, the gate is the alarm).
+
+Consequences for the gates: `run_s2s_taumol_check.sh` runs the
+statement gate only while a hand twin exists (determinism +
+reference agreement always); `g0_taumol_compare.py` reports
+`TWIN RETIRED (pinned generated product)` for bands without a raw
+twin instead of failing.  A taumol unit with neither a generated
+product nor a hand twin is a configure-time FATAL_ERROR on GPU
+builds.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand

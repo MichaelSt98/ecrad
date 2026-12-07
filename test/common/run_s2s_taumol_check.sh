@@ -5,13 +5,15 @@
 #  1. two independent regenerations are byte-identical (determinism),
 #  2. the product is byte-identical with the pinned reference in
 #     tools/s2s/reference/ (generated-vs-reference agreement),
-#  3. the statement gate (--check) against the committed hand twin
-#     passes, and
+#  3. while a committed hand twin still exists, the statement gate
+#     (--check) against it passes, and
 #  4. the signature drift check (--inventory) passes.
 #
-# Until G2 retires the hand twins they remain the compile-time sources;
-# this gate proves the generator's reproducibility and its agreement
-# with the pinned product.  Pure-stdlib python, Loki-free.
+# Since the M-G close-out the hand twins are retired: the GPU builds
+# compile the generated products (generated at build time by CMake from
+# the CPU sources), and the pinned references are the compile-time
+# contract -- CPU edits without a config/reference update fail (2).
+# Pure-stdlib python, Loki-free.
 #
 # Usage: run_s2s_taumol_check.sh <python> <ecrad-source-dir>
 set -uo pipefail
@@ -33,8 +35,8 @@ for band in $bands; do
     cpu="$source_dir/ifsrrtm/$band.F90"
     twin="$source_dir/ifsrrtm/${band}_gpu.F90"
     reference="$s2s/reference/${band}_gpu.F90.gen"
-    if [ ! -r "$cpu" ] || [ ! -r "$twin" ]; then
-        echo "taumol generation check: missing $cpu or $twin"
+    if [ ! -r "$cpu" ]; then
+        echo "taumol generation check: missing $cpu"
         rc=1
         continue
     fi
@@ -72,14 +74,16 @@ for band in $bands; do
              "(expected $reference)"
         rc=1
     fi
-    if ! "$python_exe" "$gen" --check "$cpu" > "$out/$band.chk" 2>&1; then
-        cat "$out/$band.chk"
-        echo "taumol generation check: statement gate FAILED for $band"
-        rc=1
+    if [ -r "$twin" ]; then
+        if ! "$python_exe" "$gen" --check "$cpu" > "$out/$band.chk" 2>&1; then
+            cat "$out/$band.chk"
+            echo "taumol generation check: statement gate FAILED for $band"
+            rc=1
+        fi
     fi
 done
 if [ "$rc" -eq 0 ]; then
     echo "taumol generation check: PASSED (determinism + reference" \
-         "agreement + statement gate)"
+         "agreement)"
 fi
 exit "$rc"

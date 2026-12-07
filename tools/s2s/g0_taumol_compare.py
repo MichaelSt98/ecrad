@@ -408,9 +408,18 @@ def main():
     for stem in bands:
         cpu_path = os.path.join(src, stem + ".F90")
         gpu_path = os.path.join(src, stem + "_gpu.F90")
-        if not (os.path.exists(cpu_path) and os.path.exists(gpu_path)):
-            print("%-18s MISSING PAIR" % stem)
+        if not os.path.exists(cpu_path):
+            print("%-18s MISSING CPU SOURCE" % stem)
             failures += 1
+            continue
+        if not os.path.exists(gpu_path):
+            # Hand twin retired at the M-G close-out: the GPU builds
+            # compile the generated product pinned byte-exact in
+            # tools/s2s/reference/.  Its statement equality with the CPU
+            # source was proven at the rollout; its byte-frozen form is
+            # re-checked at every Tier 0 by the generation gate.  There is
+            # no raw hand text left to compare against.
+            print("%-18s TWIN RETIRED (pinned generated product)" % stem)
             continue
         verdict, missing_gpu, arith, scaffold = \
             compare_band(cpu_path, gpu_path, stem)

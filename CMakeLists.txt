@@ -159,15 +159,65 @@ endif()
 
 # Keep main's CPU routines, including SIMD-oriented RRTMG layouts, while
 # selecting accelerator implementations with their specialised work layouts.
+#
+# Since the M-G close-out the gas-optics taumol units (rrtm_taumol1-16,
+# srtm_taumol16-29) have NO hand-written GPU twin: their GPU products are
+# GENERATED at build time from the committed CPU sources by
+# tools/s2s/generate_taumol_gpu.py (per-band configuration in
+# tools/s2s/taumol_gpu_config.py).  The products are pinned byte-exact in
+# tools/s2s/reference/ and re-checked at Tier 0 by the
+# ecrad_s2s_taumol_generation test; any CPU edit to a taumol unit without
+# the corresponding config/reference update fails that gate and, at build
+# time, changes what the GPU backend compiles.
 function( ecrad_select_gpu_sources source_list )
     if( HAVE_GPU )
+        file( GLOB _taumol_gen_refs
+              "${PROJECT_SOURCE_DIR}/tools/s2s/reference/*_taumol*_gpu.F90.gen" )
+        set( _taumol_generated "" )
+        foreach( _ref IN LISTS _taumol_gen_refs )
+            get_filename_component( _base "${_ref}" NAME )
+            string( REGEX REPLACE "_gpu\\.F90\\.gen$" "" _base "${_base}" )
+            list( APPEND _taumol_generated "${_base}" )
+        endforeach()
+        if( _taumol_generated STREQUAL "" )
+            message( FATAL_ERROR "GPU build: no generated taumol GPU products in ${PROJECT_SOURCE_DIR}/tools/s2s/reference" )
+        endif()
+        if( NOT Python3_EXECUTABLE )
+            find_package( Python3 COMPONENTS Interpreter REQUIRED )
+        endif()
         set( selected_sources "" )
         foreach( source IN LISTS ${source_list} )
-            string( REGEX REPLACE "\\.F90$" "_gpu.F90" gpu_source "${source}" )
-            if( EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${gpu_source}" )
-                list( APPEND selected_sources "${gpu_source}" )
+            get_filename_component( _base "${source}" NAME_WE )
+            list( FIND _taumol_generated "${_base}" _igen )
+            if( _igen GREATER -1 )
+                get_filename_component( _cpu_abs "${source}" ABSOLUTE )
+                set( _gen_dir "${CMAKE_CURRENT_BINARY_DIR}/gpu_generated" )
+                set( _gen_source "${_gen_dir}/${_base}_gpu.F90" )
+                file( MAKE_DIRECTORY "${_gen_dir}" )
+                add_custom_command(
+                    OUTPUT "${_gen_source}"
+                    COMMAND ${Python3_EXECUTABLE}
+                            "${PROJECT_SOURCE_DIR}/tools/s2s/generate_taumol_gpu.py"
+                            --emit "${_cpu_abs}" "${_gen_source}"
+                    DEPENDS "${_cpu_abs}"
+                            "${PROJECT_SOURCE_DIR}/tools/s2s/generate_taumol_gpu.py"
+                            "${PROJECT_SOURCE_DIR}/tools/s2s/taumol_gpu_config.py"
+                    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                    COMMENT "Generating ${_base}_gpu.F90 from the CPU unit"
+                    VERBATIM )
+                set_source_files_properties( "${_gen_source}" PROPERTIES GENERATED TRUE )
+                list( APPEND selected_sources "${_gen_source}" )
             else()
-                list( APPEND selected_sources "${source}" )
+                string( REGEX REPLACE "\\.F90$" "_gpu.F90" gpu_source "${source}" )
+                if( _base MATCHES "^(rrtm|srtm)_taumol[0-9]+$" AND
+                    NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${gpu_source}" )
+                    message( FATAL_ERROR "GPU build: taumol unit ${_base}.F90 has neither a generated GPU product (tools/s2s/reference/${_base}_gpu.F90.gen) nor a hand twin (${gpu_source})" )
+                endif()
+                if( EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${gpu_source}" )
+                    list( APPEND selected_sources "${gpu_source}" )
+                else()
+                    list( APPEND selected_sources "${source}" )
+                endif()
             endif()
         endforeach()
         set( ${source_list} "${selected_sources}" PARENT_SCOPE )

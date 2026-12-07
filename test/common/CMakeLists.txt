@@ -42,9 +42,11 @@ if( Python3_FOUND )
     endif()
     # Taumol twin generation gate (M-G G1): stdlib-only generator,
     # Loki-free.  Regenerates every configured band twice
-    # (determinism), pins the products byte-exact against
-    # tools/s2s/reference/, and runs the statement gate and signature
-    # drift checks against the committed hand twins.
+    # (determinism) and pins the products byte-exact against
+    # tools/s2s/reference/ -- which is what the GPU builds compile
+    # (generated at build time; the hand twins were retired at the
+    # M-G close-out).  While a hand twin still exists the statement
+    # gate and signature drift checks run against it as well.
     ecbuild_add_test(
         TARGET ecrad_s2s_taumol_generation
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/run_s2s_taumol_check.sh"
