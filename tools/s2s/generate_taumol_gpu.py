@@ -151,16 +151,24 @@ def extract_branch_bodies(lines, cfg):
 
 
 def split_ig_loop(body_stmts):
-    """Split a branch body into (pre_statements, ig_head, ig_body)."""
+    """Split a branch body into (pre, ig_head, ig_body, post).
+
+    `post` holds the statements after the g-point loop's ENDDO within
+    the same branch (e.g. band 4's empirical CO2 weighting block,
+    which the twin hoists into its own loop); earlier bands have none.
+    """
     pre = []
     for i, text in enumerate(body_stmts):
         if re.match(r"^DO\s+IG\s*=\s*1\s*,\s*NG\d+\s*$", text, re.I):
             ig_body = []
-            for text2 in body_stmts[i + 1:]:
-                if re.match(r"^ENDDO\s*$", text2, re.I):
-                    return pre, body_stmts[i], ig_body
-                ig_body.append(text2)
-            raise SystemExit("unterminated g-point loop")
+            j = i + 1
+            while j < len(body_stmts) and \
+                    not re.match(r"^ENDDO\s*$", body_stmts[j], re.I):
+                ig_body.append(body_stmts[j])
+                j += 1
+            if j >= len(body_stmts):
+                raise SystemExit("unterminated g-point loop")
+            return pre, body_stmts[i], ig_body, body_stmts[j + 1:]
         pre.append(text)
     raise SystemExit("g-point loop not found in branch body")
 
@@ -197,11 +205,18 @@ def swap_table_indices(text, tables):
 
 def permute_outputs(text, outputs):
     for name, order in outputs.items():
-        # CPU order is (ig, jl, lay) with an optional recorded g-point
-        # offset prefix on the first index (NGS1+IG in bands 2+); the
-        # replacement uses the recorded twin order verbatim.
-        text = re.sub(r"\b%s\s*\(\s*(?:ngs\d+\+)?ig\s*,\s*jl\s*,\s*lay\s*\)" % name,
-                      "%s(%s)" % (name, ",".join(order)), text)
+        # CPU order is (g, jl, lay): the first index is the g-point
+        # expression (loop index `ig`, offset form `NGS1+IG`, or a
+        # literal g-point like band 4's weighting `NGS3+8`).  The
+        # recorded twin order defines where g, lay and jl go; the
+        # captured g expression is substituted into the g-slot verbatim,
+        # so literal g-point writes permute correctly too.
+        def repl(m, order=order):
+            g = m.group(1)
+            return "%s(%s)" % (name, ",".join(
+                g if o not in ("lay", "jl") else o for o in order))
+        text = re.sub(r"\b%s\s*\(\s*((?:ngs\d+\+)?(?:ig|\d+))\s*,\s*jl\s*,\s*lay\s*\)" % name,
+                      repl, text)
     return text
 
 
@@ -239,6 +254,11 @@ def transform_statement(text, cfg):
     if cfg.get("real_one_literals"):
         text = re.sub(r"^(p)\s*=\s*(fs1?)\s*-\s*1$", r"\1 = \2 - 1._jprb", text)
         text = re.sub(r"^(fk1)\s*=\s*1\s*-\s*(.+)$", r"\1 = 1._jprb - \2", text)
+    # Band-4 class: the CPU spells the weighting-block real literals
+    # without a kind suffix (`*0.92`); the twin appends _JPRB.  Kind
+    # suffixes already present are left alone.
+    if cfg.get("suffix_real_literals"):
+        text = re.sub(r"(\d+\.\d+)(?![\d_])", r"\1_jprb", text)
     # Normalise assignment spacing: the CPU spells some assignments
     # without whitespace around `=` (`JPL= 1 + ...`), the twin spaces
     # them.  Token-boundary anchored, so `>=`/`<=` are untouched.
@@ -341,9 +361,9 @@ def reflow(text, indent, width=100):
 # Emission
 # ---------------------------------------------------------------------------
 
-def derive_branch(body_stmts, cfg, indent, shell, midtext=""):
+def derive_branch(body_stmts, cfg, indent, shell, midtext="", post_mode=None):
     """Emit one derived block: pre-statements, [recorded midtext],
-    shell, g-point loop.
+    shell, g-point loop, [post-statements].
 
     Simple nesting (IF...THEN / ELSE IF / ELSE / END IF) inside the
     pre-statements is re-indented by two spaces per level, matching the
@@ -352,8 +372,21 @@ def derive_branch(body_stmts, cfg, indent, shell, midtext=""):
     just before the chain's END IF.  `drop_blocks` removes whole CPU
     IF blocks from the g-point body (the twin hoists them out as
     recorded midtext).
+
+    Statements the CPU places after the g-point loop inside the same
+    branch (band 4's empirical CO2 weighting) are the branch `post`.
+    The twin never keeps them inside the derived block: they are either
+    hoisted into their own loop or placed between the mixed loop's
+    path-split and its closer, so both are emitted by separate
+    `post_loop` / `post_inline` segments and `post_mode` must be
+    "drop" here.
     """
-    pre, ig_head, ig_body = split_ig_loop(body_stmts)
+    pre, ig_head, ig_body, post = split_ig_loop(body_stmts)
+    if post and post_mode != "drop":
+        raise SystemExit(
+            "branch has %d post-ig statement(s) but post_mode is %r "
+            "(expected 'drop'; the post is emitted by a "
+            "post_inline/post_loop segment)" % (len(post), post_mode))
     ig_body = drop_blocks(ig_body, cfg.get("drop_blocks", []))
     pre = [transform_statement(t, cfg) for t in pre]
     pre = drop_statements(pre, cfg.get("drop_statements", []))
@@ -361,6 +394,8 @@ def derive_branch(body_stmts, cfg, indent, shell, midtext=""):
     ig_body = [transform_statement(t, cfg) for t in ig_body]
     ig_body = drop_statements(ig_body, cfg.get("drop_statements", []))
     ig_body = fuse_clamps(ig_body, cfg)
+    post = [transform_statement(t, cfg) for t in post]
+    post = drop_statements(post, cfg.get("drop_statements", []))
     out = []
     depth = 0
     if_stack = []
@@ -401,6 +436,14 @@ def derive_branch(body_stmts, cfg, indent, shell, midtext=""):
     return out
 
 
+def derive_post(stmts, cfg, indent):
+    """Transform and reflow post-ig statements for a `post_loop`."""
+    out = []
+    for t in [transform_statement(s, cfg) for s in stmts]:
+        out += reflow(t, indent)
+    return out
+
+
 def emit_unit(cfg, branches):
     parts = []
     for seg in cfg["segments"]:
@@ -409,8 +452,29 @@ def emit_unit(cfg, branches):
         elif seg[0] == "derived":
             _, key, indent, shell = seg[:4]
             midtext = seg[4] if len(seg) > 4 else ""
+            post_mode = seg[5] if len(seg) > 5 else None
             parts.append("\n".join(
-                derive_branch(branches[key], cfg, indent, shell, midtext)))
+                derive_branch(branches[key], cfg, indent, shell, midtext,
+                              post_mode)))
+        elif seg[0] == "post_inline":
+            # The twin keeps the branch's post-ig statements in the
+            # mixed loop but BETWEEN the recorded path-split and closer
+            # blocks (shared between the GPU and gather paths), so they
+            # are emitted as their own derived segment.
+            _, key, indent = seg
+            post = split_ig_loop(branches[key])[3]
+            parts.append("\n".join(derive_post(post, cfg, indent)))
+        elif seg[0] == "post_loop":
+            # The twin hoists the branch's post-ig statements (band 4's
+            # empirical CO2 weighting) into their own loop: recorded
+            # head lines (comment, directive shells, loop heads) and
+            # tail lines (loop closers) with the derived statements
+            # between them.  The statements come from the same branch
+            # slice the inline path uses.
+            _, key, indent, head, tail = seg
+            post = split_ig_loop(branches[key])[3]
+            parts.append("\n".join(
+                [head] + derive_post(post, cfg, indent) + [tail]))
         else:
             raise SystemExit("unknown segment kind %r" % (seg[0],))
     return "\n".join(parts) + "\n"
@@ -497,9 +561,10 @@ def main():
 
     if mode == "--inventory":
         kinds = [s[0] for s in cfg["segments"]]
-        print("%s: signature OK (%d args); %d segments (%d verbatim, %d derived)"
-              % (key, len(cpu_args), len(kinds), kinds.count("verbatim"),
-                 kinds.count("derived")))
+        census = ", ".join("%d %s" % (kinds.count(k), k)
+                           for k in sorted(set(kinds)))
+        print("%s: signature OK (%d args); %d segments (%s)"
+              % (key, len(cpu_args), len(kinds), census))
         for seg in cfg["segments"]:
             if seg[0] == "derived":
                 print("  derived %-5s indent=%d shell=%d line(s)"
