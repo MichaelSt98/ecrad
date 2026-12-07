@@ -114,12 +114,14 @@ def extract_branch_bodies(lines, cfg):
     loop.  Returns {"lower": [...], "upper": [...]} as statement lists.
     """
     start_line = None
+    anchor = cfg.get("cpu_loop_anchor", r"^DO\s+JLAY\s*=\s*1\s*,\s*KLEV\s*$")
+    pat_anchor = re.compile(anchor, re.I)
     for fst, text in logical_statements(lines):
-        if re.match(r"^DO\s+JLAY\s*=\s*1\s*,\s*KLEV\s*$", text, re.I):
+        if pat_anchor.match(text):
             start_line = fst - 1
             break
     if start_line is None:
-        raise SystemExit("CPU DO JLAY loop not found")
+        raise SystemExit("CPU layer-loop anchor not found: %r" % anchor)
 
     stmts = [t for _, t in logical_statements(lines, start_line)]
     branches = {}
@@ -205,18 +207,38 @@ def swap_table_indices(text, tables):
 
 def permute_outputs(text, outputs):
     for name, order in outputs.items():
-        # CPU order is (g, jl, lay): the first index is the g-point
-        # expression (loop index `ig`, offset form `NGS1+IG`, or a
-        # literal g-point like band 4's weighting `NGS3+8`).  The
-        # recorded twin order defines where g, lay and jl go; the
-        # captured g expression is substituted into the g-slot verbatim,
-        # so literal g-point writes permute correctly too.
-        def repl(m, order=order):
-            g = m.group(1)
-            return "%s(%s)" % (name, ",".join(
-                g if o not in ("lay", "jl") else o for o in order))
-        text = re.sub(r"\b%s\s*\(\s*((?:ngs\d+\+)?(?:ig|\d+))\s*,\s*jl\s*,\s*lay\s*\)" % name,
-                      repl, text)
+        # CPU order is (g, jl, lay) — LW — or (g, iplon, i_lay) — SW;
+        # the first index is the g-point expression (loop index `ig`,
+        # offset form `NGS1+IG`, or a literal g-point like band 4's
+        # weighting `NGS3+8`).  The recorded twin order lists the
+        # tokens to emit: a token equal to one of the captured
+        # trailing identifiers emits that identifier, anything else
+        # (conventionally `ig`) emits the captured g expression
+        # verbatim, so literal g-point writes permute correctly too.
+        # The 2-index form covers SW's P_SFLUXZEN(IG,IPLON).
+        def repl3(m, order=order):
+            g, t1, t2 = m.group(1), m.group(2), m.group(3)
+            toks = []
+            for o in order:
+                if o == t1:
+                    toks.append(t1)
+                elif o == t2:
+                    toks.append(t2)
+                else:
+                    toks.append(g)
+            return "%s(%s)" % (name, ",".join(toks))
+
+        def repl2(m, order=order):
+            g, t1 = m.group(1), m.group(2)
+            toks = [t1 if o == t1 else g for o in order]
+            return "%s(%s)" % (name, ",".join(toks))
+
+        text = re.sub(r"\b%s\s*\(\s*((?:ngs\d+\+)?(?:ig|\d+))\s*,\s*"
+                      r"([a-z_][a-z_0-9]*)\s*,\s*([a-z_][a-z_0-9]*)\s*\)"
+                      % name, repl3, text) if len(order) == 3 else text
+        text = re.sub(r"\b%s\s*\(\s*((?:ngs\d+\+)?(?:ig|\d+))\s*,\s*"
+                      r"([a-z_][a-z_0-9]*)\s*\)" % name, repl2, text) \
+            if len(order) == 2 else text
     return text
 
 
@@ -233,7 +255,7 @@ def transform_statement(text, cfg):
     text = strip_scratch_subscript(text, cfg["scratch_scalars"])
     text = swap_table_indices(text, cfg["tables_swap"])
     text = permute_outputs(text, cfg["outputs"])
-    text = apply_drop_terms(text, cfg["drop_terms"])
+    text = apply_drop_terms(text, cfg.get("drop_terms", []))
     # Recorded cosmetic micro-edits (regex, replacement) where the twin
     # spells a value-identical expression differently (e.g. band 6
     # parenthesises the coldry divisor).  Every entry needs a comment in
@@ -249,8 +271,13 @@ def transform_statement(text, cfg):
     # through preprocessing as an undefined external call.
     if cfg.get("mod1_names"):
         names = "|".join(cfg["mod1_names"])
+        # LW twins spell the fused ratio-modulo through the MOD1 macro
+        # (uppercase: it is a preprocessor macro in the twin prologue);
+        # SW twins spell the value-equal inline form `x - AINT(x)`.
+        mod1_repl = (r"\1 - AINT(\1)" if cfg.get("mod1_form") == "aint"
+                     else r"MOD1(\1)")
         text = re.sub(r"\bmod\s*\(\s*(%s)\s*,\s*1\.0_jprb\s*\)" % names,
-                      r"MOD1(\1)", text)
+                      mod1_repl, text)
     # The twin spells the bare unit literal with the kind suffix; the CPU
     # form `x = 1.` is value-equal to the twin's `x = 1.0_JPRB`.
     text = re.sub(r"^([a-z0-9_]+\s*=\s*)1\.\s*$", r"\g<1>1.0_jprb", text)
@@ -267,20 +294,28 @@ def transform_statement(text, cfg):
         text = re.sub(r"(\d+\.\d+)(?![\d_])", r"\1_jprb", text)
     # Normalise assignment spacing: the CPU spells some assignments
     # without whitespace around `=` (`JPL= 1 + ...`), the twin spaces
-    # them.  Token-boundary anchored, so `>=`/`<=` are untouched.
-    text = re.sub(r"\b([a-z0-9_]+)\s*=\s*", r"\1 = ", text)
+    # them.  Token-boundary anchored, so `>=`/`<=` are untouched; the
+    # `(?!=)` guard keeps `==` (SW's I_LAYSOLFR comparisons) in one
+    # piece.
+    text = re.sub(r"\b([a-z0-9_]+)\s*=(?!=)\s*", r"\1 = ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
 def fuse_clamps(stmts, cfg):
-    """Fuse `x = <expr>` + clamp into `x = min(<expr>, oneminus)`.
+    """Handle the CPU ratio-clamp statements.
 
-    G0 bit-preserving class (clamp fusion): the twin evaluates the
-    species ratio and its clamp in one statement.  All recorded clamp
-    forms of the CPU sources are fused:
+    LW twins (default): FUSE `x = <ratio>` + clamp into
+    `x = min(<ratio>, oneminus)` (G0 bit-preserving class; both CPU
+    guard forms below are fused):
       x = MIN(P_ONEMINUS, x)            and
       x = MIN(x, P_ONEMINUS)            (bands 15/16 argument order) and
       IF (x >= P_ONEMINUS) x = P_ONEMINUS
+
+    SW twins (`clamp_rewrite` in the META): do NOT fuse — the twin
+    keeps the ratio assignment and spells the clamp as its own
+    statement `x = min(p_oneminus(iplon), x)`; the CPU's IF-guard form
+    is rewritten in place.  `clamp_expr` records the clamp expression
+    (default `oneminus`).
 
     `twin_ratio_form` records variables for which the product spells
     the hand twin's ratio form instead of the CPU's inverted form
@@ -295,17 +330,24 @@ def fuse_clamps(stmts, cfg):
     preserves bit-identity with the incumbent GPU implementation — so
     no GPU-reference regeneration is needed at the G2 CMake swap.
     """
-    if not cfg.get("clamp_fusion"):
+    if not cfg.get("clamp_fusion") and not cfg.get("clamp_rewrite"):
         return stmts
     twin_form = cfg.get("twin_ratio_form", {})
+    clamp_expr = re.escape(cfg.get("clamp_expr", "oneminus"))
     out = []
     for s in stmts:
-        m = (re.match(r"^([a-z0-9_]+)\s*=\s*min\(oneminus,\s*\1\)$", s)
-             or re.match(r"^([a-z0-9_]+)\s*=\s*min\(\1,\s*oneminus\)$", s)
-             or re.match(r"^if \(([a-z0-9_]+) >= oneminus\) \1\s*=\s*oneminus$",
-                         s))
+        m = (re.match(r"^([a-z0-9_]+)\s*=\s*min\((?:%s),\s*\1\)$" % clamp_expr, s)
+             or re.match(r"^([a-z0-9_]+)\s*=\s*min\(\1,\s*(?:%s)\)$" % clamp_expr, s)
+             or re.match(r"^if \(([a-z0-9_]+) >= (?:%s)\) \1\s*=\s*(?:%s)$"
+                         % (clamp_expr, clamp_expr), s))
         if m:
             var = m.group(1)
+            if cfg.get("clamp_rewrite"):
+                # SW class: the twin keeps the clamp as its own
+                # statement, min(CLAMP, x) — no fusion.
+                out.append("%s = min(%s,%s)"
+                           % (var, cfg.get("clamp_expr", "oneminus"), var))
+                continue
             for i in range(len(out) - 1, -1, -1):
                 m2 = re.match(r"^%s\s*=\s*(.+)$" % var, out[i])
                 if m2 and not out[i].startswith("min("):
@@ -356,23 +398,53 @@ def drop_blocks(stmts, patterns):
     return out
 
 
-def reflow(text, indent, width=100):
-    """Wrap a logical statement at `width` with & continuations."""
+def reflow(text, indent, width=100, macro_names=None):
+    """Wrap a logical statement at `width` with & continuations.
+
+    `macro_names` (SW class, `reflow_macro_safe`): never break INSIDE a
+    call of one of these names.  The layout header defines the
+    coefficient tables as cpp macros, and nvfortran's preprocessor
+    expands macros BEFORE the Fortran continuation join — a break
+    inside a macro call leaks the `&` artifacts into the expanded
+    argument text (`absb(ig,ind0 & &)`).  The hand twins keep every
+    table call on one source line; the product must do the same.
+    Breaks inside plain arithmetic parentheses stay allowed (their
+    continuations are joined by the Fortran front end after cpp).
+    """
     words = text.split(" ")
     cont_indent = indent + 5
     limits = [width - indent, width - cont_indent - 2]
     lines = []
     cur = ""
     li = 0
+    stack = []          # open-paren stack; entry = macro name or None
+    pnames = set(macro_names) if macro_names else set()
+
+    def scan(word):
+        """Update the paren stack with `word`."""
+        for m in re.finditer(r"([a-z_][a-z_0-9]*)?\(", word):
+            stack.append(m.group(1))
+        for _ in range(word.count(")")):
+            if stack:
+                stack.pop()
+
+    def in_macro():
+        return any(x in pnames for x in stack)
+
     for w in words:
         if not cur:
             cur = w
-        elif len(cur) + 1 + len(w) <= limits[li]:
+            scan(w)
+        elif len(cur) + 1 + len(w) <= limits[li] or in_macro():
+            # Break banned: the next word sits inside a table-macro
+            # call, so the line grows past the limit instead.
             cur += " " + w
+            scan(w)
         else:
             lines.append(cur)
             cur = w
             li = 1
+            scan(w)
     lines.append(cur)
     out = [" " * indent + lines[0] + (" &" if len(lines) > 1 else "")]
     for ln in lines[1:-1]:
@@ -429,21 +501,22 @@ def derive_branch(body_stmts, cfg, indent, shell, midtext="", post_mode=None,
     ig_body = fuse_clamps(ig_body, cfg)
     post = [transform_statement(t, cfg) for t in post]
     post = drop_statements(post, cfg.get("drop_statements", []))
+    macros = cfg.get("tables_swap") if cfg.get("reflow_macro_safe") else None
     out = []
     depth = 0
     if_stack = []
     for t in pre:
         if re.match(r"^IF\b.*\bTHEN$", t, re.I):
-            out += reflow(t, indent + 2 * depth)
+            out += reflow(t, indent + 2 * depth, macro_names=macros)
             depth += 1
             if_stack.append(t)
         elif re.match(r"^ELSE\s+IF\b.*\bTHEN$", t, re.I):
             depth = max(0, depth - 1)
-            out += reflow(t, indent + 2 * depth)
+            out += reflow(t, indent + 2 * depth, macro_names=macros)
             depth += 1
         elif re.match(r"^ELSE\b", t, re.I):
             depth = max(0, depth - 1)
-            out += reflow(t, indent + 2 * depth)
+            out += reflow(t, indent + 2 * depth, macro_names=macros)
             depth += 1
         elif re.match(r"^END\s*IF$", t, re.I):
             # `else_insertions` land at the END of the recorded ELSE
@@ -452,13 +525,13 @@ def derive_branch(body_stmts, cfg, indent, shell, midtext="", post_mode=None,
             for ins in cfg.get("else_insertions", []):
                 if if_stack and re.search(ins["chain_if"], if_stack[-1], re.I):
                     for st in ins["stmts"]:
-                        out += reflow(st, indent + 2 * depth)
+                        out += reflow(st, indent + 2 * depth, macro_names=macros)
             depth = max(0, depth - 1)
             if if_stack:
                 if_stack.pop()
-            out += reflow(t, indent + 2 * depth)
+            out += reflow(t, indent + 2 * depth, macro_names=macros)
         else:
-            out += reflow(t, indent + 2 * depth)
+            out += reflow(t, indent + 2 * depth, macro_names=macros)
     if midtext:
         out.extend(midtext.split("\n"))
     out.extend(shell)
@@ -467,16 +540,17 @@ def derive_branch(body_stmts, cfg, indent, shell, midtext="", post_mode=None,
     if headtext:
         out.extend(headtext.split("\n"))
     for t in ig_body:
-        out += reflow(t, indent + 2)
+        out += reflow(t, indent + 2, macro_names=macros)
     out.append(" " * indent + "enddo")
     return out
 
 
 def derive_post(stmts, cfg, indent):
     """Transform and reflow post-ig statements for a `post_loop`."""
+    macros = cfg.get("tables_swap") if cfg.get("reflow_macro_safe") else None
     out = []
     for t in [transform_statement(s, cfg) for s in stmts]:
-        out += reflow(t, indent)
+        out += reflow(t, indent, macro_names=macros)
     return out
 
 
@@ -491,6 +565,15 @@ def emit_unit(cfg, branches):
             post_mode = seg[5] if len(seg) > 5 else None
             no_ig_head = bool(seg[6]) if len(seg) > 6 else False
             headtext = seg[7] if len(seg) > 7 else ""
+            drop_re = seg[8] if len(seg) > 8 else None
+            # `drop_re` (SW class) removes statements from the branch
+            # slice BEFORE the ig-loop split: the OMP upper variant's
+            # taug construct must not re-emit the solfr detection the
+            # twin carries in its own separate construct.
+            body = branches[key]
+            if drop_re:
+                pat = re.compile(drop_re, re.I)
+                body = [t for t in body if not pat.search(t)]
             # `region_replacements` (branch-keyed) adds value-exact
             # cosmetic replacements to the derived segments of ONE
             # branch only: band 8's twin parenthesises the coldry
@@ -503,8 +586,28 @@ def emit_unit(cfg, branches):
                 seg_cfg["replacements"] = (list(cfg.get("replacements", []))
                                            + list(extra))
             parts.append("\n".join(
-                derive_branch(branches[key], seg_cfg, indent, shell, midtext,
+                derive_branch(body, seg_cfg, indent, shell, midtext,
                               post_mode, no_ig_head, headtext)))
+        elif seg[0] == "stmts":
+            # SW class: a derived fragment WITHOUT a g-point loop (the
+            # OMP upper variant's solfr-detection construct).  Recorded
+            # head/tail lines (directives, loop heads/closers) surround
+            # the picked branch statements, transformed like any other
+            # derived body.
+            _, key, indent, head, tail, pick_re = seg
+            pat = re.compile(pick_re, re.I)
+            picked = [t for t in branches[key] if pat.search(t)]
+            if not picked:
+                raise SystemExit("stmts segment picked nothing (branch %s)"
+                                 % key)
+            body = [transform_statement(t, cfg) for t in picked]
+            body = drop_statements(body, cfg.get("drop_statements", []))
+            body = fuse_clamps(body, cfg)
+            macros = cfg.get("tables_swap") if cfg.get("reflow_macro_safe") else None
+            out = []
+            for t in body:
+                out += reflow(t, indent, macro_names=macros)
+            parts.append("\n".join([head] + out + [tail]))
         elif seg[0] == "post_inline":
             # The twin keeps the branch's post-ig statements in the
             # mixed loop but BETWEEN the recorded path-split and closer

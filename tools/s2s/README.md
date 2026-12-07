@@ -436,6 +436,45 @@ G2 rollout notes (bands 2-7, 2026-12-07):
   directive continuation (band 13's three-line `!$ACC LOOP SEQ`
   shell).
 
+### SW family (srtm_taumol16-29, G2 continuation)
+
+The 14 SW twins share one CPU body shape (two `DO I_LAY` loops with
+lower/upper branch blocks under a daylight guard) but split into three
+twin loop organisations:
+
+- **Class A (16, 17)**: an `i_laysolfr` column pre-loop, a COLLAPSE(2)
+  lower region, a lay-sequential mixed region with inner column
+  parallelism, and a cpp-split upper (`#if defined(OMPGPU)`: the
+  solfr detection in its own construct plus the taug construct;
+  `#else`: the ACC seq-layer variant).
+- **Class B (18-25)**: restructured solfr bookkeeping — the twin
+  precomputes `i_laysolfr` (`MIN(i_lay+1, k_laytrop(iplon))` logic in
+  dedicated pre-loops, band-independent text) and moves the sfluxzen
+  write into the lower ig body; the CPU's upper solfr detection is
+  dropped.
+- **Class C (26-29)**: three flat COLLAPSE(2) regions (lower / mixed
+  with per-column branch / upper), no cpp split.
+
+SW emitter classes (all config-gated; the 16 committed LW products are
+byte-unchanged): the CPU layer-loop anchor and branch markers are
+per-band config (`cpu_loop_anchor`, the daylight guard is skipped by
+branch extraction); output permutation is generalised to 2- and
+3-index outputs with the CPU's own index tokens (SW keeps the
+`p_`/`k_`/`z_`/`I_` spellings, so renames are EMPTY); the ratio clamps
+are NOT fused — `clamp_rewrite` spells the twin's own-statement
+`x = min(p_oneminus(iplon), x)`; the ratio-modulo uses the inline
+value-equal form `x - AINT(x)` (`mod1_form`) instead of the MOD1
+macro; band 16's labeled `format` statements are dropped; the OMP
+upper's taug construct drops the solfr line (`drop_re` pre-split
+filter) while the solfr construct is emitted by a `stmts` segment
+(picked branch statements inside recorded head/tail lines); and
+`reflow_macro_safe` forbids line breaks inside table-macro calls —
+the layout header defines the coefficient tables as cpp macros and
+nvfortran expands them BEFORE the Fortran continuation join, so a
+break inside `absb(...)` leaks `&` artifacts into the expanded text.
+The assignment-spacing normalisation gained a `(?!=)` guard so `==`
+(SW's `I_LAY == I_LAYSOLFR` comparisons) stays in one piece.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
