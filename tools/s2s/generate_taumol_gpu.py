@@ -280,9 +280,23 @@ def fuse_clamps(stmts, cfg):
     forms of the CPU sources are fused:
       x = MIN(P_ONEMINUS, x)            and
       IF (x >= P_ONEMINUS) x = P_ONEMINUS
+
+    `twin_ratio_form` records variables for which the product spells
+    the hand twin's ratio form instead of the CPU's inverted form
+    (band 7: the CPU's `1/(1 + rat*colo3/colh2o)` spelling triggers a
+    reproducible nvfortran-24.5 OMP-GPU runtime corruption — dg jobs
+    37540982/37541700 fail, the D variant with these statements in the
+    twin's form is bit-identical to the hand twin; memcheck is clean,
+    so the corruption is allocator/timing-exposed, not an OOB the
+    sanitizer can attribute).  G0 had already classified the two
+    spellings as an accepted equivalence deviation
+    (ACCEPTED_CPU_ONLY/ACCEPTED_GPU_ONLY), and the twin's form
+    preserves bit-identity with the incumbent GPU implementation — so
+    no GPU-reference regeneration is needed at the G2 CMake swap.
     """
     if not cfg.get("clamp_fusion"):
         return stmts
+    twin_form = cfg.get("twin_ratio_form", {})
     out = []
     for s in stmts:
         m = (re.match(r"^([a-z0-9_]+)\s*=\s*min\(oneminus,\s*\1\)$", s)
@@ -293,7 +307,10 @@ def fuse_clamps(stmts, cfg):
             for i in range(len(out) - 1, -1, -1):
                 m2 = re.match(r"^%s\s*=\s*(.+)$" % var, out[i])
                 if m2 and not out[i].startswith("min("):
-                    out[i] = "%s = min(%s,oneminus)" % (var, m2.group(1))
+                    if var in twin_form:
+                        out[i] = "%s = %s" % (var, twin_form[var])
+                    else:
+                        out[i] = "%s = min(%s,oneminus)" % (var, m2.group(1))
                     break
             else:
                 raise SystemExit("clamp fusion: no assignment found for %s" % var)

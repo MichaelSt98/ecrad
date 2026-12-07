@@ -367,6 +367,40 @@ Products are byte-pinned in `reference/` (two-run determinism) when a
 band is accepted (C2).  `--inventory` reports the signature drift
 check and segment census.
 
+G2 rollout notes (bands 2-7, 2026-12-07):
+
+- The statement gate compares STATEMENT SEQUENCES; the pp-equivalence
+  harness (`/tmp/tc_probe/pp_equiv.py`, dev-time) additionally covers
+  directives and declarations per environment.  Both normalise case,
+  operator/assignment/comma spacing and relational operators
+  symmetrically.
+- Band-6 machinery: an ig-OUTER trivial upper loop (its loop heads are
+  verbatim, only the body is derived — `no_ig_head`) and a gather
+  path-split INSIDE the g-point loop (recorded `headtext` between the
+  ig head and the body).  Bands 12/15 share the ig-outer upper shape.
+- Band-4/7 machinery: the CPU's post-ig-loop weighting block is
+  emitted twice (`post_loop` own-shell, `post_inline` between the
+  mixed loop's path-split and closer) with `post_mode="drop"` on the
+  derived upper branches; the weighting statements are located by a
+  consecutive `taug(ngs...)` scan, not hardcoded g-points.
+- `replacements` records value-identical cosmetic spellings (each with
+  a why in the scaffold META): band 6/7's parenthesised coldry divisor
+  and absco2 sum, band 7's parenthesised specmult factors.
+- `twin_ratio_form` (band 7): the CPU spells the species ratios in the
+  algebraically-equal inverted form `1/(1 + rat*colo3/colh2o)`; the
+  twin uses the `colh2o/speccomb` ratio form (G0 classified the two as
+  an accepted equivalence deviation).  The CPU's inverted spelling
+  triggers a REPRODUCIBLE nvfortran-24.5 OMP-GPU runtime corruption
+  (driver aborts writing q_sat_liquid; allocator-adjacent state
+  smashed; memcheck clean; bisection: the inverted specparm1 AND
+  specparm_planck statements TOGETHER are the trigger), so band 7's
+  four ratio clamps are generated in the twin's spelling.  This
+  PRESERVES bit-identity with the incumbent GPU implementation — the
+  G2-end Tier-2 campaign needs no band-7 GPU-reference regeneration.
+  Lesson: for the GPU products, an algebraically-equal CPU spelling is
+  NOT automatically safe — a per-band runtime proof on BOTH backends
+  is mandatory before a product is accepted.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand
