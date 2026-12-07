@@ -49,6 +49,10 @@ edit; run the scaffold again when a band is added or a twin changes.
   - `real_one_literals`: bare integer `1` in real context == 1._JPRB.
   - `else_insertions`: recorded statements appended to recorded ELSE
     branches (GPU privatization zero-inits).
+  - `region_replacements`: branch-keyed cosmetic replacements applied
+    only to the derived segments of that branch (band 8: the coldry
+    divisor is parenthesised in the lower paths only — the upper paths
+    spell it bare).
 """
 
 BAND_CONFIGS = {
@@ -822,5 +826,93 @@ BAND_CONFIGS = {
             ("verbatim", '#if defined(_OPENACC) || defined(OMPGPU)\n#else\n          enddo\n\n          ! Empirical modification to code to improve stratospheric cooling rates\n          ! for o3.  Revised to apply weighting for g-point reduction in this band.\n\n!$NEC ivdep\n          do ixp = 1, ixc0\n            jl = ixhigh(ixp,lay)\n#endif'),
             ("post_inline", 'upper', 12),
             ("verbatim", '#if defined(_OPENACC) || defined(OMPGPU)\n           endif\n#endif\n          enddo\n\n        enddo\n        !$ACC END PARALLEL\n        !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n\n      ENDIF\n\n      !$ACC END DATA\n#ifndef __NVCOMPILER\n      !$OMP END TARGET DATA\n#endif\n\nEND SUBROUTINE RRTM_TAUMOL7'),
+        ]
+        },
+    "rrtm_taumol8": {
+        "cpu_file": 'ifsrrtm/rrtm_taumol8.F90',
+        "twin_file": 'ifsrrtm/rrtm_taumol8_gpu.F90',
+        "cpu_args": [
+            'KIDIA', 'KFDIA', 'KLEV', 'P_TAU', 'P_WX', 'P_TAUAERL',
+            'P_FAC00', 'P_FAC01', 'P_FAC10', 'P_FAC11', 'P_FORFAC', 'P_FORFRAC',
+            'K_INDFOR', 'K_JP', 'K_JT', 'K_JT1', 'P_COLH2O', 'P_COLO3',
+            'P_COLN2O', 'P_COLCO2', 'P_COLDRY', 'K_LAYTROP', 'P_SELFFAC', 'P_SELFFRAC',
+            'K_INDSELF', 'PFRAC', 'PMINORFRAC', 'KINDMINOR',
+        ],
+        "branch_markers": {
+            'lower': r"^IF\s*\(JLAY\s*<=\s*K_LAYTROP\(JLON\)\)\s*THEN$",
+            'upper': r"^IF\s*\(JLAY\s*>\s*K_LAYTROP\(JLON\)\)\s*THEN$",
+        },
+        "renames": {
+            'p_tau': 'taug',
+            'pfrac': 'fracs',
+            'p_tauaerl': 'p_tauaerl',
+            'pavel': 'pavel',
+            'p_fac00': 'fac00',
+            'p_fac01': 'fac01',
+            'p_fac10': 'fac10',
+            'p_fac11': 'fac11',
+            'p_forfac': 'forfac',
+            'p_forfrac': 'forfrac',
+            'k_indfor': 'indfor',
+            'k_jp': 'jp',
+            'k_jt': 'jt',
+            'k_jt1': 'jt1',
+            'p_colh2o': 'colh2o',
+            'k_laytrop': 'laytrop',
+            'p_selffac': 'selffac',
+            'p_selffrac': 'selffrac',
+            'k_indself': 'indself',
+            'p_minorfrac': 'minorfrac',
+            'k_indminor': 'indminor',
+            'pscaleminorn2': 'scaleminorn2',
+            'pcolbrd': 'colbrd',
+            'ztauself': 'tauself',
+            'ztaufor': 'taufor',
+            'ztaun2': 'taun2',
+            'zcorradj': 'corradj',
+            'zpp': 'pp',
+            'zscalen2': 'scalen2',
+            'jlay': 'lay',
+            'jlon': 'jl',
+            'p_coldry': 'coldry',
+            'p_colco2': 'colco2',
+            'p_colo3': 'colo3',
+            'p_coln2o': 'coln2o',
+            'p_wx': 'wx',
+            'pminorfrac': 'minorfrac',
+            'kindminor': 'indminor',
+            'zchi_co2': 'chi_co2',
+            'zratco2': 'ratco2',
+            'zadjfac': 'adjfac',
+            'zadjcolco2': 'adjcolco2',
+            'zabsco2': 'absco2',
+            'zabso3': 'abso3',
+            'zabsn2o': 'absn2o',
+        },
+        "scratch_scalars": ['ind0', 'ind1', 'inds', 'indf', 'indm', 'adjcolco2'],
+        "tables_swap": ['absa', 'absb', 'selfref', 'forref', 'ka_mco2', 'kb_mco2', 'ka_mn2o', 'kb_mn2o', 'ka_mo3'],
+        "outputs": {
+            'taug': ['ngs7+ig', 'lay', 'jl'],
+            'fracs': ['jl', 'ngs7+ig', 'lay'],
+        },
+        "drop_terms": [
+            ('aerosol term: P_TAUAERL is zero-initialised in the ecrad interface (G0 bit-preserving class); the hand twin omits it',
+             r"^([a-z0-9_]+\(.*\)\s*=\s*.*)\s*\+\s*p_tauaerl\s*\([^)]*\)\s*$"),
+        ],
+        "region_replacements": {
+            'lower': [
+                (r"/coldry\(jl,lay\)", r"/(coldry(jl,lay))"),
+            ],
+        },
+        "segments": [
+            ("verbatim", '!*******************************************************************************\nSUBROUTINE RRTM_TAUMOL8 (KIDIA,KFDIA,KLEV,taug,wx,&\n & P_TAUAERL,fac00,fac01,fac10,fac11,forfac,forfrac,indfor,jp,jt,jt1,&\n & colh2o,colo3,coln2o,colco2,coldry,laytrop,selffac,selffrac,indself,fracs, &\n & minorfrac,indminor,laytrop_min,laytrop_max)\n\n!     BAND 8:  1080-1180 cm-1 (low (i.e.>~300mb) - H2O; high - O3)\n\n!     AUTHOR.\n!     -------\n!      JJMorcrette, ECMWF\n\n!     MODIFICATIONS.\n!     --------------\n!      M.Hamrud      01-Oct-2003 CY28 Cleaning\n!      NEC           25-Oct-2007 Optimisations\n!      JJMorcrette 20110613 flexible number of g-points\n!      ABozzo 201306 updated to rrtmg v4.85\n!     band 8:  1080-1180 cm-1 (low key - h2o; low minor - co2,o3,n2o)\n!                             (high key - o3; high minor - co2, n2o)\n! ---------------------------------------------------------------------------\n\nUSE PARKIND1  ,ONLY : JPIM     ,JPRB\n\nUSE PARRRTM  , ONLY : JPBAND ,JPXSEC\nUSE YOERRTM  , ONLY : JPGPT  ,NG8   ,NGS7\nUSE YOERRTWN , ONLY : NSPA   ,NSPB\nUSE YOERRTA8 , ONLY : ABSA   ,ABSB   ,FRACREFA, FRACREFB,SELFREF,KA_MCO2 ,KB_MCO2  ,&\n & KA_MN2O , KB_MN2O,KA_MO3,CFC12  ,CFC22ADJ,FORREF\nUSE YOERRTRF, ONLY : CHI_MLS\n\n#define ECRAD_RRTM_BAND 8\n#include "rrtm_gpu_coefficient_layout.h"\nIMPLICIT NONE\n\nINTEGER(KIND=JPIM),INTENT(IN)    :: KIDIA\nINTEGER(KIND=JPIM),INTENT(IN)    :: KFDIA\nINTEGER(KIND=JPIM),INTENT(IN)    :: KLEV\nREAL(KIND=JPRB)   ,INTENT(INOUT) :: taug(JPGPT,KLEV,KIDIA:KFDIA)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: wx(KIDIA:KFDIA,JPXSEC,KLEV) ! Amount of trace gases\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_TAUAERL(KIDIA:KFDIA,KLEV,JPBAND)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: fac00(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: fac01(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: fac10(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: fac11(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: jp(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: jt(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: jt1(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: colh2o(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: colo3(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: coln2o(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: colco2(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: coldry(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: laytrop(KIDIA:KFDIA)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: selffac(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: selffrac(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: indself(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(INOUT) :: fracs(KIDIA:KFDIA,JPGPT,KLEV)\n\nINTEGER(KIND=JPIM),INTENT(IN)   :: indfor(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)   :: forfrac(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)   :: forfac(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)   :: minorfrac(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)   :: indminor(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM), OPTIONAL, INTENT(INOUT) :: laytrop_min, laytrop_max\n\n! ---------------------------------------------------------------------------\n\nINTEGER(KIND=JPIM) :: ind0,ind1,inds,indf,indm\n\nINTEGER(KIND=JPIM) :: IG, lay\n\nREAL(KIND=JPRB) :: chi_co2, ratco2, adjfac, adjcolco2\nREAL(KIND=JPRB) :: taufor,tauself, abso3, absco2, absn2o\n    !     local integer arrays\n    integer(KIND=JPIM) :: ixc(KLEV), ixlow(KFDIA,KLEV), ixhigh(KFDIA,KLEV)\n    INTEGER(KIND=JPIM) :: ich, icl, ixc0, ixp, jc, jl\nINTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max\n\n#include "rrtm_utils.intfb.h"\n\n    if (present(laytrop_min) .AND. present(laytrop_max)) then\n       llaytrop_min = laytrop_min\n       llaytrop_max = laytrop_max\n    else\n       CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, LAYTROP, llaytrop_min, llaytrop_max)\n    endif\n\n    !$ACC DATA PRESENT(taug, wx, P_TAUAERL, fac00, fac01, fac10, fac11, jp, jt, &\n    !$ACC             jt1, colh2o, colo3, coln2o, colco2, coldry, laytrop, &\n    !$ACC             selffac, selffrac, indself, fracs, indfor, forfrac, forfac, &\n    !$ACC             minorfrac, indminor)\n#ifndef __NVCOMPILER\n    !$OMP TARGET DATA MAP(PRESENT, ALLOC:taug, wx, P_TAUAERL, fac00, fac01, fac10, fac11, jp, jt, &\n    !$OMP             jt1, colh2o, colo3, coln2o, colco2, coldry, laytrop, &\n    !$OMP             selffac, selffrac, indself, fracs, indfor, forfrac, forfac, &\n    !$OMP             minorfrac, indminor)\n#endif\n\n#if !defined(_OPENACC) && !defined(OMPGPU)\n    ixlow  = 0\n    ixhigh = 0\n    ixc    = 0\n\n    ! create index lists for mixed layers\n    do lay = llaytrop_min+1, llaytrop_max\n      icl = 0\n      ich = 0\n      do jc = KIDIA, KFDIA\n        if ( lay <= laytrop(jc) ) then\n          icl = icl + 1\n          ixlow(icl,lay) = jc\n        else\n          ich = ich + 1\n          ixhigh(ich,lay) = jc\n        endif\n      enddo\n      ixc(lay) = icl\n    enddo\n#endif\n\n! Minor gas mapping level:\n!     lower - co2, p = 1053.63 mb, t = 294.2 k\n!     lower - o3,  p = 317.348 mb, t = 240.77 k\n!     lower - n2o, p = 706.2720 mb, t= 278.94 k\n!     lower - cfc12,cfc11\n!     upper - co2, p = 35.1632 mb, t = 223.28 k\n!     upper - n2o, p = 8.716e-2 mb, t = 226.03 k\n\n! Compute the optical depth by interpolating in ln(pressure) and\n! temperature, and appropriate species.  Below laytrop, the water vapor\n! self-continuum and foreign continuum is interpolated (in temperature)\n! separately.\n\n      ! Lower atmosphere loop\n      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, indm, chi_co2, ratco2, &\n      !$OMP adjfac, adjcolco2, taufor, tauself, abso3, absco2, absn2o)\n      !$ACC WAIT\n      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)\n      !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, indm, chi_co2, ratco2, adjfac, adjcolco2)\n      do lay = 1, llaytrop_min\n        do jl = KIDIA, KFDIA'),
+            ("derived", 'lower', 10, ['          !$ACC LOOP SEQ PRIVATE(taufor, tauself, abso3, absco2, absn2o)', '!$NEC unroll(NG8)'], ''),
+            ("verbatim", '        enddo\n\n      enddo\n      !$ACC END PARALLEL\n      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n\n      ! Upper atmosphere loop\n      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, indm, chi_co2, ratco2, adjfac, adjcolco2, absco2, absn2o)\n      !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)\n      !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1, indm, chi_co2, ratco2, adjfac, adjcolco2)\n      do lay = llaytrop_max+1, KLEV\n        do jl = KIDIA, KFDIA'),
+            ("derived", 'upper', 10, ['          !$ACC LOOP SEQ PRIVATE(absco2, absn2o)', '!$NEC unroll(NG8)'], ''),
+            ("verbatim", '        enddo\n\n      enddo\n      !$ACC END PARALLEL\n      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n\n      IF (llaytrop_max /= llaytrop_min) THEN\n        ! Mixed loop\n        ! Lower atmosphere part\n        !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(chi_co2, ratco2, adjfac, adjcolco2, ind0, ind1, &\n        !$OMP  inds, indf, indm, tauself, taufor, absco2, abso3, absn2o)\n        !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)\n        !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(chi_co2, ratco2, adjfac, adjcolco2, ind0, ind1, inds, indf, indm)\n        do lay = llaytrop_min+1, llaytrop_max\n#if defined(_OPENACC) || defined(OMPGPU)\n          do jl = KIDIA, KFDIA\n            if ( lay <= laytrop(jl) ) then\n#else\n          ixc0 = ixc(lay)\n!$NEC ivdep\n          do ixp = 1, ixc0\n            jl = ixlow(ixp,lay)\n#endif'),
+            ("derived", 'lower', 12, ['!$NEC unroll(NG8)', '            !$ACC LOOP SEQ PRIVATE(tauself, taufor, absco2, abso3, absn2o)'], ''),
+            ("verbatim", '#if defined(_OPENACC) || defined(OMPGPU)\n         else\n#else\n          enddo\n\n          ! Upper atmosphere loop\n          ixc0 = KFDIA - KIDIA + 1 - ixc0\n!$NEC ivdep\n          do ixp = 1, ixc0\n            jl = ixhigh(ixp,lay)\n#endif'),
+            ("derived", 'upper', 12, ['!$NEC unroll(NG8)', '            !$ACC LOOP SEQ PRIVATE(absco2, absn2o)'], ''),
+            ("verbatim", '#if defined(_OPENACC) || defined(OMPGPU)\n           endif\n#endif\n          enddo\n\n        enddo\n        !$ACC END PARALLEL\n        !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n\n      ENDIF\n\n      !$ACC END DATA\n#ifndef __NVCOMPILER\n      !$OMP END TARGET DATA\n#endif\n\nEND SUBROUTINE RRTM_TAUMOL8'),
         ]
         },}

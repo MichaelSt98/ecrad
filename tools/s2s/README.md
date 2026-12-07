@@ -400,6 +400,13 @@ G2 rollout notes (bands 2-7, 2026-12-07):
   Lesson: for the GPU products, an algebraically-equal CPU spelling is
   NOT automatically safe — a per-band runtime proof on BOTH backends
   is mandatory before a product is accepted.
+- Band 8 (scaffold3 with band-6's adjustment vocabulary plus the N2O/O3
+  minors and CFC trace terms): its twin parenthesises the coldry
+  divisor in the LOWER paths only (the upper paths spell it bare), so
+  the parenthesising edit is recorded as branch-keyed
+  `region_replacements` — applied by the emitter only to the derived
+  segments of that branch — the first band where a cosmetic spelling
+  is region-scoped.
 
 ## Adding a new unified source
 

@@ -489,8 +489,19 @@ def emit_unit(cfg, branches):
             post_mode = seg[5] if len(seg) > 5 else None
             no_ig_head = bool(seg[6]) if len(seg) > 6 else False
             headtext = seg[7] if len(seg) > 7 else ""
+            # `region_replacements` (branch-keyed) adds value-exact
+            # cosmetic replacements to the derived segments of ONE
+            # branch only: band 8's twin parenthesises the coldry
+            # divisor in its lower paths while the upper paths spell it
+            # bare, so the parenthesising edit cannot be band-global.
+            extra = cfg.get("region_replacements", {}).get(key)
+            seg_cfg = cfg
+            if extra:
+                seg_cfg = dict(cfg)
+                seg_cfg["replacements"] = (list(cfg.get("replacements", []))
+                                           + list(extra))
             parts.append("\n".join(
-                derive_branch(branches[key], cfg, indent, shell, midtext,
+                derive_branch(branches[key], seg_cfg, indent, shell, midtext,
                               post_mode, no_ig_head, headtext)))
         elif seg[0] == "post_inline":
             # The twin keeps the branch's post-ig statements in the
