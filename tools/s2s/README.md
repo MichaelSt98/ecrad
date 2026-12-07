@@ -475,6 +475,18 @@ break inside `absb(...)` leaks `&` artifacts into the expanded text.
 The assignment-spacing normalisation gained a `(?!=)` guard so `==`
 (SW's `I_LAY == I_LAYSOLFR` comparisons) stays in one piece.
 
+Band 17 (class A, chained in both branches) added three
+generalisations: the class-A solfr construct-1 head is matched without
+assuming a `PRIVATE(...)` clause (band 17 has nothing to privatise);
+the bare whole-number real literals of the SW ratio blocks (`8.`,
+`4.`) are suffixed `_jprb` (recorded replacement, value-equal, like
+the bare `1.` class); and both statement gates treat whitespace just
+inside parentheses as cosmetic (the CPU spells
+`... P_FAC11(IPLON,I_LAY) ) + ...`, the twin drops the space) — the
+pinned LW products are byte-unchanged.  Band 17's upper construct-2
+carries the speccomb chain, so the verbatim head segment ends at the
+`DO iplon` loop head instead of the first `ind0 =` line.
+
 ## Adding a new unified source
 
 Run `validate` on the new file; the gate is zero `MISMATCH`.  When the hand

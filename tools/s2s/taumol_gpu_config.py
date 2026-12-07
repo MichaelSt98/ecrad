@@ -1811,6 +1811,7 @@ BAND_CONFIGS = {
         },
         "replacements": [
             (r"(?<![\d_.])1\.(?![\d_])", r"1._jprb"),
+            (r"(?<![\d_.])(\d+)\.(?![\d_])", r"\1._jprb"),
         ],
         "mod1_names": ['z_specmult'],
         "mod1_form": 'aint',
@@ -1837,5 +1838,57 @@ BAND_CONFIGS = {
             ("verbatim", '    !$ACC LOOP SEQ\n    DO i_lay = llaytrop_max+1, i_nlayers\n      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(ind0, ind1, z_tauray)\n      !$ACC LOOP GANG(STATIC:1) VECTOR PRIVATE(ind0, ind1, z_tauray)\n      DO iplon = KIDIA, KFDIA'),
             ("derived", 'upper', 9, ['         !$ACC LOOP SEQ', '!$NEC unroll(NG16)'], ''),
             ("verbatim", '      ENDDO\n      !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n    ENDDO\n#endif\n    !$ACC END PARALLEL\n\n    !$ACC WAIT\n    !$ACC END DATA\n\n    !$OMP TARGET EXIT DATA MAP(DELETE: I_LAYSOLFR)\n#ifndef __NVCOMPILER\n    !$OMP END TARGET DATA\n#endif\n\nEND SUBROUTINE SRTM_TAUMOL16'),
+        ]
+        },
+    "srtm_taumol17": {
+        "cpu_file": 'ifsrrtm/srtm_taumol17.F90',
+        "twin_file": 'ifsrrtm/srtm_taumol17_gpu.F90',
+        "cpu_args": [
+            'KIDIA', 'KFDIA', 'KLEV', 'P_FAC00', 'P_FAC01', 'P_FAC10',
+            'P_FAC11', 'K_JP', 'K_JT', 'K_JT1', 'P_ONEMINUS', 'P_COLH2O',
+            'P_COLCO2', 'P_COLMOL', 'K_LAYTROP', 'P_SELFFAC', 'P_SELFFRAC', 'K_INDSELF',
+            'P_FORFAC', 'P_FORFRAC', 'K_INDFOR', 'P_SFLUXZEN', 'P_TAUG', 'P_TAUR',
+            'PRMU0',
+        ],
+        "branch_markers": {
+            'lower': r"^IF\s*\(\s*I_LAY\s*<=\s*K_LAYTROP\(IPLON\)\)\s*THEN$",
+            'upper': r"^IF\s*\(\s*I_LAY\s*>=\s*K_LAYTROP\(IPLON\)\s*\+\s*1\)\s*THEN$",
+        },
+        "cpu_loop_anchor": r"^DO\s+I_LAY\s*=\s*1\s*,\s*I_NLAYERS\s*$",
+        "renames": {
+        },
+        "scratch_scalars": ['ind0', 'ind1', 'inds', 'indf'],
+        "tables_swap": ['absa', 'absb', 'selfrefc', 'forrefc'],
+        "outputs": {
+            'p_taug': ['iplon', 'i_lay', 'ig'],
+            'p_taur': ['iplon', 'i_lay', 'ig'],
+            'p_sfluxzen': ['iplon', 'ig'],
+        },
+        "replacements": [
+            (r"(?<![\d_.])1\.(?![\d_])", r"1._jprb"),
+            (r"(?<![\d_.])(\d+)\.(?![\d_])", r"\1._jprb"),
+        ],
+        "mod1_names": ['z_specmult'],
+        "mod1_form": 'aint',
+        "clamp_rewrite": True,
+        "clamp_expr": 'p_oneminus(iplon)',
+        "reflow_macro_safe": True,
+        "segments": [
+            ("verbatim", 'SUBROUTINE SRTM_TAUMOL17 &\n & ( KIDIA   , KFDIA    , KLEV,&\n & P_FAC00   , P_FAC01  , P_FAC10   , P_FAC11,&\n & K_JP      , K_JT     , K_JT1     , P_ONEMINUS,&\n & P_COLH2O  , P_COLCO2 , P_COLMOL,&\n & K_LAYTROP , P_SELFFAC, P_SELFFRAC, K_INDSELF  , P_FORFAC, P_FORFRAC, K_INDFOR,&\n & P_SFLUXZEN, P_TAUG   , P_TAUR    , PRMU0,   &\n & laytrop_min, laytrop_max)\n\n!     Written by Eli J. Mlawer, Atmospheric & Environmental Research.\n\n!     BAND 17:  3250-4000 cm-1 (low - H2O,CO2; high - H2O,CO2)\n\n! Modifications\n!        M.Hamrud      01-Oct-2003 CY28 Cleaning\n\n!     JJMorcrette 2003-02-24 adapted to ECMWF environment\n!        D.Salmond  31-Oct-2007 Vector version in the style of RRTM from Meteo France & NEC\n!     JJMorcrette 20010610 Flexible configuration for number of g-points\n\nUSE PARKIND1 , ONLY : JPIM, JPRB\nUSE PARSRTM  , ONLY : JPG\nUSE YOESRTM  , ONLY : NG17\nUSE YOESRTA17, ONLY : ABSA, ABSB, FORREFC, SELFREFC, SFLUXREFC, RAYL, LAYREFFR, STRRAT\nUSE YOESRTWN , ONLY : NSPA, NSPB\n\n#include "rrtm_gpu_coefficient_layout.h"\nIMPLICIT NONE\n\n!-- Output\nINTEGER(KIND=JPIM),INTENT(IN)    :: KIDIA, KFDIA\nINTEGER(KIND=JPIM),INTENT(IN)    :: KLEV\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_FAC00(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_FAC01(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_FAC10(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_FAC11(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: K_JP(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: K_JT(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: K_JT1(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_ONEMINUS(KIDIA:KFDIA)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_COLH2O(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_COLCO2(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_COLMOL(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: K_LAYTROP(KIDIA:KFDIA)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_SELFFAC(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_SELFFRAC(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: K_INDSELF(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_FORFAC(KIDIA:KFDIA,KLEV)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: P_FORFRAC(KIDIA:KFDIA,KLEV)\nINTEGER(KIND=JPIM),INTENT(IN)    :: K_INDFOR(KIDIA:KFDIA,KLEV)\n\nREAL(KIND=JPRB)   ,INTENT(INOUT) :: P_SFLUXZEN(KIDIA:KFDIA,JPG)\nREAL(KIND=JPRB)   ,INTENT(INOUT) :: P_TAUG(KIDIA:KFDIA,KLEV,JPG)\nREAL(KIND=JPRB)   ,INTENT(INOUT) :: P_TAUR(KIDIA:KFDIA,KLEV,JPG)\nREAL(KIND=JPRB)   ,INTENT(IN)    :: PRMU0(KIDIA:KFDIA)\nINTEGER(KIND=JPIM), OPTIONAL, INTENT(INOUT) :: laytrop_min, laytrop_max\n!- from INTFAC\n!- from INTIND\n!- from PRECISE\n!- from PROFDATA\n!- from SELF\nINTEGER(KIND=JPIM) :: IG, IND0, IND1, INDS, INDF, JS, I_LAY, I_LAYSOLFR(KIDIA:KFDIA), I_NLAYERS, IPLON\n! REAL(KIND=JPRB) :: Z_FAC000, Z_FAC001, Z_FAC010, Z_FAC011, Z_FAC100, Z_FAC101,&\n!  & Z_FAC110, Z_FAC111\nREAL(KIND=JPRB) :: Z_FS, Z_SPECCOMB, Z_SPECMULT, Z_SPECPARM, Z_TAURAY\nINTEGER(KIND=JPIM) :: llaytrop_min, llaytrop_max\n\n#include "rrtm_utils.intfb.h"\n\n    if (present(laytrop_min) .AND. present(laytrop_max)) then\n       llaytrop_min = laytrop_min\n       llaytrop_max = laytrop_max\n    else\n       CALL COMPUTE_LAYTROP_MIN_MAX(KIDIA, KFDIA, K_LAYTROP, llaytrop_min, llaytrop_max)\n    endif\n\n    !$ACC DATA CREATE(I_LAYSOLFR) &\n    !$ACC     PRESENT(P_FAC00, P_FAC01, P_FAC10, P_FAC11, K_JP, K_JT, K_JT1, &\n    !$ACC             P_ONEMINUS, P_COLH2O, P_COLCO2, P_COLMOL, K_LAYTROP, &\n    !$ACC             P_SELFFAC, P_SELFFRAC, K_INDSELF, P_FORFAC, P_FORFRAC, &\n    !$ACC             K_INDFOR, P_SFLUXZEN, P_TAUG, P_TAUR, PRMU0)\n    !$OMP TARGET ENTER DATA MAP(ALLOC: I_LAYSOLFR)\n#ifndef __NVCOMPILER\n    !$OMP TARGET DATA MAP(PRESENT, ALLOC: P_FAC00, P_FAC01, P_FAC10, P_FAC11, K_JP, K_JT, K_JT1, &\n    !$OMP             P_ONEMINUS, P_COLH2O, P_COLCO2, P_COLMOL, K_LAYTROP, &\n    !$OMP             P_SELFFAC, P_SELFFRAC, K_INDSELF, P_FORFAC, P_FORFRAC, &\n    !$OMP             K_INDFOR, P_SFLUXZEN, P_TAUG, P_TAUR, PRMU0)\n#endif\n\n    i_nlayers = klev'),
+            ("verbatim", '    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO\n    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)\n    !$ACC LOOP VECTOR\n    DO iplon = KIDIA,KFDIA\n      i_laysolfr(iplon) = i_nlayers\n    ENDDO\n    !$ACC END PARALLEL\n    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO'),
+            ("verbatim", '\n    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, js, z_fs, z_speccomb, &\n    !$OMP   z_specmult, z_specparm, z_tauray)\n    !$ACC WAIT\n    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)\n    !$ACC LOOP GANG VECTOR COLLAPSE(2) PRIVATE(ind0, ind1, inds, indf, js, z_fs, z_speccomb, z_specmult, z_specparm, &\n    !$ACC   z_tauray)\n    DO i_lay = 1, llaytrop_min\n       DO iplon = KIDIA, KFDIA'),
+            ("derived", 'lower', 9, ['!$NEC unroll(NG17)', '         !$ACC LOOP SEQ'], ''),
+            ("verbatim", '       ENDDO\n    ENDDO\n    !$ACC END PARALLEL\n    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n\n    !$ACC PARALLEL DEFAULT(NONE) ASYNC(1)\n    !$ACC LOOP SEQ\n    DO i_lay = llaytrop_min+1, llaytrop_max\n      !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(ind0, ind1, inds, indf, js, z_fs, z_speccomb, z_specmult, z_specparm, z_tauray)\n      !$ACC LOOP GANG(STATIC:1) VECTOR PRIVATE(ind0, ind1, inds, indf, js, z_fs, z_speccomb, z_specmult, z_specparm, z_tauray)\n      DO iplon = KIDIA, KFDIA\n          IF (i_lay <= k_laytrop(iplon)) THEN'),
+            ("derived", 'lower', 12, ['!$NEC unroll(NG17)', '            !$ACC LOOP SEQ'], ''),
+            ("verbatim", '          ELSE'),
+            ("derived", 'upper', 12, ['!$NEC unroll(NG17)', '            !$ACC LOOP SEQ'], ''),
+            ("verbatim", '          ENDIF\n       ENDDO\n       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n    ENDDO\n\n#if defined(OMPGPU)'),
+            ("stmts", 'upper', 10, '    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO\n    DO iplon = KIDIA, KFDIA\n       DO i_lay = laytrop_max+1, i_nlayers', '       ENDDO\n    ENDDO\n    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO', 'i_laysolfr\\(iplon\\)\\s*=\\s*i_lay\\s*$'),
+            ("verbatim", '    !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO COLLAPSE(2) PRIVATE(ind0, ind1, indf, js, z_fs, z_speccomb, z_specmult, z_specparm, z_tauray)\n    DO i_lay = laytrop_max+1, i_nlayers\n       DO iplon = KIDIA, KFDIA'),
+            ("derived", 'upper', 9, ['!$NEC unroll(NG17)'], None, None, False, '', 'i_laysolfr\\(iplon\\)\\s*=\\s*i_lay\\s*$'),
+            ("verbatim", '       ENDDO\n    ENDDO\n    !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n#else'),
+            ("verbatim", '    !$ACC LOOP SEQ\n    DO i_lay = llaytrop_max+1, i_nlayers\n       !$OMP TARGET TEAMS DISTRIBUTE PARALLEL DO PRIVATE(ind0, ind1, indf, js, z_fs, z_speccomb, z_specmult, z_specparm, z_tauray)\n       !$ACC LOOP GANG(STATIC:1) VECTOR PRIVATE(ind0, ind1, indf, js, z_fs, z_speccomb, z_specmult, z_specparm, z_tauray)\n       DO iplon = KIDIA, KFDIA'),
+            ("derived", 'upper', 9, ['         !$ACC LOOP SEQ', '!$NEC unroll(NG17)'], ''),
+            ("verbatim", '       ENDDO\n       !$OMP END TARGET TEAMS DISTRIBUTE PARALLEL DO\n    ENDDO\n#endif\n    !$ACC END PARALLEL\n\n  !$ACC WAIT\n  !$ACC END DATA\n\n  !$OMP TARGET EXIT DATA MAP(DELETE: I_LAYSOLFR)\n#ifndef __NVCOMPILER\n  !$OMP END TARGET DATA\n#endif\n\nEND SUBROUTINE SRTM_TAUMOL17'),
         ]
         },}
