@@ -44,6 +44,14 @@
 #     plus tile-8192 vs the default NPROMA-32 GPU case (same logical
 #     blocking, same seeds).
 #   - Timing gate: maint/base median ratio <= 0.5% per case (as in M2/M3).
+#     Known-noisy rows: the tc tile-8192-resident (~44 ms) and its rrtmg
+#     twin flap several percent between runs of IDENTICAL binaries --
+#     recorded ratios 1.0046 then 0.9436 in the M-B pair (36659808 /
+#     36670219) and 1.0420 in the M-G close-out run (37559870, whose
+#     every exactness gate was green).  Precedent: rerun once with
+#     unchanged binaries before treating a ratio on these rows as a
+#     code-caused slowdown; the cross-run spread is an order of
+#     magnitude wider than the threshold.
 # No sanitizer pass: no compiled source changed since the M3 gate
 # (job 36266610) covered the extracted kernels on this backend.
 #

@@ -525,6 +525,73 @@ alignment for `build-cpu-omp-sp` (matters for future CPU/GPU cross
 checks, not for this gate), and OMP tile-8192/residency driver support
 (M-C/M-D scope).
 
+### M-G gas-optics GPU family (generated, hand twins retired) — 2026-12-07
+
+All 30 gas-optics GPU products (16 LW `rrtm_taumol1-16`, 14 SW
+`srtm_taumol16-29`) are GENERATED from the committed CPU sources by
+`tools/s2s/generate_taumol_gpu.py` with the per-band configuration in
+`tools/s2s/taumol_gpu_config.py`; the products are pinned byte-exact in
+`tools/s2s/reference/*_gpu.F90.gen`.  Per-band rollout (commits
+`4f43ae6`, `885c7a7`, `81ebfe1`, `8720785`, `cd13bb7`, `50e6667`,
+`0d0cb71`): statement gate vs the then-existing hand twins with zero
+allowances, preprocessed-text equivalence vs the hand twin in omp/acc/cpu
+environments under the build flags, byte-deterministic emission, CPU-path
+nvfortran compile, then a pilot-worktree swap with incremental rebuilds
+of both backends.
+
+At the close-out (commit `1b5f964`) the 30 hand twins were REMOVED and
+the GPU builds now generate every product at BUILD time
+(`ecrad_select_gpu_sources` -> `<build>/<dir>.<prec>/gpu_generated/`,
+dependencies = CPU source + generator + config).  The pinned references
+are the compile-time contract; the `ecrad_s2s_taumol_generation` ctest
+re-checks determinism and byte agreement at Tier 0, a taumol unit with
+neither generated product nor hand twin is a configure-time FATAL_ERROR,
+and a CPU taumol edit without a config/reference update changes what the
+GPU compiles until the reference is re-pinned (deliberate: the gate is
+the alarm, the pin is the gate).
+
+Methodology correction (recorded so it is not repeated): the per-band
+"BIT-IDENTICAL" runtime jobs (`mg_g1_bitid.sbatch`, dg 37547509
+through 37555115) ran `mb-tc-val/bisect/cfg_props.nam`, whose
+`gas_model_name` is ECCKD — under ecCKD the rrtm/srtm taumol units are
+never called, so those flux comparisons did not exercise the products
+(they passed trivially).  The honest family-level runtime proof is
+`mg_rrtmg_bitid.sbatch` (dg 37558449): RRTMG-IFS + Tripleclouds on the
+512-column case (`cfg_rrtmg512.nam`, `nblocksize=512` so the whole case
+is one block), hand-twin binaries vs generated-product binaries per
+backend:
+- `out.nc` fluxes BIT-IDENTICAL per backend (OMP and ACC), and
+- the assembled gas-optics outputs in `radiative_properties.nc`
+  (`od_lw`, `planck_hl`, `lw_emission`, `incoming_sw`, `od_sw`,
+  `ssa_sw`, `g_sw`/asymmetry + cloud optics arrays; dims 140/16 LW,
+  112/14 SW — the fingerprint that taumol ran) BIT-IDENTICAL per
+  backend with zero threshold.  This closes the dynamic od/frac
+  bitidentity check deferred from G0.
+
+Known pre-existing driver quirks surfaced by the properties save (not
+M-G regressions; identical on both sides of every comparison): the
+blocked driver never calls `calc_saturation_wrt_liquid`, so
+`q_sat_liquid` in `radiative_properties.nc` is uninitialized memory,
+and with multiple blocks the properties save is last-finisher-wins
+(single-block runs avoid it; ACC multi-block saves also carry a
+garbage `pressure_hl` echo because the save's UPDATE HOST list does
+not include it).
+
+Tier-2 full-matrix campaign (base tree with hand twins vs maint tree
+with build-time-generated products, same binaries, SP, 16960 columns,
+4x A100): run 37559870 — every exactness gate green (472/472 `exact:`
+comparisons: tc-vs-frozen bit-exact, rrtmg maint-vs-base
+bit-identical per case/rank/repeat, repeat determinism, CPU
+cross-checks) and 13 of 14 timing ratios green, failed only by the
+known-noisy `tc gpu-nproma-32-tile-8192-resident` row at 1.0420
+(~44 ms row; identical binaries measured 1.0046 then 0.9436 in the
+M-B pair 36659808/36670219).  Rerun 37567958 with unchanged binaries:
+`== DONE`, `gate: PASS (no case above 1.005)` — all 14 timing rows
+green (the noisy row moved to 0.9392), all exactness gates green
+again.  The run-to-run spread of that row is an order of magnitude
+wider than the 0.5% threshold; the noise band is now documented in
+the campaign script header.  **M-G CLOSED.**
+
 ## 6. Duplication ledger (after M2)
 
 Dissolved by M2: the per-backend McICA g-point solver twins (4 files → 2),
