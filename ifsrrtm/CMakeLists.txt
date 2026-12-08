@@ -250,3 +250,11 @@ install(
     DESTINATION ${ecrad_${PREC}_INSTALL_INCLUDEDIR}
 )
 install( TARGETS ifsrrtm.${PREC} EXPORT ecrad-targets )
+
+# Compile flag overwrites
+if( CMAKE_Fortran_COMPILER_ID MATCHES "LLVMFlang" )
+    # LLVM assumes FP operations do not trap; with DR_HOOK_TRAPFPE these files trap on
+    # vectorizer padding/masked lanes.
+    set_source_files_properties( rrtm_taumol3.F90 PROPERTIES COMPILE_OPTIONS "-fno-slp-vectorize;-fno-vectorize")
+    set_source_files_properties( rrtm_taumol5.F90 PROPERTIES COMPILE_OPTIONS "-fno-slp-vectorize;-fno-vectorize")
+endif()
