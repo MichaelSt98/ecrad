@@ -2405,18 +2405,21 @@ contains
 #if defined(_OPENACC) || defined(OMPGPU)
     select type (this)
     type is (config_type)
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%g_frac_sw) IF(allocated(this%g_frac_sw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%g_frac_lw) IF(allocated(this%g_frac_lw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%i_albedo_from_band_sw) IF(allocated(this%i_albedo_from_band_sw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%i_emiss_from_band_lw) IF(allocated(this%i_emiss_from_band_lw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%sw_albedo_weights) IF(allocated(this%sw_albedo_weights))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%lw_emiss_weights) IF(allocated(this%lw_emiss_weights))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%i_band_from_g_lw) IF(allocated(this%i_band_from_g_lw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%i_band_from_g_sw) IF(allocated(this%i_band_from_g_sw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%i_band_from_reordered_g_lw) IF(allocated(this%i_band_from_reordered_g_lw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%i_band_from_reordered_g_sw) IF(allocated(this%i_band_from_reordered_g_sw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%i_spec_from_reordered_g_lw) IF(associated(this%i_spec_from_reordered_g_lw))
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%i_spec_from_reordered_g_sw) IF(associated(this%i_spec_from_reordered_g_sw))
+    ! RELEASE, not DELETE: config may be stored inside a structure the caller
+    ! keeps mapped (the IFS model object with LMODEL_GPU_PERSIST), and DELETE
+    ! of any part of a mapped structure removes the whole structure's mapping
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%g_frac_sw) IF(allocated(this%g_frac_sw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%g_frac_lw) IF(allocated(this%g_frac_lw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%i_albedo_from_band_sw) IF(allocated(this%i_albedo_from_band_sw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%i_emiss_from_band_lw) IF(allocated(this%i_emiss_from_band_lw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%sw_albedo_weights) IF(allocated(this%sw_albedo_weights))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%lw_emiss_weights) IF(allocated(this%lw_emiss_weights))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%i_band_from_g_lw) IF(allocated(this%i_band_from_g_lw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%i_band_from_g_sw) IF(allocated(this%i_band_from_g_sw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%i_band_from_reordered_g_lw) IF(allocated(this%i_band_from_reordered_g_lw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%i_band_from_reordered_g_sw) IF(allocated(this%i_band_from_reordered_g_sw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%i_spec_from_reordered_g_lw) IF(associated(this%i_spec_from_reordered_g_lw))
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%i_spec_from_reordered_g_sw) IF(associated(this%i_spec_from_reordered_g_sw))
 
     !$ACC EXIT DATA DELETE(this%g_frac_sw) IF(allocated(this%g_frac_sw)) ASYNC(1)
     !$ACC EXIT DATA DELETE(this%g_frac_lw) IF(allocated(this%g_frac_lw)) ASYNC(1)
@@ -2433,23 +2436,23 @@ contains
 
     ! NB: ckd_model_type not yet implemented
 
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%cloud_optics)
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%cloud_optics)
     !$ACC EXIT DATA DELETE(this%cloud_optics) ASYNC(1)
     call this%cloud_optics%delete_device()
 
     ! NB: general_cloud_optics_type not yet implemented
 
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%aerosol_optics)
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%aerosol_optics)
     !$ACC EXIT DATA DELETE(this%aerosol_optics) ASYNC(1)
     call this%aerosol_optics%delete_device()
 
-    !$OMP TARGET EXIT DATA MAP(DELETE:this%pdf_sampler)
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this%pdf_sampler)
     !$ACC EXIT DATA DELETE(this%pdf_sampler) ASYNC(1)
     call this%pdf_sampler%delete_device()
 #if defined(OMPGPU)
     ! Matches the whole-struct map in create_device, and must come last.
     ! Inside the select type for the same reason, so the two pair up.
-    !$OMP TARGET EXIT DATA MAP(DELETE:this)
+    !$OMP TARGET EXIT DATA MAP(RELEASE:this)
 #endif
     class default
       call radiation_abort('*** Error: radiation_config:delete_device: unexpected dynamic type')

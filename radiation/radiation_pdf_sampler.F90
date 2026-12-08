@@ -389,7 +389,7 @@ contains
 #if defined(_OPENACC) || defined(OMPGPU)
     select type (this)
     type is (pdf_sampler_type)
-      !$OMP TARGET EXIT DATA MAP(DELETE:this%val) IF(allocated(this%val))
+      !$OMP TARGET EXIT DATA MAP(RELEASE:this%val) IF(allocated(this%val))
 
       !$ACC EXIT DATA DELETE(this%val) IF(allocated(this%val)) ASYNC(1)
     class default

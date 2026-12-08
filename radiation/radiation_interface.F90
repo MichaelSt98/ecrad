@@ -886,6 +886,10 @@ contains
 
 #if defined(OMPGPU)
     call config%create_device()
+    ! When config is part of a structure that is already on the device,
+    ! create_device maps nothing new, so refresh the one field the caller
+    ! sets before each offload
+    !$OMP TARGET UPDATE TO(config%cloud_inhom_decorr_scaling)
     config_on_device = .true.
 #endif
 
