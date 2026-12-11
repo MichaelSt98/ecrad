@@ -12,6 +12,7 @@ ecbuild_add_test(
     SOURCES cloud_cover_ranges.F90
     LIBS ecrad.${PREC} ecrad_base.${PREC}
 )
+set_property( TEST ecrad_${PREC}_cloud_cover_ranges APPEND PROPERTY LABELS tier-fast )
 
 # Keep the last precision from the top-level build loop out of NVHPC's
 # module search path: its module output directory takes precedence over -I.

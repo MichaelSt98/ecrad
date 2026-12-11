@@ -48,4 +48,5 @@ if( HAVE_BITIDENTITY_TESTING )
         COMMAND ${Python3_EXECUTABLE}
         ARGS -B ${CMAKE_CURRENT_SOURCE_DIR}/test_nccmp.py
     )
+    set_property( TEST nccmp_unit APPEND PROPERTY LABELS tier-fast )
 endif()

@@ -16,11 +16,23 @@ ecbuild_add_test(
     SOURCES rrtm_prepare_gases_levels.F90
     LIBS ecrad.${PREC} ecrad_base.${PREC}
 )
+set_property( TEST rrtm_prepare_gases_levels_${PREC} APPEND PROPERTY LABELS tier-fast )
 
 # Keep the other precision's modules out of the compiler's module search path.
 set_target_properties( rrtm_prepare_gases_levels_${PREC} PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
 file( MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_cpu_gas_optics
+    SOURCES cpu_gas_optics.F90
+    ARGS "${PROJECT_SOURCE_DIR}/data"
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+)
+set_target_properties( ecrad_${PREC}_cpu_gas_optics PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-gas-optics-module" )
+file( MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-gas-optics-module" )
+set_property( TEST ecrad_${PREC}_cpu_gas_optics APPEND PROPERTY LABELS tier-fast )
 
 if( "${PREC}" STREQUAL "sp" )
     set( TEST_IFS_REFERENCE_LW_THRESHOLD 0.5 )
@@ -69,6 +81,16 @@ function( add_ecrad_nccmp_test )
                 output_${_P_TEST_NAME}.nc
             TEST_DEPENDS ${DEPS}
         )
+        # A filtered comparison must also run its producers. DEPENDS orders
+        # selected tests but does not add omitted producers to a CTest run.
+        set_property( TEST nccmp_${_P_TEST_NAME} APPEND PROPERTY
+            FIXTURES_REQUIRED ${DEPS} )
+        set_property( TEST nccmp_${_P_TEST_NAME} APPEND PROPERTY LABELS tier-cpu-validation )
+        # A small end-to-end smoke matrix supplements the component tests.
+        # Fixtures also select the reference and output producer runs.
+        if( _P_TEST_NAME MATCHES "^ecrad_ifs_blocked_(dp|sp)_(default|ecckd_tc)_net$" )
+            set_property( TEST nccmp_${_P_TEST_NAME} APPEND PROPERTY LABELS tier-fast )
+        endif()
 
         if( ${_P_XFAIL_VALIDATION} )
             set_property( TEST nccmp_${_P_TEST_NAME} PROPERTY WILL_FAIL true )
@@ -134,6 +156,9 @@ function( add_ecrad_ifs_test )
                 output_ecrad_${PREC}_${_PAR_NAME}.nc
             DEPENDS config_${_PAR_NAME}_${PREC}
         )
+        set_property( TEST ecrad_${PREC}_${_PAR_NAME} APPEND PROPERTY
+            FIXTURES_SETUP ecrad_${PREC}_${_PAR_NAME} )
+        set_property( TEST ecrad_${PREC}_${_PAR_NAME} APPEND PROPERTY LABELS tier-cpu-validation )
 
         # Validate default driver output against reference file, if provided
         if( _PAR_REFERENCE_FILE )
@@ -158,6 +183,13 @@ function( add_ecrad_ifs_test )
                         output_${binary}_${_PAR_NAME}_net.nc
                     DEPENDS config_${_PAR_NAME}_${PREC}_net
                 )
+                set_property( TEST ${binary}_${_PAR_NAME}_net APPEND PROPERTY
+                    FIXTURES_SETUP ${binary}_${_PAR_NAME}_net )
+                set_property( TEST ${binary}_${_PAR_NAME}_net APPEND PROPERTY LABELS tier-cpu-validation )
+                if( binary STREQUAL "ecrad_ifs_blocked_${PREC}" AND
+                    ( _PAR_NAME STREQUAL "default" OR _PAR_NAME STREQUAL "ecckd_tc" ) )
+                    set_property( TEST ${binary}_${_PAR_NAME}_net APPEND PROPERTY LABELS tier-fast )
+                endif()
                 endif()
 
         endforeach()
