@@ -47,6 +47,9 @@ subroutine ecrad_private_acc_driver(arg_offset)
   ! Section 1: Declarations
   ! --------------------------------------------------------
   use parkind1,                 only : jprb, jprd, jpim ! Working/double precision, integer
+#if defined(ECRAD_ACC_NODE_TIMING) && !defined(ECRAD_SWITCH_TEST)
+  use iso_fortran_env,          only : int64
+#endif
   use yomhook,                  only : dr_hook_init
 #ifdef HAVE_FIAT
   use mpl_module,               only : mpl_init, mpl_end
@@ -115,6 +118,9 @@ subroutine ecrad_private_acc_driver(arg_offset)
 
   ! Configuration for the radiation scheme, IFS style
   type(tradiation), target   :: yradiation
+#ifdef ECRAD_ACC_NODE_TIMING
+  integer(int64) :: node_start, node_stop, node_rate
+#endif
 #ifdef ECRAD_SWITCH_TEST
   type(tradiation)          :: yradiation_cpu
   real(jprb), allocatable   :: switch_lw(:,:,:), switch_sw(:,:,:), switch_lwc(:,:,:), switch_swc(:,:,:)
@@ -545,6 +551,10 @@ subroutine ecrad_private_acc_driver(arg_offset)
   ! Option of repeating calculation multiple time for more accurate
   ! profiling
   do jrepeat = 1,driver_config%nrepeat
+#ifdef ECRAD_ACC_NODE_TIMING
+    call node_barrier(jrepeat)
+    call node_clock(node_start, node_rate)
+#endif
 #ifdef ECRAD_SWITCH_TEST
     backend = 1 + mod(jrepeat+1,2) ! CPU, GPU, CPU, GPU
     if (trace_execution) then
@@ -628,6 +638,11 @@ subroutine ecrad_private_acc_driver(arg_offset)
 #endif
       end do
       !$OMP END PARALLEL DO
+#ifdef ECRAD_ACC_NODE_TIMING
+      !$ACC WAIT
+      call node_clock(node_stop)
+      write(nulout,'(a,i0,3(1x,i0))') 'PERF_BOUNDS ', jrepeat, node_start, node_stop, node_rate
+#endif
 #ifdef ECRAD_SWITCH_TEST
       if (backend == 2) then
         call flux%update_host()
@@ -842,8 +857,13 @@ subroutine ecrad_private_acc_driver(arg_offset)
   call mpl_end(ldmeminfo=.false.)
 #endif
 
-#ifdef ECRAD_SWITCH_TEST
+#if defined(ECRAD_SWITCH_TEST) || defined(ECRAD_ACC_NODE_TIMING)
 contains
+#endif
+#ifdef ECRAD_ACC_NODE_TIMING
+#include "ecrad_acc_node_timing.h"
+#endif
+#ifdef ECRAD_SWITCH_TEST
   subroutine run_selected(rad, device, first, last)
     type(tradiation), intent(inout), target :: rad
     logical, intent(in) :: device
