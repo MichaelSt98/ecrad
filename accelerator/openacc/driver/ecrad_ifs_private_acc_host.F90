@@ -63,6 +63,7 @@ subroutine ecrad_private_acc_host_driver()
   use radiation_flux,           only : flux_type
   use radiation_save,           only : save_net_fluxes
   use radiation_setup,          only : tradiation, setup_radiation_scheme
+  use ecrad_private_acc_config,  only : check_private_acc_config
   use radiation_constants,      only : Pi
   use ecrad_driver_config,      only : driver_config_type
   use ecrad_driver_read_input,  only : read_input
@@ -203,6 +204,7 @@ subroutine ecrad_private_acc_host_driver()
   !     &   1.064e-06_jprb, 1.24e-06_jprb, 1.64e-06_jprb, 2.13e-06_jprb, 1.0e-05_jprb])
 
   call yradiation%rad_config%read(file_name=file_name)
+  call check_private_acc_config(yradiation%rad_config)
 
   ! Setup aerosols
   if (yradiation%rad_config%use_aerosols) then

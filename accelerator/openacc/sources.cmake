@@ -274,6 +274,7 @@ set( acc_driver_sources
 )
 
 set( acc_entry_sources
+    "driver/ecrad_private_acc_config.F90"
     "driver/ecrad_ifs_private_acc.F90"
     "driver/ecrad_ifs_private_acc_host.F90"
     "driver/private_acc_entry.F90"

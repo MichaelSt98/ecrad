@@ -40,6 +40,15 @@ test that the loader can operate without that runtime. For a build
 with no GPU runtime at all, leave `ECRAD_ENABLE_PRIVATE_OPENACC=OFF`
 and use the ordinary native targets.
 
+The private `acc-host` and `device` paths accept RRTMG-IFS and
+McICA ACC in both wavebands, with LW, SW, clear-sky and direct-SW
+diagnostics enabled. They reject other settings before radiation
+setup rather than silently falling back or accessing missing arrays.
+This does not restrict namelists on the `native` path.
+Run `bash accelerator/openacc/test-config.sh "$build/bin" "$out"`
+for the hidden-GPU guard test. Pass `device` as the third argument
+on an allocated GPU to check the same rejection path on the device run.
+
 Initial correctness gates: compare native to upstream native and each
 accelerator mode to its same-mode manual reference; require actual LW
 and SW gas-optics and McICA GPU launches in `device` mode, no kernel

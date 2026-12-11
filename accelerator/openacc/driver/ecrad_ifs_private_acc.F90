@@ -63,6 +63,7 @@ subroutine ecrad_private_acc_driver(arg_offset)
   use radiation_flux,           only : flux_type
   use radiation_save,           only : save_net_fluxes
   use radiation_setup,          only : tradiation, setup_radiation_scheme
+  use ecrad_private_acc_config,  only : check_private_acc_config
 #ifdef ECRAD_ACC_REENTRY_TEST
   use iso_c_binding, only : c_loc, c_ptr, c_size_t, c_int
 #endif
@@ -247,6 +248,7 @@ subroutine ecrad_private_acc_driver(arg_offset)
   !     &   1.064e-06_jprb, 1.24e-06_jprb, 1.64e-06_jprb, 2.13e-06_jprb, 1.0e-05_jprb])
 
   call yradiation%rad_config%read(file_name=file_name)
+  call check_private_acc_config(yradiation%rad_config)
 
   ! Setup aerosols
   if (yradiation%rad_config%use_aerosols) then
