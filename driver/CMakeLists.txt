@@ -49,6 +49,49 @@ ecbuild_add_executable(
     LINKER_LANGUAGE Fortran
 )
 
+# Experimental flat IFS coexistence only. The optional accelerator library
+# must hide every symbol except the private C entry. No native sources or
+# flags change in either the standard build or this driver's native path.
+set( ECRAD_PRIVATE_ACC_LIBRARY_DIR "" CACHE PATH "Directory of experimental private IFS OpenACC libraries" )
+if( ECRAD_PRIVATE_ACC_LIBRARY_DIR )
+    if( NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" )
+        message( FATAL_ERROR "The private IFS OpenACC driver currently requires Linux" )
+    endif()
+    if( NOT CMAKE_Fortran_COMPILER_ID STREQUAL "NVHPC" )
+        message( FATAL_ERROR "The private IFS OpenACC driver currently requires NVHPC" )
+    endif()
+    set( private_acc_library "${ECRAD_PRIVATE_ACC_LIBRARY_DIR}/libecrad_private_acc.${PREC}.so" )
+    if( NOT EXISTS "${private_acc_library}" )
+        message( FATAL_ERROR "Missing private IFS OpenACC library: ${private_acc_library}" )
+    endif()
+    set( native_driver "${CMAKE_CURRENT_SOURCE_DIR}/ecrad_ifs_driver.F90" )
+    set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_driver}" )
+    file( READ "${native_driver}" native_driver_text )
+    if( NOT native_driver_text MATCHES "\nprogram ecrad_ifs_driver\n"
+        OR NOT native_driver_text MATCHES "\nend program ecrad_ifs_driver" )
+        message( FATAL_ERROR "Cannot find native IFS driver entry to wrap" )
+    endif()
+    string( REPLACE "\nprogram ecrad_ifs_driver\n" "\nsubroutine ecrad_native_ifs_run()\n"
+            native_driver_text "${native_driver_text}" )
+    string( REPLACE "\nend program ecrad_ifs_driver" "\nend subroutine ecrad_native_ifs_run"
+            native_driver_text "${native_driver_text}" )
+    set( native_driver_wrapper "${CMAKE_CURRENT_BINARY_DIR}/ecrad_native_ifs_run.F90" )
+    file( GENERATE OUTPUT "${native_driver_wrapper}" CONTENT "${native_driver_text}" )
+    ecbuild_add_executable(
+        TARGET ecrad_ifs_select_${PREC}
+        SOURCES ecrad_ifs_select_execution.F90 "${native_driver_wrapper}"
+        LIBS ifs.${PREC} driver_lib.${PREC} "${private_acc_library}"
+        LINKER_LANGUAGE Fortran
+        NOINSTALL
+    )
+    # ecbuild sets bin/ only for installed targets by default.
+    set_target_properties( ecrad_ifs_select_${PREC} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" )
+    # NVHPC's executable-side OpenACC startup is required even when all
+    # device code lives in the shared library. This is a link option only.
+    target_link_options( ecrad_ifs_select_${PREC} PRIVATE -acc )
+endif()
+
 ecbuild_add_executable(
     TARGET ecrad_ifs_blocked_${PREC}
     SOURCES
