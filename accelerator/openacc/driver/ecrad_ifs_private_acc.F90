@@ -41,7 +41,7 @@
 ! rest is using the offline ecRad driver containers to read a NetCDF
 ! file to memory and pass it into these routines.
 
-subroutine ecrad_private_acc_driver()
+subroutine ecrad_private_acc_driver(arg_offset)
 
   ! --------------------------------------------------------
   ! Section 1: Declarations
@@ -63,6 +63,9 @@ subroutine ecrad_private_acc_driver()
   use radiation_flux,           only : flux_type
   use radiation_save,           only : save_net_fluxes
   use radiation_setup,          only : tradiation, setup_radiation_scheme
+#ifdef ECRAD_ACC_REENTRY_TEST
+  use iso_c_binding, only : c_loc, c_ptr, c_size_t, c_int
+#endif
 #ifdef ECRAD_SWITCH_TEST
   use radiation_setup_cpu,      only : setup_radiation_scheme_cpu => setup_radiation_scheme
   use radiation_scheme_dispatch_mod, only : radiation_scheme_dispatch
@@ -93,6 +96,15 @@ subroutine ecrad_private_acc_driver()
   implicit none
 
 #include "radiation_scheme.intfb.h"
+#ifdef ECRAD_ACC_REENTRY_TEST
+  interface
+    integer(c_int) function acc_address_is_present(address, nbytes) bind(c, name='acc_is_present')
+      import :: c_int, c_ptr, c_size_t
+      type(c_ptr), value :: address
+      integer(c_size_t), value :: nbytes
+    end function acc_address_is_present
+  end interface
+#endif
 #ifdef ECRAD_SWITCH_TEST
 #include "radiation_scheme_cpu.intfb.h"
 #endif
@@ -101,7 +113,7 @@ subroutine ecrad_private_acc_driver()
   type(netcdf_file)         :: file
 
   ! Configuration for the radiation scheme, IFS style
-  type(tradiation)          :: yradiation
+  type(tradiation), target   :: yradiation
 #ifdef ECRAD_SWITCH_TEST
   type(tradiation)          :: yradiation_cpu
   real(jprb), allocatable   :: switch_lw(:,:,:), switch_sw(:,:,:), switch_lwc(:,:,:), switch_swc(:,:,:)
@@ -118,17 +130,17 @@ subroutine ecrad_private_acc_driver()
 #endif
 
   ! Derived types for the inputs to the radiation scheme
-  type(single_level_type)   :: single_level
-  type(thermodynamics_type) :: thermodynamics
-  type(gas_type)            :: gas
-  type(cloud_type)          :: cloud
-  type(aerosol_type)        :: aerosol
+  type(single_level_type), target   :: single_level
+  type(thermodynamics_type), target :: thermodynamics
+  type(gas_type), target            :: gas
+  type(cloud_type), target          :: cloud
+  type(aerosol_type), target        :: aerosol
 
   ! Configuration specific to this driver
   type(driver_config_type)  :: driver_config
 
   ! Derived type containing outputs from the radiation scheme
-  type(flux_type)           :: flux
+  type(flux_type), target           :: flux
 
   ! Additional arrays passed to radiation_scheme
   real(jprb), allocatable, dimension(:) :: ccn_land, ccn_sea, sin_latitude, longitude_rad, land_frac
@@ -144,7 +156,8 @@ subroutine ecrad_private_acc_driver()
 
   ! Name of file names specified on command line
   character(len=512) :: file_name
-  integer            :: istatus ! Result of command_argument_count
+  integer            :: istatus ! Result of get_command_argument
+  integer, intent(in) :: arg_offset
 
   ! For parallel processing of multiple blocks
   integer :: jblock, nblock ! Block loop index and number
@@ -189,12 +202,12 @@ subroutine ecrad_private_acc_driver()
   ! --------------------------------------------------------
 
   ! Check program called with correct number of arguments
-  if (command_argument_count() < 3) then
+  if (command_argument_count() < arg_offset+3) then
     stop 'Usage: ecrad config.nam input_file.nc output_file.nc'
   end if
 
   ! Use namelist to configure the radiation calculation
-  call get_command_argument(1, file_name, status=istatus)
+  call get_command_argument(arg_offset+1, file_name, status=istatus)
   if (istatus /= 0) then
     stop 'Failed to read name of namelist file as string of length < 512'
   end if
@@ -286,7 +299,7 @@ subroutine ecrad_private_acc_driver()
   ! --------------------------------------------------------
 
   ! Get NetCDF input file name
-  call get_command_argument(2, file_name, status=istatus)
+  call get_command_argument(arg_offset+2, file_name, status=istatus)
   if (istatus /= 0) then
     stop 'Failed to read name of input NetCDF file as string of length < 512'
   end if
@@ -295,7 +308,7 @@ subroutine ecrad_private_acc_driver()
   call file%open(trim(file_name), iverbose=driver_config%iverbose)
 
   ! Get NetCDF output file name
-  call get_command_argument(3, file_name, status=istatus)
+  call get_command_argument(arg_offset+3, file_name, status=istatus)
   if (istatus /= 0) then
     stop 'Failed to read name of output NetCDF file as string of length < 512'
   end if
@@ -724,6 +737,30 @@ subroutine ecrad_private_acc_driver()
 #if defined(_OPENACC)
   !$ACC WAIT(1)
   !$ACC END DATA
+#ifdef ECRAD_ACC_REENTRY_TEST
+  !$ACC WAIT(1)
+  if (any([acc_address_is_present(c_loc(yradiation), 1_c_size_t), &
+       &   acc_address_is_present(c_loc(single_level), 1_c_size_t), &
+       &   acc_address_is_present(c_loc(thermodynamics), 1_c_size_t), &
+       &   acc_address_is_present(c_loc(gas), 1_c_size_t), &
+       &   acc_address_is_present(c_loc(cloud), 1_c_size_t), &
+       &   acc_address_is_present(c_loc(aerosol), 1_c_size_t), &
+       &   acc_address_is_present(c_loc(flux), 1_c_size_t)] /= 0)) &
+       &  error stop 'Surviving per-call OpenACC root mapping'
+  if (associated(flux%lw_up)) then
+    if (size(flux%lw_up) > 0) then
+      if (acc_address_is_present(c_loc(flux%lw_up), 1_c_size_t) /= 0) &
+        error stop 'Surviving OpenACC flux mapping'
+    end if
+  end if
+  if (allocated(yradiation%rad_config%i_band_from_g_lw)) then
+    if (size(yradiation%rad_config%i_band_from_g_lw) > 0) then
+      if (acc_address_is_present(c_loc(yradiation%rad_config%i_band_from_g_lw), 1_c_size_t) /= 0) &
+        error stop 'Surviving OpenACC spectral configuration mapping'
+    end if
+  end if
+  write(nulout,'(a)') 'Private caller and configuration residency checks passed'
+#endif
 #endif
 #if defined(OMPGPU)
   !$OMP END TARGET DATA
@@ -789,6 +826,14 @@ subroutine ecrad_private_acc_driver()
   if (driver_config%iverbose >= 2) then
     write(nulout,'(a)') '------------------------------------------------------------------------------------'
   end if
+
+  ! Release the host allocations behind the field pointers after saving.
+  call flux%deallocate()
+  call aerosol%deallocate()
+  call cloud%deallocate()
+  call gas%deallocate()
+  call thermodynamics%deallocate()
+  call single_level%deallocate()
 
   ! Finalise MPI if not done yet
 #ifdef HAVE_FIAT

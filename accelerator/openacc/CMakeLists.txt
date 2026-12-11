@@ -4,6 +4,7 @@
 # the native targets out of both its link graph and its module search path.
 include( sources.cmake )
 set( ECRAD_PRIVATE_OPENACC_ARCH "" CACHE STRING "NVHPC architecture for the private OpenACC image (e.g. cc80)" )
+option( ECRAD_PRIVATE_OPENACC_REENTRY_TEST "Enable the private same-context device reentry probe" OFF )
 set( acc_module "${CMAKE_CURRENT_BINARY_DIR}/module" )
 set( ifs_module "${CMAKE_CURRENT_BINARY_DIR}/module_ifs" )
 set( driver_module "${CMAKE_CURRENT_BINARY_DIR}/module_driver" )
@@ -84,6 +85,9 @@ add_library( ecrad_private_acc.${PREC} SHARED ${acc_entry_sources} )
 set_target_properties( ecrad_private_acc.${PREC} PROPERTIES Fortran_MODULE_DIRECTORY "${acc_module}" )
 target_include_directories( ecrad_private_acc.${PREC} PRIVATE "${ifs_module}" "${driver_module}" )
 target_compile_definitions( ecrad_private_acc.${PREC} PRIVATE NO_OPENMP )
+if( ECRAD_PRIVATE_OPENACC_REENTRY_TEST )
+    target_compile_definitions( ecrad_private_acc.${PREC} PRIVATE ECRAD_ACC_REENTRY_TEST )
+endif()
 target_link_libraries( ecrad_private_acc.${PREC} PRIVATE ecrad_acc_settings.${PREC}
     ecrad_acc_ifs.${PREC} ecrad_acc_driver.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
 set( export_map "${CMAKE_CURRENT_SOURCE_DIR}/driver/private-acc.map" )

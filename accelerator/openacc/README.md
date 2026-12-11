@@ -75,5 +75,26 @@ SP `lw_derivative` strict failure visible; exact same-mode tiled
 agreement does not waive it. Measure data refresh and transfer/residency
 separately before production deployment.
 
-The private driver is still one-shot: device shutdown releases donor
-process-lifetime mappings and is not a reusable IFS teardown interface.
+## Reentry checkpoint
+
+The private driver is still one-shot in ordinary builds: device
+shutdown releases donor process-lifetime coefficient mappings and is
+not a reusable IFS teardown interface. With
+`-DECRAD_PRIVATE_OPENACC_REENTRY_TEST=ON`, repeat setup, mapping,
+radiation and teardown three times in a single OpenACC context:
+
+```sh
+ECRAD_IFS_EXECUTION=device "$build/bin/ecrad_ifs_select_dp" \
+  uniform.nam uniform.nc output-a.nc \
+  mixed.nam mixed.nc output-b.nc \
+  uniform.nam uniform.nc output-a2.nc
+```
+
+In SP and DP, require three cleanup markers and compare all three
+outputs exactly to isolated device runs made with the same executable.
+Use non-unit bounds, a different tile/block shape in B, and real LW/SW
+launch evidence. The probe checks the per-call roots and selected
+fields; it does not assert cleanup of all coefficient tables or permit
+simultaneous callers. Keep the existing manual coefficient reference
+until an ownership candidate passes exact full-spectrum gas optics and
+flux validation, including the LW band 13 fallback.
