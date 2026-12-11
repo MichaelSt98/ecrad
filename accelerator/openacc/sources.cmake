@@ -1,5 +1,6 @@
 # OpenACC private image sources. Paths rooted at PROJECT_SOURCE_DIR are
-# shared verbatim with the native build; relative paths are ACC variants.
+# shared with the native build; ACCGPU enables private mappings where needed.
+# Relative paths are ACC variants.
 
 set( acc_aux_sources
     "${PROJECT_SOURCE_DIR}/drhook/yomhook_dummy.F90"
@@ -128,7 +129,7 @@ set( acc_rrtmg_sources
     "ifsrrtm/surrtrf.F90"
     "ifsrrtm/susrtm.F90"
     "${PROJECT_SOURCE_DIR}/ifsrrtm/yoerdi.F90"
-    "ifsrrtm/yoerrta1.F90"
+    "${PROJECT_SOURCE_DIR}/ifsrrtm/yoerrta1.F90"
     "ifsrrtm/yoerrta10.F90"
     "ifsrrtm/yoerrta11.F90"
     "ifsrrtm/yoerrta12.F90"
@@ -136,7 +137,7 @@ set( acc_rrtmg_sources
     "ifsrrtm/yoerrta14.F90"
     "ifsrrtm/yoerrta15.F90"
     "ifsrrtm/yoerrta16.F90"
-    "ifsrrtm/yoerrta2.F90"
+    "${PROJECT_SOURCE_DIR}/ifsrrtm/yoerrta2.F90"
     "ifsrrtm/yoerrta3.F90"
     "ifsrrtm/yoerrta4.F90"
     "ifsrrtm/yoerrta5.F90"
@@ -167,8 +168,8 @@ set( acc_rrtmg_sources
     "ifsrrtm/yoerrtrf.F90"
     "${PROJECT_SOURCE_DIR}/ifsrrtm/yoerrtrwt.F90"
     "ifsrrtm/yoerrtwn.F90"
-    "ifsrrtm/yoesrta16.F90"
-    "ifsrrtm/yoesrta17.F90"
+    "${PROJECT_SOURCE_DIR}/ifsrrtm/yoesrta16.F90"
+    "${PROJECT_SOURCE_DIR}/ifsrrtm/yoesrta17.F90"
     "ifsrrtm/yoesrta18.F90"
     "ifsrrtm/yoesrta19.F90"
     "ifsrrtm/yoesrta20.F90"
