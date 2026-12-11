@@ -1684,6 +1684,10 @@ contains
     real(jprb) :: exponential2 ! = exp(-2*k_exponent*od)
     real(jprb) :: k_mu0, k_gamma3, k_gamma4
     real(jprb) :: k_2_exponential, one_minus_kmu0_sqr
+#ifdef PARKIND1_SINGLE
+    real(jprd) :: x, t, z, phi, beam_difference, lost_diffuse, scale
+    real(jprd) :: beam, diffuse
+#endif
 
     trans_dir_dir = max(-max(od * (1.0_jprb/mu0),0.0_jprb),-1000.0_jprb)
     trans_dir_dir = exp(trans_dir_dir)
@@ -1725,6 +1729,30 @@ contains
     ! because we are assuming the incoming direct flux is defined to
     ! be the flux into a plane perpendicular to the direction of the
     ! sun, not into a horizontal plane
+#ifdef PARKIND1_SINGLE
+    ! Near x = k*mu0 = 1, factor out the removable (1-x) singularity
+    ! before evaluation. t is the direct optical depth. The divided
+    ! difference [exp(-x*t)-exp(-t)]/(1-x) tends to t*exp(-t).
+    if (abs(1.0_jprb - k_mu0) < 0.01_jprb) then
+      x = real(k_exponent,jprd) * real(mu0,jprd)
+      t = max(real(od,jprd) / real(mu0,jprd), 0.0_jprd)
+      z = abs(1.0_jprd - x) * t
+      if (z < 1.0e-3_jprd) then
+        phi = 1.0_jprd + z*(-0.5_jprd + z*(1.0_jprd/6.0_jprd - z/24.0_jprd))
+      else
+        phi = (1.0_jprd - exp(-z)) / z
+      end if
+      beam_difference = t * exp(-min(t,x*t)) * phi
+      beam = exp(-t)
+      diffuse = exp(-x*t)
+      lost_diffuse = 1.0_jprd - diffuse*diffuse
+      scale = real(mu0,jprd)*ssa*reftrans_factor / (1.0_jprd + x)
+      ref_dir = real(scale * ( (real(alpha2,jprd)+k_gamma3)*lost_diffuse &
+           & - 2.0_jprd*k_exponent*(real(mu0,jprd)*alpha2-gamma3)*diffuse*beam_difference ),jprb)
+      trans_dir_diff = real(scale * ( 2.0_jprd*k_exponent*(gamma4+real(mu0,jprd)*alpha1)*beam_difference &
+           & - beam*(real(alpha1,jprd)-k_gamma4)*lost_diffuse ),jprb)
+    else
+#endif
     reftrans_factor = mu0 * ssa * reftrans_factor &
          &  / merge(one_minus_kmu0_sqr, epsilon(1.0_jprb), abs(one_minus_kmu0_sqr) > epsilon(1.0_jprb))
 
@@ -1742,6 +1770,10 @@ contains
          & - trans_dir_dir &
          & * ( (1.0_jprb + k_mu0) * (alpha1 + k_gamma4) &
          &    -(1.0_jprb - k_mu0) * (alpha1 - k_gamma4) * exponential2) )
+
+#ifdef PARKIND1_SINGLE
+    end if
+#endif
 
     ! Final check that ref_dir + trans_dir_diff <= 1
     ref_dir        = max(0.0_jprb, min(ref_dir, mu0*(1.0_jprb-trans_dir_dir)))
