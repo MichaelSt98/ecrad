@@ -50,7 +50,30 @@ The manual SP path does not satisfy the original small-case strict
 host/device SW gate without the separate SP fix. Do not waive that gate
 or use the manual SP result as a deployment pass.
 
+## Tiling qualification
+
+`ECRAD_FULL_BATCH_SIZE` is a private device-only control in **logical
+radiation blocks**, not columns. Unset or zero uses the logical block
+width from `nblocksize`. A positive unsigned decimal value groups that
+many adjacent blocks into a device tile, capped at the physical domain
+width. The active range still determines the first/last column processed
+and may end in a partial tile. Internal solver batching is separate.
+For example `nblocksize=32` with `ECRAD_FULL_BATCH_SIZE=4` requests
+128 columns per device tile. The host algorithm has no such control;
+set its `nblocksize` to the actual device tile width for a matched
+host/device layout.
+
+On A100, check uniform and mixed-tropopause meridian cases (active
+5–29, logical block 7) at zero, two and 99 blocks per tile (widths 7,
+14 and capped 32). Check the public 16,960-column case at 32 and 128
+columns, preserving logical order and controlled per-column sampling.
+Require finite same-mode agreement with the manual reference at each
+layout and verify trace-reported device kernels and tile widths.
+Invalid tile values (`/`, `,`, negative, trailing tokens, overflow)
+must fail before uploading caller-owned fields. Keep the known large
+SP `lw_derivative` strict failure visible; exact same-mode tiled
+agreement does not waive it. Measure data refresh and transfer/residency
+separately before production deployment.
+
 The private driver is still one-shot: device shutdown releases donor
 process-lifetime mappings and is not a reusable IFS teardown interface.
-Do not treat the presence of the donor's full-pipeline tile control as
-qualification of all layouts, residency or downstream cases.

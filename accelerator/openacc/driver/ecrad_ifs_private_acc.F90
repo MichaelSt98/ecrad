@@ -360,6 +360,10 @@ subroutine ecrad_private_acc_driver()
     stop 1
   end if
 
+  ! Validate the tile control before allocating/updating the input fields
+  ! on the GPU. Keep the original domain cap, not the active range width.
+  nexecution = driver_config%execution_blocksize(ncol, do_batch)
+
   ! --------------------------------------------------------
   ! Section 4: Call radiation scheme
   ! --------------------------------------------------------
@@ -506,7 +510,6 @@ subroutine ecrad_private_acc_driver()
     write(nulout,'(a)')  'Performing radiative transfer calculations'
   end if
 
-  nexecution = driver_config%execution_blocksize(ncol, do_batch)
   if (do_batch .and. driver_config%iverbose >= 2) then
     write(nulout,'(a,i0)') 'Columns per full-pipeline execution tile: ', nexecution
   end if

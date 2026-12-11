@@ -163,18 +163,24 @@ contains
     if (istatus /= 0) then
       call radiation_abort('Cannot read ECRAD_FULL_BATCH_SIZE')
     end if
-    if (len_trim(batch_str) == 0) return
-    read(batch_str, *, iostat=istatus) nbatch
+     batch_str = adjustl(batch_str)
+     if (len_trim(batch_str) == 0) return
+     ! A list-directed read alone accepts null values ('/' or ',') or
+     ! trailing tokens. Require one unsigned integer before converting it.
+     if (verify(trim(batch_str), '0123456789') /= 0) then
+       call radiation_abort('ECRAD_FULL_BATCH_SIZE must be a non-negative integer')
+     end if
+     read(batch_str, *, iostat=istatus) nbatch
     if (istatus /= 0) then
       call radiation_abort('ECRAD_FULL_BATCH_SIZE must be a non-negative integer')
     end if
-    if (nbatch < 0) then
-      call radiation_abort('ECRAD_FULL_BATCH_SIZE must be a non-negative integer')
-    end if
-    if (nbatch == 0) return
-    if (this%nblocksize < 1) then
-      call radiation_abort('Execution tiles require positive nblocksize')
-    end if
+     if (nbatch == 0) return
+     if (this%nblocksize < 1) then
+       call radiation_abort('Execution tiles require positive nblocksize')
+     end if
+     if (ncol < 1) then
+       call radiation_abort('Execution tiles require a non-empty column domain')
+     end if
     ! Cap at the domain before multiplying, avoiding overflow for large
     ! requested batches and allocation of unused padding in a flat driver.
     if (nbatch > (ncol-1)/this%nblocksize) then
