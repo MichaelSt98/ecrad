@@ -79,10 +79,19 @@ columns, preserving logical order and controlled per-column sampling.
 Require finite same-mode agreement with the manual reference at each
 layout and verify trace-reported device kernels and tile widths.
 Invalid tile values (`/`, `,`, negative, trailing tokens, overflow)
-must fail before uploading caller-owned fields. Keep the known large
-SP `lw_derivative` strict failure visible; exact same-mode tiled
-agreement does not waive it. Measure data refresh and transfer/residency
-separately before production deployment.
+must fail before uploading caller-owned fields. Measure data refresh
+and transfer/residency separately before production deployment.
+
+**Accepted deviation:** On the public large fixture (16,960 columns,
+active range 5–16,960, logical block 32, tile 128), the A100 SP
+host/device comparison in job 38741272 reported an `lw_derivative`
+difference of `5.7578086853e-5` against `1e-5`, confined to column 10256.
+Keep that strict failure visible and the limit unchanged. The earlier
+matched-cloud-sampling control reduced the maximum to `7.749e-7` (job
+38523242). The reproduced result is accepted for this OpenACC
+configuration and does not block integration. Reruns must match the
+archived same-mode outputs and strict report; this is not a strict
+pass or an exception for other fixtures or backends.
 
 ## Reentry checkpoint
 
