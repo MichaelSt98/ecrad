@@ -32,6 +32,10 @@ REAL(KIND=JPRB) :: SFLUXREFC(NG20)  ,ABSCH4C(NG20)
 !EQUIVALENCE (KA(1,1,1),ABSA(1,1)), (KB(1,13,1),ABSB(1,1))
 EQUIVALENCE (KAC(1,1,1),ABSA(1,1)), (KBC(1,1,13),ABSB(1,1))
 
+#ifdef ACCGPU
+!$ACC DECLARE CREATE(KAC, ABSA, KBC, ABSB, SELFREFC, FORREFC, SFLUXREFC, ABSCH4C)
+#endif
+
 !     -----------------------------------------------------------------
 !        * E.C.M.W.F. PHYSICS PACKAGE ** RRTM SW RADIATION **
 
@@ -56,4 +60,3 @@ EQUIVALENCE (KAC(1,1,1),ABSA(1,1)), (KBC(1,1,13),ABSB(1,1))
 ! ABSCH4C : REAL     Reduced g-point array for ABSCH4
 !     -----------------------------------------------------------------
 END MODULE YOESRTA20
-

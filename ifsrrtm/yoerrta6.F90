@@ -29,6 +29,11 @@ REAL(KIND=JPRB) :: FORREF(NG6,4)
 
 EQUIVALENCE (KA(1,1,1),ABSA(1,1))
 
+#ifdef ACCGPU
+!$ACC DECLARE CREATE(FRACREFA, CFC11ADJ, CFC12, KA, ABSA, SELFREF, KA_MCO2, &
+!$ACC                FORREF)
+#endif
+
 !     -----------------------------------------------------------------
 !        * E.C.M.W.F. PHYSICS PACKAGE *
 
