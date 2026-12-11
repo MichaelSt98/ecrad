@@ -42,4 +42,10 @@ if( HAVE_BITIDENTITY_TESTING )
     )
     add_executable( nccmp IMPORTED GLOBAL )
     set_property( TARGET nccmp PROPERTY IMPORTED_LOCATION ${CMAKE_CURRENT_BINARY_DIR}/nccmp )
+
+    ecbuild_add_test(
+        TARGET nccmp_unit
+        COMMAND ${Python3_EXECUTABLE}
+        ARGS -B ${CMAKE_CURRENT_SOURCE_DIR}/test_nccmp.py
+    )
 endif()

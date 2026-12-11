@@ -16,6 +16,7 @@
 import argparse
 from pathlib import Path
 import sys
+import numpy as np
 import xarray as xr
 
 
@@ -93,7 +94,11 @@ class ecRADOutputError:
     def _verify_output(self):
         fluxes = get_fluxes(self.output.data_set, self.output.flux_names)
         ref_fluxes = get_fluxes(self.ref.data_set, self.output.flux_names)
-        max_errors = abs(fluxes - ref_fluxes).max()
+        # xarray's default floating-point reduction skips NaNs. Treat
+        # non-finite values in either output as failures, including when
+        # both files contain the same missing or infinite value.
+        finite = np.isfinite(fluxes) & np.isfinite(ref_fluxes)
+        max_errors = abs(fluxes - ref_fluxes).where(finite, np.inf).max()
         failures = [
             m for m in max_errors.data_vars.values()
             if self._above_threshold(m.name, m.values.item())
