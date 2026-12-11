@@ -1,0 +1,106 @@
+!***************************************************************************
+SUBROUTINE RRTM_CMBGB10(LACC)
+!***************************************************************************
+
+!     BAND 10:  1390-1480 cm-1 (low - H2O; high - H2O)
+!     ABozzo updated to rrtmg v4.85
+!***************************************************************************
+
+! Parameters
+USE PARKIND1  ,ONLY : JPIM     ,JPRB
+USE YOMHOOK   ,ONLY : LHOOK,   DR_HOOK, JPHOOK
+
+USE YOERRTO10, ONLY : KAO     ,KBO      ,FRACREFAO   ,FRACREFBO, SELFREFO,FORREFO
+USE YOERRTA10, ONLY : KA      ,KB       ,FRACREFA    ,FRACREFB, SELFREF,FORREF
+USE YOERRTRWT, ONLY : RWGT
+USE YOERRTFTR, ONLY : NGC      ,NGS      ,NGN      
+
+IMPLICIT NONE
+LOGICAL, OPTIONAL, INTENT(IN) :: LACC
+LOGICAL :: LLACC
+
+INTEGER(KIND=JPIM) :: IGC, IPR, IPRSM, JP, JT
+
+REAL(KIND=JPRB) :: Z_SUMF1, Z_SUMF2, Z_SUMK
+REAL(KIND=JPHOOK) :: ZHOOK_HANDLE
+
+LLACC = .TRUE.
+IF (PRESENT(LACC)) LLACC = LACC
+IF (LHOOK) CALL DR_HOOK('RRTM_CMBGB10',0,ZHOOK_HANDLE)
+DO JT = 1,5
+  DO JP = 1,13
+    IPRSM = 0
+    DO IGC = 1,NGC(10)
+      Z_SUMK = 0.0_JPRB
+      DO IPR = 1, NGN(NGS(9)+IGC)
+        IPRSM = IPRSM + 1
+
+        Z_SUMK = Z_SUMK + KAO(IPRSM,JT,JP)*RWGT(IPRSM+144)
+      ENDDO
+
+      KA(IGC,JT,JP) = Z_SUMK
+    ENDDO
+  ENDDO
+ENDDO
+DO JT = 1,5
+  DO JP = 13,59
+    IPRSM = 0
+    DO IGC = 1,NGC(10)
+      Z_SUMK = 0.0_JPRB
+      DO IPR = 1, NGN(NGS(9)+IGC)
+        IPRSM = IPRSM + 1
+
+        Z_SUMK = Z_SUMK + KBO(IPRSM,JT,JP)*RWGT(IPRSM+144)
+      ENDDO
+
+      KB(IGC,JT,JP) = Z_SUMK
+    ENDDO
+  ENDDO
+ENDDO
+
+  DO JT = 1,10
+         IPRSM = 0
+         DO IGC = 1,NGC(10)
+            Z_SUMK = 0.0_JPRB
+            DO IPR = 1, NGN(NGS(9)+IGC)
+               IPRSM = IPRSM + 1
+               Z_SUMK = Z_SUMK + SELFREFO(IPRSM,JT)*RWGT(IPRSM+144)
+            ENDDO
+            SELFREF(IGC,JT) = Z_SUMK
+         ENDDO
+      ENDDO
+
+      DO JT = 1,4
+         IPRSM = 0
+         DO IGC = 1,NGC(10)
+            Z_SUMK = 0.0_JPRB
+            DO IPR = 1, NGN(NGS(9)+IGC)
+               IPRSM = IPRSM + 1
+               Z_SUMK = Z_SUMK + FORREFO(IPRSM,JT)*RWGT(IPRSM+144)
+            ENDDO
+            FORREF(IGC,JT) = Z_SUMK
+         ENDDO
+      ENDDO
+
+      IPRSM = 0
+      DO IGC = 1,NGC(10)
+         Z_SUMF1= 0.0_JPRB
+         Z_SUMF2= 0.0_JPRB
+         DO IPR = 1, NGN(NGS(9)+IGC)
+            IPRSM = IPRSM + 1
+            Z_SUMF1= Z_SUMF1+ FRACREFAO(IPRSM)
+            Z_SUMF2= Z_SUMF2+ FRACREFBO(IPRSM)
+         ENDDO
+         FRACREFA(IGC) = Z_SUMF1
+         FRACREFB(IGC) = Z_SUMF2
+      ENDDO
+
+
+IF (LLACC) THEN
+!$ACC UPDATE DEVICE(FRACREFA, FRACREFB, KA, KB, SELFREF, FORREF)
+!$OMP TARGET UPDATE TO(FRACREFA, FRACREFB, SELFREF, FORREF)
+!$OMP TARGET ENTER DATA MAP(TO: KA, KB)
+END IF
+
+IF (LHOOK) CALL DR_HOOK('RRTM_CMBGB10',1,ZHOOK_HANDLE)
+END SUBROUTINE RRTM_CMBGB10

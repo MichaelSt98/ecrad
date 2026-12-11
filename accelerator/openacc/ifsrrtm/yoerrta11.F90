@@ -1,0 +1,52 @@
+MODULE YOERRTA11
+
+USE PARKIND1  ,ONLY : JPIM     ,JPRB
+
+IMPLICIT NONE
+
+PUBLIC
+
+SAVE
+
+!     -----------------------------------------------------------------
+!*    ** *YOERRTA11* - RRTM COEFFICIENTS FOR INTERVAL 11
+!     BAND 11:  1480-1800 cm-1 (low - H2O; high - H2O)
+!     -----------------------------------------------------------------
+
+INTEGER(KIND=JPIM), PARAMETER :: NG11 = 8
+
+REAL(KIND=JPRB) , DIMENSION(NG11) :: FRACREFA
+REAL(KIND=JPRB) , DIMENSION(NG11) :: FRACREFB
+
+REAL(KIND=JPRB) :: KA(NG11,5,13)   , ABSA(NG11,65)
+REAL(KIND=JPRB) :: KB(NG11,5,13:59), ABSB(NG11,235)
+REAL(KIND=JPRB) :: KA_MO2(NG11,19)
+REAL(KIND=JPRB) :: KB_MO2(NG11,19)
+REAL(KIND=JPRB) :: SELFREF(NG11,10)
+REAL(KIND=JPRB) :: FORREF(NG11,4)
+
+EQUIVALENCE (KA(1,1,1),ABSA(1,1)),(KB(1,1,13),ABSB(1,1))
+
+!$ACC DECLARE CREATE(FRACREFA, FRACREFB, KA, ABSA, KB, ABSB, KA_MO2, KB_MO2, &
+!$ACC                SELFREF, FORREF)
+!$OMP DECLARE TARGET(FRACREFA, FRACREFB, KA_MO2, KB_MO2, &
+!$OMP&                SELFREF, FORREF)
+
+!     -----------------------------------------------------------------
+!        * E.C.M.W.F. PHYSICS PACKAGE *
+
+!     J.-J. MORCRETTE       E.C.M.W.F.      98/07/14
+
+!  NAME     TYPE     PURPOSE
+!  ----   : ----   : ---------------------------------------------------
+! ABSA    : REAL     absorption coefficient of major absorber for M reference tropospheric 
+!                    pressures and N reference tropospheric temperatures 
+! ABSB    : REAL     absorption coefficient of secondary absorber for M reference stratospheric
+!                    pressures and N reference stratospheric temperatures 
+! FRACREFA: REAL     distance from r and T reference tabulated points (troposphere)
+! FRACREFB: REAL     distance from r and T reference tabulated points (stratosphere)
+! KA      : REAL     absorption coefficient of major absorber (equiv. to ABSA)   
+! KB      : REAL     absorption coefficient of secondary absorber (equiv. to ABSB)   
+! SELFREF : REAL     self broadening coefficient for water vapour
+!     -----------------------------------------------------------------
+END MODULE YOERRTA11
