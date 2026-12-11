@@ -1,0 +1,91 @@
+# (C) Copyright 2026- ECMWF. Licensed under Apache-2.0; see COPYING.
+
+# This image intentionally has its own Fortran objects and modules. Keep
+# the native targets out of both its link graph and its module search path.
+include( sources.cmake )
+set( ECRAD_PRIVATE_OPENACC_ARCH "" CACHE STRING "NVHPC architecture for the private OpenACC image (e.g. cc80)" )
+set( acc_module "${CMAKE_CURRENT_BINARY_DIR}/module" )
+set( ifs_module "${CMAKE_CURRENT_BINARY_DIR}/module_ifs" )
+set( driver_module "${CMAKE_CURRENT_BINARY_DIR}/module_driver" )
+file( MAKE_DIRECTORY "${acc_module}" "${ifs_module}" "${driver_module}" )
+
+add_library( ecrad_acc_settings.${PREC} INTERFACE )
+target_compile_definitions( ecrad_acc_settings.${PREC} INTERFACE ACCGPU NC_NETCDF4
+    $<$<BOOL:${HAVE_BITIDENTITY_TESTING}>:BITIDENTITY_TESTING>
+    $<$<STREQUAL:${PREC},sp>:PARKIND1_SINGLE> )
+target_compile_options( ecrad_acc_settings.${PREC} INTERFACE -Mrecursive "$<$<CONFIG:Release>:-O3>" )
+target_include_directories( ecrad_acc_settings.${PREC} INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/include"
+    "${PROJECT_SOURCE_DIR}/radiation" "${acc_module}" )
+if( ECRAD_PRIVATE_OPENACC_ARCH )
+    target_compile_options( ecrad_acc_settings.${PREC} INTERFACE "-gpu=${ECRAD_PRIVATE_OPENACC_ARCH}" )
+    target_link_options( ecrad_acc_settings.${PREC} INTERFACE "-gpu=${ECRAD_PRIVATE_OPENACC_ARCH}" )
+endif()
+
+function( ecrad_acc_object name module_dir )
+    add_library( ${name} OBJECT ${ARGN} )
+    set_target_properties( ${name} PROPERTIES
+        POSITION_INDEPENDENT_CODE ON Fortran_MODULE_DIRECTORY "${module_dir}" )
+    target_link_libraries( ${name} PRIVATE ecrad_acc_settings.${PREC} )
+endfunction()
+
+ecrad_acc_object( ecrad_acc_aux.${PREC} "${acc_module}" ${acc_aux_sources} )
+ecrad_acc_object( ecrad_acc_utilities.${PREC} "${acc_module}" ${acc_utilities_sources} )
+target_link_libraries( ecrad_acc_utilities.${PREC} PRIVATE ecrad_acc_aux.${PREC} NetCDF::NetCDF_Fortran )
+ecrad_acc_object( ecrad_acc_rrtmg.${PREC} "${acc_module}" ${acc_rrtmg_sources} )
+target_link_libraries( ecrad_acc_rrtmg.${PREC} PRIVATE
+    ecrad_acc_aux.${PREC} ecrad_acc_utilities.${PREC} NetCDF::NetCDF_Fortran OpenACC::OpenACC_Fortran )
+
+add_library( ecrad_acc_radiation.${PREC} STATIC ${acc_radiation_sources} )
+set_target_properties( ecrad_acc_radiation.${PREC} PROPERTIES
+    POSITION_INDEPENDENT_CODE ON Fortran_MODULE_DIRECTORY "${acc_module}" )
+target_link_libraries( ecrad_acc_radiation.${PREC} PRIVATE ecrad_acc_settings.${PREC}
+    ecrad_acc_aux.${PREC} ecrad_acc_utilities.${PREC} ecrad_acc_rrtmg.${PREC} NetCDF::NetCDF_Fortran
+    OpenACC::OpenACC_Fortran )
+
+# Preserve the donor's inlining boundary while comparing against its saved
+# fields. Libraries must have distinct names for parallel SP and DP builds.
+set( inline_sources
+    radiation/radiation_random_numbers.F90
+    radiation/radiation_lw_derivatives.F90
+    radiation/radiation_adding_ica_lw.F90
+    radiation/radiation_adding_ica_sw.F90
+    radiation/radiation_cloud_generator_acc.F90
+    radiation/radiation_two_stream.F90
+    radiation/radiation_matrix.F90 )
+set( inline_functions reshape initialize_acc uniform_distribution_acc
+    calc_lw_derivatives_ica2 modify_lw_derivatives_ica
+    adding_ica_lw fast_adding_ica_lw calc_fluxes_no_scattering_lw
+    adding_ica_sw cloud_generator_acc calc_ref_trans_sw calc_ref_trans_lw
+    calc_reflectance_transmittance_sw calc_no_scattering_transmittance_lw calc_two_stream_gammas_sw )
+list( JOIN inline_functions "," inline_functions_csv )
+set( inline_library "ecrad_acc.${PREC}.il" )
+ecrad_acc_object( ecrad_acc_inline.${PREC} "${acc_module}" ${inline_sources} )
+target_link_libraries( ecrad_acc_inline.${PREC} PRIVATE
+    ecrad_acc_aux.${PREC} ecrad_acc_utilities.${PREC} ecrad_acc_rrtmg.${PREC} NetCDF::NetCDF_Fortran
+    OpenACC::OpenACC_Fortran )
+target_compile_options( ecrad_acc_inline.${PREC} PRIVATE "-Mextract=lib:${inline_library},${inline_functions_csv}" )
+add_dependencies( ecrad_acc_radiation.${PREC} ecrad_acc_inline.${PREC} )
+set( inline_consumers ${acc_radiation_sources} )
+list( REMOVE_ITEM inline_consumers ${inline_sources} )
+set_property( SOURCE ${inline_consumers} APPEND PROPERTY COMPILE_OPTIONS
+    "-Minline=lib:${inline_library},${inline_functions_csv}" )
+
+ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )
+ecrad_acc_object( ecrad_acc_driver.${PREC} "${driver_module}" ${acc_driver_sources} )
+foreach( target_name ecrad_acc_ifs.${PREC} ecrad_acc_driver.${PREC} )
+    target_link_libraries( ${target_name} PRIVATE ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+endforeach()
+target_include_directories( ecrad_acc_ifs.${PREC} PRIVATE "${PROJECT_SOURCE_DIR}/ifs" "${ifs_module}" )
+target_include_directories( ecrad_acc_driver.${PREC} PRIVATE "${driver_module}" )
+target_compile_definitions( ecrad_acc_driver.${PREC} PRIVATE NO_OPENMP )
+
+add_library( ecrad_private_acc.${PREC} SHARED ${acc_entry_sources} )
+set_target_properties( ecrad_private_acc.${PREC} PROPERTIES Fortran_MODULE_DIRECTORY "${acc_module}" )
+target_include_directories( ecrad_private_acc.${PREC} PRIVATE "${ifs_module}" "${driver_module}" )
+target_compile_definitions( ecrad_private_acc.${PREC} PRIVATE NO_OPENMP )
+target_link_libraries( ecrad_private_acc.${PREC} PRIVATE ecrad_acc_settings.${PREC}
+    ecrad_acc_ifs.${PREC} ecrad_acc_driver.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+set( export_map "${CMAKE_CURRENT_SOURCE_DIR}/driver/private-acc.map" )
+target_link_options( ecrad_private_acc.${PREC} PRIVATE "LINKER:--version-script=${export_map}" "LINKER:-z,defs" )
+set_property( TARGET ecrad_private_acc.${PREC} APPEND PROPERTY LINK_DEPENDS "${export_map}" )

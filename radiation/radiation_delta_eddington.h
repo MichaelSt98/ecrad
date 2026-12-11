@@ -45,6 +45,10 @@ end subroutine delta_eddington
 ! rather than the asymmetry factor.
 elemental subroutine delta_eddington_extensive(od, scat_od, scat_od_g)
 
+#ifdef ACCGPU
+  !$ACC ROUTINE SEQ
+#endif
+
   use parkind1, only : jprb
 
   ! Total optical depth, scattering optical depth and asymmetry factor
@@ -55,11 +59,15 @@ elemental subroutine delta_eddington_extensive(od, scat_od, scat_od_g)
   ! and therefore treated as if it is not scattered at all
   real(jprb) :: f, g
 
+#ifdef ACCGPU
+  g = scat_od_g / max(scat_od, tiny(scat_od))
+#else
   if (scat_od > 0.0_jprb) then
     g = scat_od_g / scat_od
   else
     g = 0.0
   end if
+#endif
 
   f         = g*g
   od        = od - scat_od * f
@@ -73,6 +81,10 @@ end subroutine delta_eddington_extensive
 ! Array version of delta_eddington_extensive, more likely to vectorize
  subroutine delta_eddington_extensive_vec(ng, od, scat_od, scat_od_g)
 
+#ifdef ACCGPU
+  !$ACC ROUTINE VECTOR
+#endif
+
   use parkind1, only : jprb
 
   ! Total optical depth, scattering optical depth and asymmetry factor
@@ -85,8 +97,15 @@ end subroutine delta_eddington_extensive
   real(jprb) :: f, g
   integer :: j
 
+#ifdef ACCGPU
+  !$ACC LOOP VECTOR PRIVATE(g, f)
+#endif
   do j = 1,ng
+#ifdef ACCGPU
+    g            = scat_od_g(j) / max(scat_od(j), tiny(scat_od(j)))
+#else
     g            = scat_od_g(j) / max(scat_od(j), 1.0e-24)
+#endif
     f            = g*g
     od(j)        = od(j) - scat_od(j) * f
     scat_od(j)   = scat_od(j) * (1.0_jprb - f)
@@ -110,6 +129,10 @@ elemental subroutine delta_eddington_scat_od(od, scat_od, g)
   ! Fraction of the phase function deemed to be in the forward lobe
   ! and therefore treated as if it is not scattered at all
   real(jprb) :: f
+
+#ifdef ACCGPU
+  !$ACC ROUTINE SEQ
+#endif
 
   f       = g*g
   od      = od - scat_od * f

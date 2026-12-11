@@ -76,6 +76,17 @@ ecbuild_add_option(
     REQUIRED_PACKAGES "OpenMP COMPONENTS Fortran"
 )
 
+option( ECRAD_ENABLE_PRIVATE_OPENACC "Build the experimental NVIDIA OpenACC IFS selector" OFF )
+if( ECRAD_ENABLE_PRIVATE_OPENACC )
+    if( NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_Fortran_COMPILER_ID STREQUAL "NVHPC" )
+        message( FATAL_ERROR "The private IFS OpenACC driver requires Linux and NVHPC" )
+    endif()
+    if( CMAKE_VERSION VERSION_LESS "3.25" )
+        message( FATAL_ERROR "The private IFS OpenACC driver requires CMake 3.25 or newer" )
+    endif()
+    find_package( OpenACC REQUIRED COMPONENTS Fortran )
+endif()
+
 set( _PRECISIONS "" )
 ecbuild_add_option(
     FEATURE DOUBLE_PRECISION
@@ -154,6 +165,9 @@ foreach( PREC IN LISTS _PRECISIONS )
     add_subdirectory(ifsrrtm ifsrrtm.${PREC})
     add_subdirectory(radiation radiation.${PREC})
     add_subdirectory(ifs ifs.${PREC})
+    if( ECRAD_ENABLE_PRIVATE_OPENACC )
+        add_subdirectory(accelerator/openacc openacc.${PREC})
+    endif()
     add_subdirectory(driver driver.${PREC})
 endforeach()
 
