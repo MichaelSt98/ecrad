@@ -266,6 +266,7 @@ set( acc_ifs_sources
     "${PROJECT_SOURCE_DIR}/ifs/yoerad.F90"
     "${PROJECT_SOURCE_DIR}/ifs/radintg_zrgp_mod.F90"
     "${PROJECT_SOURCE_DIR}/ifs/ifs_blocked_tiles.F90"
+    "ifs/ifs_blocked_tiles_acc.F90"
     "ifs/ifs_blocked_radiation_acc.F90"
     "ifs/radiation_scheme_legacy_gpu.F90"
 )

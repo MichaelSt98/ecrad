@@ -5,6 +5,8 @@ module ifs_blocked_radiation_acc
   use radiation_setup, only : tradiation
   use radintg_zrgp_mod, only : radintg_zrgp_type
   use ifs_blocked_tiles, only : ifs_gather_blocked_tile, ifs_scatter_blocked_tile, ifs_gather_blocked_seeds
+  use ifs_blocked_tiles_acc, only : ifs_gather_blocked_tile_acc, ifs_scatter_blocked_tile_acc, &
+       & ifs_gather_blocked_seeds_acc
   implicit none
   private
   public :: ifs_run_blocked_tile_acc, ifs_run_blocked_staged_acc
@@ -14,13 +16,14 @@ contains
   ! the caller's responsibility. The whole tile is copied initially; only
   ! output fields and active columns are published to the original blocks.
   subroutine ifs_run_blocked_staged_acc(config, radiation, nphysical, nlev, naerosol, &
-       & i_first, i_last, ntile, solar_irradiance, blocked, seeds)
+       & i_first, i_last, ntile, solar_irradiance, blocked, seeds, do_resident)
     type(radintg_zrgp_type), intent(in) :: config
     type(tradiation), intent(in) :: radiation
     integer(jpim), intent(in) :: nphysical, nlev, naerosol, i_first, i_last, ntile
     real(jprb), intent(in) :: solar_irradiance
     real(jprb), intent(inout) :: blocked(:,:,:)
     integer(jpim), intent(in) :: seeds(:,:)
+    logical, intent(in) :: do_resident
     real(jprb), allocatable :: fields(:,:)
     integer(jpim), allocatable :: tile_seeds(:)
     integer(jpim) :: jtile, nactive
@@ -34,6 +37,9 @@ contains
     if (config%ioutbeg < 1 .or. config%ioutend > config%ifldstot .or. config%ioutend < config%ioutbeg) &
          & error stop 'Invalid private blocked output range'
     allocate(fields(ntile,config%ifldstot), tile_seeds(ntile))
+    ! Experimental per-call residency only. A persistent caller must own
+    ! mapping lifetime and perform explicit input refresh on later calls.
+    !$acc data copy(blocked) copyin(seeds) if(do_resident)
     do jtile=i_first,i_last,ntile
       nactive=min(ntile,i_last-jtile+1)
       fields=0._jprb
@@ -41,11 +47,21 @@ contains
       call ifs_gather_blocked_tile(blocked,fields,jtile,i_first,i_last,1,config%ifldstot)
       call ifs_gather_blocked_seeds(seeds,tile_seeds,jtile,i_first,i_last)
       !$acc data copy(fields) copyin(tile_seeds)
+      if (do_resident) then
+        call ifs_gather_blocked_tile_acc(blocked,fields,jtile,i_first,i_last,1,config%ifldstot)
+        call ifs_gather_blocked_seeds_acc(seeds,tile_seeds,jtile,i_first,i_last)
+      end if
       call ifs_run_blocked_tile_acc(config,radiation,ntile,nlev,naerosol,1,nactive,solar_irradiance,fields,tile_seeds)
       !$acc wait(1)
+      if (do_resident) then
+        call ifs_scatter_blocked_tile_acc(fields,blocked,jtile,i_first,i_last,config%ioutbeg,config%ioutend)
+      end if
       !$acc end data
-      call ifs_scatter_blocked_tile(fields,blocked,jtile,i_first,i_last,config%ioutbeg,config%ioutend)
+      if (.not. do_resident) then
+        call ifs_scatter_blocked_tile(fields,blocked,jtile,i_first,i_last,config%ioutbeg,config%ioutend)
+      end if
     end do
+    !$acc end data
     deallocate(fields,tile_seeds)
   end subroutine ifs_run_blocked_staged_acc
 

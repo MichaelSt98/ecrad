@@ -152,8 +152,9 @@ subroutine ecrad_private_acc_driver(arg_offset)
   real(jprb), allocatable :: blocked_fields(:,:,:)
   integer, allocatable :: blocked_seeds(:,:)
   character(len=16) :: blocked_switch
+  character(len=16) :: resident_switch
   integer :: blocked_status
-  logical :: do_blocked_test
+  logical :: do_blocked_test, do_resident_test
 #endif
 
   ! Additional arrays passed to radiation_scheme
@@ -477,6 +478,9 @@ subroutine ecrad_private_acc_driver(arg_offset)
   blocked_switch=''
   call get_environment_variable('ECRAD_PRIVATE_BLOCKED_TEST',blocked_switch,status=blocked_status)
   do_blocked_test=blocked_status == 0 .and. trim(blocked_switch) == '1'
+  resident_switch=''
+  call get_environment_variable('ECRAD_PRIVATE_BLOCKED_RESIDENT',resident_switch,status=blocked_status)
+  do_resident_test=blocked_status == 0 .and. trim(resident_switch) == '1'
   if (do_blocked_test) then
     if (driver_config%nblocksize < 1) error stop 'Invalid blocked logical NPROMA'
     ! The adapter passes the derivative and spectral output arrays even if
@@ -601,7 +605,7 @@ subroutine ecrad_private_acc_driver(arg_offset)
       if (do_blocked_test) then
         call ifs_run_blocked_staged_acc(blocked_config,yradiation,ncol,nlev, &
              & size(aerosol%mixing_ratio,3),driver_config%istartcol,driver_config%iendcol,nexecution, &
-             & single_level%solar_irradiance,blocked_fields,blocked_seeds)
+             & single_level%solar_irradiance,blocked_fields,blocked_seeds,do_resident_test)
       else
 #endif
       ! Compute number of blocks to process
