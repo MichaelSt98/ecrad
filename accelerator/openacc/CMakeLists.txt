@@ -5,6 +5,7 @@
 include( sources.cmake )
 set( ECRAD_PRIVATE_OPENACC_ARCH "" CACHE STRING "NVHPC architecture for the private OpenACC image (e.g. cc80)" )
 option( ECRAD_PRIVATE_OPENACC_REENTRY_TEST "Enable the private same-context device reentry probe" OFF )
+option( ECRAD_PRIVATE_OPENACC_TILE_TEST "Build the experimental resident blocked-tile device test" OFF )
 set( acc_module "${CMAKE_CURRENT_BINARY_DIR}/module" )
 set( ifs_module "${CMAKE_CURRENT_BINARY_DIR}/module_ifs" )
 set( driver_module "${CMAKE_CURRENT_BINARY_DIR}/module_driver" )
@@ -21,6 +22,28 @@ target_include_directories( ecrad_acc_settings.${PREC} INTERFACE
 if( ECRAD_PRIVATE_OPENACC_ARCH )
     target_compile_options( ecrad_acc_settings.${PREC} INTERFACE "-gpu=${ECRAD_PRIVATE_OPENACC_ARCH}" )
     target_link_options( ecrad_acc_settings.${PREC} INTERFACE "-gpu=${ECRAD_PRIVATE_OPENACC_ARCH}" )
+endif()
+
+if( ECRAD_PRIVATE_OPENACC_TILE_TEST )
+    if( NOT HAVE_TESTS )
+        message( FATAL_ERROR "The private OpenACC tile test requires ENABLE_TESTS" )
+    endif()
+    # Compile a separate PARKIND1 and helper copy in a dedicated module
+    # directory; neither native nor private-image modules may be mixed.
+    set( tile_test_module "${CMAKE_CURRENT_BINARY_DIR}/module_tile_test" )
+    file( MAKE_DIRECTORY "${tile_test_module}" )
+    add_executable( ecrad_acc_blocked_tiles_${PREC}
+        "${PROJECT_SOURCE_DIR}/ifsaux/parkind1.F90"
+        "${PROJECT_SOURCE_DIR}/ifs/ifs_blocked_tiles.F90"
+        "ifs/ifs_blocked_tiles_acc.F90"
+        "${PROJECT_SOURCE_DIR}/test/ifs/blocked_tiles_acc.F90" )
+    set_target_properties( ecrad_acc_blocked_tiles_${PREC} PROPERTIES
+        Fortran_MODULE_DIRECTORY "${tile_test_module}" )
+    target_include_directories( ecrad_acc_blocked_tiles_${PREC} BEFORE PRIVATE "${tile_test_module}" )
+    target_link_libraries( ecrad_acc_blocked_tiles_${PREC}
+        PRIVATE ecrad_acc_settings.${PREC} OpenACC::OpenACC_Fortran )
+    add_test( NAME ecrad_acc_blocked_tiles_${PREC} COMMAND ecrad_acc_blocked_tiles_${PREC} )
+    set_tests_properties( ecrad_acc_blocked_tiles_${PREC} PROPERTIES LABELS "accelerator;experimental" )
 endif()
 
 function( ecrad_acc_object name module_dir )
