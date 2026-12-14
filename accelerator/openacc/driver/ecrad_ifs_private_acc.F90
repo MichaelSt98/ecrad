@@ -64,6 +64,11 @@ subroutine ecrad_private_acc_driver(arg_offset)
   use radiation_save,           only : save_net_fluxes
   use radiation_setup,          only : tradiation, setup_radiation_scheme
   use ecrad_private_acc_config,  only : check_private_acc_config
+#ifdef ECRAD_ACC_BLOCKED_TEST
+  use radintg_zrgp_mod, only : radintg_zrgp_type
+  use ifs_blocking, only : ifs_copy_inputs_to_blocked, ifs_copy_fluxes_from_blocked
+  use ifs_blocked_radiation_acc, only : ifs_run_blocked_staged_acc
+#endif
 #ifdef ECRAD_ACC_REENTRY_TEST
   use iso_c_binding, only : c_loc, c_ptr, c_size_t, c_int
 #endif
@@ -142,6 +147,14 @@ subroutine ecrad_private_acc_driver(arg_offset)
 
   ! Derived type containing outputs from the radiation scheme
   type(flux_type), target           :: flux
+#ifdef ECRAD_ACC_BLOCKED_TEST
+  type(radintg_zrgp_type) :: blocked_config
+  real(jprb), allocatable :: blocked_fields(:,:,:)
+  integer, allocatable :: blocked_seeds(:,:)
+  character(len=16) :: blocked_switch
+  integer :: blocked_status
+  logical :: do_blocked_test
+#endif
 
   ! Additional arrays passed to radiation_scheme
   real(jprb), allocatable, dimension(:) :: ccn_land, ccn_sea, sin_latitude, longitude_rad, land_frac
@@ -460,6 +473,22 @@ subroutine ecrad_private_acc_driver(arg_offset)
     cloud_q_ice = 0.0_jprb
   endif
 
+#ifdef ECRAD_ACC_BLOCKED_TEST
+  blocked_switch=''
+  call get_environment_variable('ECRAD_PRIVATE_BLOCKED_TEST',blocked_switch,status=blocked_status)
+  do_blocked_test=blocked_status == 0 .and. trim(blocked_switch) == '1'
+  if (do_blocked_test) then
+    if (driver_config%nblocksize < 1) error stop 'Invalid blocked logical NPROMA'
+    call blocked_config%setup(nlev, yradiation%yrerad%nlwemiss, yradiation%yrerad%nlwout, &
+         & yradiation%yrerad%nsw, 0, 0, 0, yradiation%rad_config%n_aerosol_types, &
+         & driver_config%iverbose>4, .false., .false., yradiation%yrerad%lapproxlwupdate, &
+         & yradiation%yrerad%lapproxswupdate, .false., yradiation%yrerad%ldiagforcing)
+    call ifs_copy_inputs_to_blocked(blocked_config,yradiation,ncol,nlev,driver_config%nblocksize, &
+         & single_level,thermodynamics,gas,cloud,aerosol,sin_latitude,longitude_rad,land_frac, &
+         & pressure_fl,temperature_fl,blocked_fields,iseed=blocked_seeds)
+  end if
+#endif
+
   ! --------------------------------------------------------
   ! Section 4a: Offload data to GPU
   ! --------------------------------------------------------
@@ -567,6 +596,13 @@ subroutine ecrad_private_acc_driver(arg_offset)
       call roctxStartRange("ecrad_it"//c_null_char)
 #endif
 
+#ifdef ECRAD_ACC_BLOCKED_TEST
+      if (do_blocked_test) then
+        call ifs_run_blocked_staged_acc(blocked_config,yradiation,ncol,nlev, &
+             & size(aerosol%mixing_ratio,3),driver_config%istartcol,driver_config%iendcol,nexecution, &
+             & single_level%solar_irradiance,blocked_fields,blocked_seeds)
+      else
+#endif
       ! Compute number of blocks to process
       nblock = 1 + (driver_config%iendcol - driver_config%istartcol) / nexecution
 
@@ -628,6 +664,9 @@ subroutine ecrad_private_acc_driver(arg_offset)
 #endif
       end do
       !$OMP END PARALLEL DO
+#ifdef ECRAD_ACC_BLOCKED_TEST
+      end if
+#endif
 #ifdef ECRAD_SWITCH_TEST
       if (backend == 2) then
         call flux%update_host()
@@ -768,6 +807,14 @@ subroutine ecrad_private_acc_driver(arg_offset)
   !$OMP END TARGET DATA
   !$OMP END TARGET DATA
   !$OMP END TARGET DATA
+#endif
+
+#ifdef ECRAD_ACC_BLOCKED_TEST
+  if (do_blocked_test) then
+    call ifs_copy_fluxes_from_blocked(blocked_config,yradiation,ncol,nlev,driver_config%nblocksize, &
+         & blocked_fields,flux,flux_sw_direct_normal,flux_uv,flux_par,flux_par_clear, &
+         & emissivity_out,flux_diffuse_band,flux_direct_band)
+  end if
 #endif
 
 #ifdef HAVE_NVTX
