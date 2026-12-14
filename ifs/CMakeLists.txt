@@ -20,6 +20,7 @@ set( ifs_SOURCES
         cloud_overlap_decorr_len.F90
         yoerad.F90
         ifs_blocking.F90
+        ifs_blocked_tiles.F90
         ${CMAKE_CURRENT_BINARY_DIR}/radintg_zrgp_mod.F90
 )
 

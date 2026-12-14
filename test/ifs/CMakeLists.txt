@@ -12,6 +12,13 @@ set( TEST_IFS_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/configCY50R1.nam" )
 set( TEST_ECCKD_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/configCY50R1_ecckd.nam" )
 
 ecbuild_add_test(
+    TARGET ifs_blocked_tiles_${PREC}
+    SOURCES blocked_tiles.F90
+    LIBS ifs.${PREC} ecrad.${PREC} ecrad_base.${PREC}
+)
+set_property( TEST ifs_blocked_tiles_${PREC} APPEND PROPERTY LABELS tier-fast )
+
+ecbuild_add_test(
     TARGET rrtm_prepare_gases_levels_${PREC}
     SOURCES rrtm_prepare_gases_levels.F90
     LIBS ecrad.${PREC} ecrad_base.${PREC}
