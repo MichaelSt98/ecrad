@@ -14,6 +14,10 @@ contains
     integer, intent(in) :: itile_first, i_first, i_last, i_field_first, i_field_last
     integer :: jcol, jfield, iblock, ilane, itile_lane
 
+    if (i_field_first > i_field_last .or. &
+         & max(itile_first,i_first) > min(itile_first+size(tile,1)-1,i_last)) then
+      return
+    end if
     !$acc parallel loop collapse(2) present(blocked,tile) private(iblock,ilane,itile_lane)
     do jfield=i_field_first,i_field_last
       do jcol=max(itile_first,i_first),min(itile_first+size(tile,1)-1,i_last)
@@ -32,6 +36,10 @@ contains
     integer, intent(in) :: itile_first, i_first, i_last, i_field_first, i_field_last
     integer :: jcol, jfield, iblock, ilane, itile_lane
 
+    if (i_field_first > i_field_last .or. &
+         & max(itile_first,i_first) > min(itile_first+size(tile,1)-1,i_last)) then
+      return
+    end if
     !$acc parallel loop collapse(2) present(blocked,tile) private(iblock,ilane,itile_lane)
     do jfield=i_field_first,i_field_last
       do jcol=max(itile_first,i_first),min(itile_first+size(tile,1)-1,i_last)
@@ -50,6 +58,9 @@ contains
     integer, intent(in) :: itile_first, i_first, i_last
     integer :: jcol, iblock, ilane
 
+    if (max(itile_first,i_first) > min(itile_first+size(tile)-1,i_last)) then
+      return
+    end if
     !$acc parallel loop present(blocked,tile) private(iblock,ilane)
     do jcol=max(itile_first,i_first),min(itile_first+size(tile)-1,i_last)
       iblock=(jcol-1)/size(blocked,1)+1
