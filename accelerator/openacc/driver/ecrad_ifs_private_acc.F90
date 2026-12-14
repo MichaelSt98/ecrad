@@ -479,10 +479,11 @@ subroutine ecrad_private_acc_driver(arg_offset)
   do_blocked_test=blocked_status == 0 .and. trim(blocked_switch) == '1'
   if (do_blocked_test) then
     if (driver_config%nblocksize < 1) error stop 'Invalid blocked logical NPROMA'
+    ! The adapter passes the derivative and spectral output arrays even if
+    ! an IFS approximation is disabled, so reserve valid scratch for both.
     call blocked_config%setup(nlev, yradiation%yrerad%nlwemiss, yradiation%yrerad%nlwout, &
          & yradiation%yrerad%nsw, 0, 0, 0, yradiation%rad_config%n_aerosol_types, &
-         & driver_config%iverbose>4, .false., .false., yradiation%yrerad%lapproxlwupdate, &
-         & yradiation%yrerad%lapproxswupdate, .false., yradiation%yrerad%ldiagforcing)
+         & driver_config%iverbose>4, .false., .false., .true., .true., .false., yradiation%yrerad%ldiagforcing)
     call ifs_copy_inputs_to_blocked(blocked_config,yradiation,ncol,nlev,driver_config%nblocksize, &
          & single_level,thermodynamics,gas,cloud,aerosol,sin_latitude,longitude_rad,land_frac, &
          & pressure_fl,temperature_fl,blocked_fields,iseed=blocked_seeds)

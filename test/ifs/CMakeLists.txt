@@ -16,6 +16,9 @@ ecbuild_add_test(
     SOURCES blocked_tiles.F90
     LIBS ifs.${PREC} ecrad.${PREC} ecrad_base.${PREC}
 )
+set_target_properties( ifs_blocked_tiles_${PREC} PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/blocked-tiles-module" )
+file( MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/blocked-tiles-module" )
 set_property( TEST ifs_blocked_tiles_${PREC} APPEND PROPERTY LABELS tier-fast )
 
 ecbuild_add_test(
