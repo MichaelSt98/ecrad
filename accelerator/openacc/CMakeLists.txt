@@ -96,11 +96,22 @@ target_link_libraries( ecrad_acc_inline.${PREC} PRIVATE
     ecrad_acc_aux.${PREC} ecrad_acc_utilities.${PREC} ecrad_acc_rrtmg.${PREC} NetCDF::NetCDF_Fortran
     OpenACC::OpenACC_Fortran )
 target_compile_options( ecrad_acc_inline.${PREC} PRIVATE "-Mextract=lib:${inline_library},${inline_functions_csv}" )
-add_dependencies( ecrad_acc_radiation.${PREC} ecrad_acc_inline.${PREC} )
+# Ninja only guarantees dependency custom commands before compiling an
+# add_dependencies consumer; it may otherwise start consumer compilation
+# while this object library is still being built. Materialise a stamp after
+# all extractor objects so -Minline never reads a missing/partial library.
+set( inline_ready "${CMAKE_CURRENT_BINARY_DIR}/inline-ready.stamp" )
+add_custom_command( OUTPUT "${inline_ready}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${inline_ready}"
+    DEPENDS $<TARGET_OBJECTS:ecrad_acc_inline.${PREC}>
+    VERBATIM )
+add_custom_target( ecrad_acc_inline_ready.${PREC} DEPENDS "${inline_ready}" )
+add_dependencies( ecrad_acc_radiation.${PREC} ecrad_acc_inline_ready.${PREC} )
 set( inline_consumers ${acc_radiation_sources} )
 list( REMOVE_ITEM inline_consumers ${inline_sources} )
 set_property( SOURCE ${inline_consumers} APPEND PROPERTY COMPILE_OPTIONS
     "-Minline=lib:${inline_library},${inline_functions_csv}" )
+set_property( SOURCE ${inline_consumers} APPEND PROPERTY OBJECT_DEPENDS "${inline_ready}" )
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )
 ecrad_acc_object( ecrad_acc_driver.${PREC} "${driver_module}" ${acc_driver_sources} )
