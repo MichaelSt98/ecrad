@@ -77,6 +77,10 @@ ecbuild_add_option(
 )
 
 option( ECRAD_ENABLE_PRIVATE_OPENACC "Build the experimental NVIDIA OpenACC IFS selector" OFF )
+option( ECRAD_PRIVATE_OPENACC_SW_REG128 "Experiment with a 128-register cap on private cc80 SW kernels" OFF )
+if( ECRAD_PRIVATE_OPENACC_SW_REG128 AND NOT ECRAD_ENABLE_PRIVATE_OPENACC )
+    message( FATAL_ERROR "ECRAD_PRIVATE_OPENACC_SW_REG128 requires ECRAD_ENABLE_PRIVATE_OPENACC" )
+endif()
 if( ECRAD_ENABLE_PRIVATE_OPENACC )
     if( NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_Fortran_COMPILER_ID STREQUAL "NVHPC" )
         message( FATAL_ERROR "The private IFS OpenACC driver requires Linux and NVHPC" )

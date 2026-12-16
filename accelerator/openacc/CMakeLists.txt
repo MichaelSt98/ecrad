@@ -5,6 +5,17 @@
 include( sources.cmake )
 set( ECRAD_PRIVATE_OPENACC_ARCH "" CACHE STRING "NVHPC architecture for the private OpenACC image (e.g. cc80)" )
 option( ECRAD_PRIVATE_OPENACC_REENTRY_TEST "Enable the private same-context device reentry probe" OFF )
+if( ECRAD_PRIVATE_OPENACC_SW_REG128 )
+    if( NOT ECRAD_PRIVATE_OPENACC_ARCH STREQUAL "cc80" )
+        message( FATAL_ERROR "ECRAD_PRIVATE_OPENACC_SW_REG128 requires ECRAD_PRIVATE_OPENACC_ARCH=cc80" )
+    endif()
+    # Keep the SW consumer and its extracted device routines consistent:
+    # applying the cap only to McICA failed device linking with NVHPC 24.5.
+    # This is an opt-in A100 experiment, not a setting qualified for other GPUs.
+    set_source_files_properties( radiation/radiation_mcica_acc_gpoint_sw.F90
+        radiation/radiation_adding_ica_sw.F90 radiation/radiation_two_stream.F90
+        PROPERTIES COMPILE_OPTIONS "-gpu=cc80,maxregcount:128" )
+endif()
 set( acc_module "${CMAKE_CURRENT_BINARY_DIR}/module" )
 set( ifs_module "${CMAKE_CURRENT_BINARY_DIR}/module_ifs" )
 set( driver_module "${CMAKE_CURRENT_BINARY_DIR}/module_driver" )
