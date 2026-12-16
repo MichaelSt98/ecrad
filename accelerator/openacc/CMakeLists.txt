@@ -137,3 +137,12 @@ target_link_libraries( ecrad_private_acc.${PREC} PRIVATE ecrad_acc_settings.${PR
 set( export_map "${CMAKE_CURRENT_SOURCE_DIR}/driver/private-acc.map" )
 target_link_options( ecrad_private_acc.${PREC} PRIVATE "LINKER:--version-script=${export_map}" "LINKER:-z,defs" )
 set_property( TARGET ecrad_private_acc.${PREC} APPEND PROPERTY LINK_DEPENDS "${export_map}" )
+
+if( HAVE_TESTS )
+    add_test( NAME ecrad_private_acc_exports_${PREC}
+        COMMAND "${CMAKE_COMMAND}"
+            "-DNM=${CMAKE_NM}"
+            "-DLIBRARY=$<TARGET_FILE:ecrad_private_acc.${PREC}>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check-private-exports.cmake" )
+    set_tests_properties( ecrad_private_acc_exports_${PREC} PROPERTIES LABELS "accelerator;experimental" )
+endif()

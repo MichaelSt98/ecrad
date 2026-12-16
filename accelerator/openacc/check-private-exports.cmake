@@ -1,0 +1,26 @@
+# Check defined dynamic symbols only: undefined runtime imports are not exports.
+# The GNU version script and some linked runtimes emit absolute version nodes.
+execute_process(
+    COMMAND "${NM}" -D --defined-only --format=posix "${LIBRARY}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE symbols ERROR_VARIABLE error )
+if( NOT status EQUAL 0 )
+    message( FATAL_ERROR "Could not inspect ${LIBRARY}: ${error}" )
+endif()
+string( REPLACE "\n" ";" lines "${symbols}" )
+set( entry_count 0 )
+foreach( line IN LISTS lines )
+    if( line STREQUAL "" )
+        continue()
+    endif()
+    if( line MATCHES "^(ECRAD_ACC_PRIVATE|VERSION_[0-9]+) A 0+( |$)" )
+        continue()
+    endif()
+    if( line MATCHES "^ecrad_private_acc_run_mode(@@ECRAD_ACC_PRIVATE)? T( |$)" )
+        math( EXPR entry_count "${entry_count} + 1" )
+    else()
+        message( FATAL_ERROR "Unexpected private image export: ${line}" )
+    endif()
+endforeach()
+if( NOT entry_count EQUAL 1 )
+    message( FATAL_ERROR "Expected exactly one private entry export, found ${entry_count}" )
+endif()
