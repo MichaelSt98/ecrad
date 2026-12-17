@@ -51,3 +51,49 @@ from 30320713, and the frozen LW donor directory from 30265571. It validates
 the manifests and references and submits exactly one A100 job from that
 results directory, calculating all passed digests itself. No coupled runs,
 full LW scattering, performance or scientific gate acceptance are implied.
+
+## Combined-stack evidence
+
+At source commit `fbbe83e24ee344a070f027a54ff6e374fae29f06`, the clean
+NVHPC 24.5 Release/Ninja `cc80` SP/DP build captured identical committed-source
+snapshots before and after compilation. The combined provenance checks covered
+853 tracked source files and 3,153 build entries, with 19 selected source and
+object compile checks per precision; 302 external tool/library and provenance
+files were hashed. External compiler installations and dynamically loaded GPU
+drivers remain outside exhaustive coverage. The private CMake test registrations
+retain all 34 parent tests in each precision, adding five LW tests each.
+
+A separate GNU 14.2 Release CPU-only build left the private OpenACC option at
+its default OFF. SP/DP standalone executables and gas-status tests showed no
+GPU runtime in `ldd`; 12 gas status/abort and ecCKD/Tripleclouds execution
+tests passed. Bit-identity testing was disabled, so these are execution and
+guard checks, not numerical reference comparisons. The private NVHPC build
+also passed 46 SP/DP host-side tests and synthetic provenance, submission,
+snapshot and no-launch controls before submission.
+
+A100-SXM4-40GB job `30351300` completed the direct component matrix in SP/DP,
+including the region, table, gas, mixed-unit and gas-status/abort parent
+controls, plus LW controls. It used the corresponding parent test programs and
+wrappers directly rather than running their CTest registrations. Pre/post
+source/build and selected external manifest checks passed; the job captured
+the raw LW forced-host and hidden-NVIDIA streams and normal nonzero statuses,
+with no CUDA launch in those streams. Both LW named kernels were observed
+(10 adding and 560 sweep launches per precision). The three-phase LW snapshots
+matched frozen donor job 30265571 byte-for-byte, and both gas present-output
+scales matched the frozen 30320713 captures in each precision.
+
+Across six synthetic LW cases, maximum absolute error against the separate
+host recurrence was `1.7881393432617188e-7` SP and
+`3.3306690738754696e-16` DP; adding albedo/source errors were zero. Across
+the gas refresh cases, maximum active-global relative optical-depth errors
+were `3.2798567e-7` SP and `2.6501661e-15` DP, and SSA errors were
+`2.0319723e-7` SP and `1.2647666e-15` DP; the tested solar values were exact.
+These are component-specific comparisons, not full-solver tolerances.
+
+Logs, raw rejection streams, snapshots, manifests and build records are under
+`results/18-ecckd-tc-lw-final-gas-a100/`,
+`results/18-ecckd-tc-lw-final-gas-provenance/` and
+`results/18-ecckd-tc-lw-final-gas-build-records/` in the convergence workspace.
+This evidence does not establish cloudy/scattering full-LW solver agreement,
+whole-driver scientific acceptance, performance, or coupled lifecycle
+correctness; the existing SP whole-driver discrepancies remain separate.
