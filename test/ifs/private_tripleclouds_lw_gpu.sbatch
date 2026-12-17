@@ -21,7 +21,10 @@ nvidia-smi --query-gpu=name --format=csv,noheader | grep -q 'NVIDIA A100'
 nvfortran --version > "$out/compiler.txt"
 git -C "$src" rev-parse HEAD > "$out/revision.txt"
 git -C "$src" status --porcelain > "$out/status.txt"
-test ! -s "$out/status.txt"
+if [[ -s "$out/status.txt" ]]; then
+  echo "Source worktree is not clean; see $out/status.txt" >&2
+  exit 1
+fi
 sha256sum "$src/accelerator/openacc/radiation/radiation_tripleclouds_lw_acc.F90" \
   "$src/test/ifs/private_tripleclouds_lw.F90" "$src/test/ifs/private_tripleclouds_lw_snapshot.py" \
   "$build/openacc.sp/ecrad_acc_tripleclouds_lw_sp" \
