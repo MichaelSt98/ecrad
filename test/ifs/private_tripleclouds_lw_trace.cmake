@@ -1,0 +1,17 @@
+execute_process( COMMAND "${CMAKE_COMMAND}" -E env ACC_DEVICE_TYPE=nvidia NVCOMPILER_ACC_NOTIFY=1 "${TEST_EXEC}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err )
+if( NOT result EQUAL 0 )
+    message( FATAL_ERROR "Device test failed: ${result}\n${out}\n${err}" )
+endif()
+set( log "${out}\n${err}" )
+string( REGEX MATCHALL "launch CUDA kernel[^\n]*tripleclouds_adding_up_lw_acc" adding "${log}" )
+string( REGEX MATCHALL "launch CUDA kernel[^\n]*tripleclouds_sweep_down_lw_acc" sweeping "${log}" )
+string( REGEX MATCHALL "LW_METRIC pass=" metrics "${log}" )
+list( LENGTH adding nadding )
+list( LENGTH sweeping nsweeping )
+list( LENGTH metrics nmetrics )
+if( NOT nadding EQUAL 10 OR NOT nsweeping EQUAL 560 OR NOT nmetrics EQUAL 6 OR
+    NOT log MATCHES "PASS private LW recurrence and stale controls" )
+    message( FATAL_ERROR "Missing named CUDA launches or metrics: adding=${nadding} sweep=${nsweeping} metrics=${nmetrics}\n${log}" )
+endif()
+message( STATUS "Named CUDA launches: adding=${nadding}, sweep=${nsweeping}\n${out}" )

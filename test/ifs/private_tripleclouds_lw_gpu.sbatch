@@ -53,15 +53,23 @@ sha256sum "$src/accelerator/openacc/radiation/radiation_tripleclouds_lw_acc.F90"
   "$src/test/ifs/private_tripleclouds_lw.F90" "$src/test/ifs/private_tripleclouds_lw_snapshot.py" \
   "$build/openacc.sp/ecrad_acc_tripleclouds_lw_sp" \
   "$build/openacc.dp/ecrad_acc_tripleclouds_lw_dp" > "$out/inputs.sha256"
+PYTHONDONTWRITEBYTECODE=1 python3 "$src/test/ifs/test_private_tc_lw_manifest.py" > "$out/manifest-controls.log" 2>&1
 export OMP_NUM_THREADS=1 NVCOMPILER_ACC_NOTIFY=1 ACC_DEVICE_TYPE=nvidia
 for p in sp dp; do
   mkdir "$out/$p"
   (
     cd "$out/$p"
+    env ACC_DEVICE_TYPE=host CUDA_VISIBLE_DEVICES= "$build/openacc.$p/ecrad_acc_tripleclouds_lw_$p" controls > cpu-controls.log 2>&1
+    grep -q LW_CONTROLS_PASSED cpu-controls.log
+    env ACC_DEVICE_TYPE=host CUDA_VISIBLE_DEVICES= cmake "-DTEST_EXEC=$build/openacc.$p/ecrad_acc_tripleclouds_lw_$p" \
+      -P "$src/test/ifs/private_tripleclouds_lw_no_device.cmake" > no-device.log 2>&1
+    env ACC_DEVICE_TYPE=nvidia CUDA_VISIBLE_DEVICES= cmake "-DTEST_EXEC=$build/openacc.$p/ecrad_acc_tripleclouds_lw_$p" \
+      -P "$src/test/ifs/private_tripleclouds_lw_no_device.cmake" > no-visible-nvidia.log 2>&1
     "$build/openacc.$p/ecrad_acc_tripleclouds_lw_$p" > test.log 2>&1
     grep -q 'PASS private LW recurrence and stale controls' test.log
-    test "$(grep -c 'launch CUDA kernel.*tripleclouds_adding_up_lw_acc' test.log)" -eq 4
-    test "$(grep -c 'launch CUDA kernel.*tripleclouds_sweep_down_lw_acc' test.log)" -eq 224
+    test "$(grep -c 'LW_METRIC pass=' test.log)" -eq 6
+    test "$(grep -c 'launch CUDA kernel.*tripleclouds_adding_up_lw_acc' test.log)" -eq 10
+    test "$(grep -c 'launch CUDA kernel.*tripleclouds_sweep_down_lw_acc' test.log)" -eq 560
     python3 "$src/test/ifs/private_tripleclouds_lw_snapshot.py" --precision "$p" \
       --reference "$reference/$p-donor/device-snapshot.bin" --candidate device-snapshot.bin > snapshot.log
     sha256sum device-snapshot.bin > output.sha256

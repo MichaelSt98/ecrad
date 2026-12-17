@@ -307,7 +307,8 @@ if( ECRAD_PRIVATE_OPENACC_TC_LW_TEST )
     target_link_libraries( ecrad_acc_tripleclouds_lw_${PREC} PRIVATE
         ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
     add_test( NAME ecrad_acc_tripleclouds_lw_${PREC}
-        COMMAND ecrad_acc_tripleclouds_lw_${PREC} )
+        COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_tripleclouds_lw_${PREC}>"
+        -P "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw_trace.cmake" )
     set_tests_properties( ecrad_acc_tripleclouds_lw_${PREC} PROPERTIES
         WORKING_DIRECTORY "${tc_lw_test_dir}" LABELS "accelerator;experimental" )
     add_test( NAME ecrad_acc_tripleclouds_lw_controls_${PREC}
@@ -320,6 +321,19 @@ if( ECRAD_PRIVATE_OPENACC_TC_LW_TEST )
         -P "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw_no_device.cmake" )
     set_tests_properties( ecrad_acc_tripleclouds_lw_no_device_${PREC} PROPERTIES
         ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
+    add_test( NAME ecrad_acc_tripleclouds_lw_no_visible_nvidia_${PREC}
+        COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_tripleclouds_lw_${PREC}>"
+        -P "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw_no_device.cmake" )
+    set_tests_properties( ecrad_acc_tripleclouds_lw_no_visible_nvidia_${PREC} PROPERTIES
+        ENVIRONMENT "ACC_DEVICE_TYPE=nvidia;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
+    set( tc_lw_host_dir "${CMAKE_CURRENT_BINARY_DIR}/tc-lw-host-fixture" )
+    file( MAKE_DIRECTORY "${tc_lw_host_dir}" )
+    add_test( NAME ecrad_acc_tripleclouds_lw_host_fixture_${PREC}
+        COMMAND ecrad_acc_tripleclouds_lw_${PREC} host-fixture )
+    set_tests_properties( ecrad_acc_tripleclouds_lw_host_fixture_${PREC} PROPERTIES
+        ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" WORKING_DIRECTORY "${tc_lw_host_dir}"
+        PASS_REGULAR_EXPRESSION "PASS host LW fixture without device stale controls"
+        LABELS "accelerator;experimental" )
 endif()
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )

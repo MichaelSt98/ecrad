@@ -96,7 +96,8 @@ contains
 
   ! Downward multi-region flux sweep after the bottom-up adding recurrence.
   ! flux_up is before the interface overlap, flux_dn after it, as in the
-  ! host solver. Only interfaces at or below cloud_top are defined.
+  ! host solver. Only interfaces cloud_top+1:nlev+1 are written; all other
+  ! elements retain the caller's prior values, including for an empty sweep.
   subroutine tripleclouds_sweep_down_lw_acc(ng,nlev,cloud_top,clear_layer,v_matrix, &
        &  reflectance,transmittance,source_dn,total_albedo,total_source,flux_dn_top,flux_up,flux_dn)
     use parkind1, only : jprb
@@ -107,7 +108,7 @@ contains
     real(jprb), intent(in) :: reflectance(ng,3,nlev),transmittance(ng,3,nlev),source_dn(ng,3,nlev)
     real(jprb), intent(in) :: total_albedo(ng,3,nlev+1),total_source(ng,3,nlev+1)
     real(jprb), intent(in) :: flux_dn_top(ng)
-    real(jprb), intent(out) :: flux_up(ng,3,nlev+1),flux_dn(ng,3,nlev+1)
+    real(jprb), intent(inout) :: flux_up(ng,3,nlev+1),flux_dn(ng,3,nlev+1)
     real(jprb) :: down(3),up(3),down_below(3)
     integer :: jg,jlev,jreg,jreg2,nreg
 

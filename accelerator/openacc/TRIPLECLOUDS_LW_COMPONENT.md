@@ -13,8 +13,11 @@ Michael Staneker, donor `1bd375f989d292ad35f36ef691281a63e2b605af`
 (`86b3aadf`, `498103b4`, `b66a936e` among the relevant donor commits).
 The two recurrence routines are from the separate `poc/ecckd-tc-lw` intake,
 whose comparison to the donor was whitespace/comment normalized and identical
-including directives. They use working precision throughout; no experimental
-higher-precision full-driver control is included.
+including directives. The present downward sweep deliberately changes its
+output declaration from `intent(out)` to `intent(inout)` to preserve unwritten
+values under Fortran semantics; arithmetic is unchanged. The frozen donor
+snapshot predates this interface correction. Working precision is unchanged;
+no experimental higher-precision full-driver control is included.
 
 The caller supplies correctly shaped, contiguous, non-overlapping arrays,
 valid `1 <= cloud_top <= nlev+1`, meaningful overlap matrices and physical
@@ -22,28 +25,58 @@ inputs with nonzero recurrence denominators. It owns every device mapping,
 updates changed inputs, orders work on queue 1, waits before host or other
 queue use and before releasing mappings, and avoids concurrent mutation. The
 adding routine defines all levels in the active range (zero above cloud top);
-the downward sweep defines interfaces `cloud_top+1:nlev+1` only. Inactive
-columns and sweep padding are not results. No bounds, ownership, lifecycle,
+the downward sweep writes interfaces `cloud_top+1:nlev+1` only. The caller must
+initialize the `intent(inout)` sweep arrays; earlier interfaces retain those
+values, including the complete empty sweep when `cloud_top=nlev+1`. Inactive
+columns and sweep padding are not physical results. No bounds, ownership, lifecycle,
 cross-queue or device-availability checks are implemented in these kernels.
 
 Build with NVHPC and compatible NetCDF as in `accelerator/openacc/README.md`,
 adding `-DENABLE_TESTS=ON -DECRAD_PRIVATE_OPENACC_TC_LW_TEST=ON`, and build
 `ecrad_acc_tripleclouds_lw_sp` and `ecrad_acc_tripleclouds_lw_dp`. CPU-side
-controls and host-execution rejection are selected by
-`ctest -R '^ecrad_acc_tripleclouds_lw_(controls|no_device)_'`; normal device
-tests require a real GPU. The site A100 script additionally requires named
-CUDA launches and compares the complete SP/DP snapshots to SHA-256-pinned
-donor snapshots from `results/tc-lw-refresh-30265571/`. Pass the build,
-reference and output parent directories as its three arguments.
+controls, host fixture and GPU rejection are selected by
+`ctest -R '^ecrad_acc_tripleclouds_lw_(controls|host_fixture|no_device|no_visible_nvidia)_'`.
+The regular CTest requires a real NVIDIA GPU and verifies both named CUDA
+launches and metrics. The A100 script additionally compares complete SP/DP
+snapshots to SHA-256-pinned donor snapshots from
+`results/tc-lw-refresh-30265571/`.
+
+For the A100 audit, finish all builds and host controls first. From a clean
+committed source and an isolated, initially empty results directory, create a
+manifest outside both source and build and run the synthetic manifest tests:
+
+```sh
+python3 "$src/test/ifs/test_private_tc_lw_manifest.py"
+rev=$(git -C "$src" rev-parse HEAD)
+python3 "$src/test/ifs/private_tc_lw_manifest.py" create --source "$src" --build "$build" \
+  --revision "$rev" --manifest "$results/manifest.json"
+digest=$(sha256sum "$results/manifest.json" | cut -d' ' -f1)
+helper=$(sha256sum "$src/test/ifs/private_tc_lw_manifest.py" | cut -d' ' -f1)
+cd "$results"
+sbatch -p gpu_debug --output="$results/slurm-%j.log" "$src/test/ifs/private_tripleclouds_lw_gpu.sbatch" \
+  "$src" "$build" "$reference" "$results" "$results/manifest.json" "$digest" "$helper" "$rev"
+```
+
+The manifest checks every tracked file against its commit, rejects *all*
+untracked files (including ignored files and wrapper-named logs), and hashes
+every entry of the separate build tree. Its digest and the helper hash are
+passed to the job, which rechecks before and after the test. Only the isolated
+results directory is outside this scope; it cannot provide source or build
+inputs. External compiler, runtime and NetCDF installations are not included
+in the build-tree manifest. The build directory must not be used by another
+job during the audit. Capture the full source listing and the baseline diff
+separately when comparing against `cc156905`.
 
 The synthetic fixture has 67 allocated columns, active 5:60, nine layers,
 clear/mixed masks and cloud-top values including `nlev+1`. It compares finite
 device values against a separate host recurrence at absolute `100*epsilon`,
 checks inactive sentinels and upper padding, and exercises same-mapping
-A–B–A changes to reflectance, upward source and incoming flux. It requires
-every output to change in B and restore exactly, and intentionally omits the
-A-to-B device update to verify stale B detection, with a stale A comparison
-as well. The comparator and snapshot checker reject corruption and NaNs.
+A–B–A changes to reflectance, upward source and incoming flux, followed by
+three separately perturbed cases checked against the host recurrence. It
+reports four maximum absolute errors per case. It intentionally omits both
+A-to-B and B-to-A device updates and detects each live stale result. The host
+fixture cannot test stale mappings because its memory is shared. The
+comparator and snapshot checker reject corruption and NaNs.
 Some synthetic masks are deliberately not physically consistent.
 
 The host recurrence is not a native solver call: the native adding and sweep

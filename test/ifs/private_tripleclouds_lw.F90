@@ -25,13 +25,14 @@ program private_tripleclouds_lw
   real(jprb) :: fub(ng,3,nlev+1,ncol),fdb(ng,3,nlev+1,ncol)
   real(jprb) :: ba(ng,3),bs(ng,3),inv(ng,3),tol
   real(jprb) :: fuh(ng,3,nlev+1),fdh(ng,3,nlev+1),down(ng,3),up(ng,3)
+  real(jprb) :: maxerr(4)
   character(len=32) :: mode
 
   call get_command_argument(1,mode)
   if (trim(mode)=='controls') then
     call controls()
     stop
-  else if (len_trim(mode)/=0) then
+  else if (len_trim(mode)/=0 .and. trim(mode)/='host-fixture') then
     error stop 'unknown test mode'
   end if
 
@@ -48,6 +49,8 @@ program private_tripleclouds_lw
       top(i)=nlev+1
     end if
   end do
+  if (.not. any(top(first:last)==nlev+1) .or. .not. any(top(first:last)>1 .and. top(first:last)<=nlev)) &
+       & error stop 'fixture must contain empty and non-one-based sweeps'
   frac(1,:,:)=0.5_jprb
   frac(2,:,:)=0.3_jprb
   frac(3,:,:)=0.2_jprb
@@ -85,17 +88,26 @@ program private_tripleclouds_lw
   on_host=0
   if (acc_on_device(acc_device_host)) on_host=1
   !$acc end serial
-  if (on_host /= 0) error stop 'device execution required'
+  if (trim(mode)=='host-fixture') then
+    if (on_host /= 1) error stop 'host-fixture requires host execution'
+  else
+    if (on_host /= 0) error stop 'device execution required'
+  end if
   open(77,file='device-snapshot.bin',access='stream',form='unformatted',status='replace')
-  do ipass=1,3
+  do ipass=1,6
     refl=refl_a
     su=su_a
     ftop=ftop_a
-    if (ipass == 2) then
+    if (ipass == 2 .or. ipass == 4) then
       refl(:,:, :,first:last)=refl(:,:, :,first:last)+0.003_jprb
+    end if
+    if (ipass == 2 .or. ipass == 5) then
       su(:,:, :,first:last)=su(:,:, :,first:last)*1.1_jprb
+    end if
+    if (ipass == 2 .or. ipass == 6) then
       ftop(:,first:last)=ftop(:,first:last)+0.07_jprb
     end if
+    maxerr=0.0_jprb
     ta=sentinel
     ts=sentinel
     fu=sentinel
@@ -148,6 +160,8 @@ program private_tripleclouds_lw
     do i=first,last
       if (any(ta(:,:,1:top(i)-1,i)/=0.0_jprb) .or. &
            & any(ts(:,:,1:top(i)-1,i)/=0.0_jprb)) error stop 'adding upper padding'
+      maxerr(1)=max(maxerr(1),maxval(abs(ta(:,:,top(i):nlev+1,i)-tah(:,:,top(i):nlev+1,i))))
+      maxerr(2)=max(maxerr(2),maxval(abs(ts(:,:,top(i):nlev+1,i)-tsh(:,:,top(i):nlev+1,i))))
       if (.not. matches(ta(:,:,top(i):nlev+1,i:i),tah(:,:,top(i):nlev+1,i:i),tol)) &
            & error stop 'total albedo mismatch'
       if (.not. matches(ts(:,:,top(i):nlev+1,i:i),tsh(:,:,top(i):nlev+1,i:i),tol)) &
@@ -186,6 +200,8 @@ program private_tripleclouds_lw
       if (top(i)<=nlev) then
         if (.not. all(ieee_is_finite(fuh(:,:,top(i)+1:nlev+1))) .or. &
              & .not. all(ieee_is_finite(fdh(:,:,top(i)+1:nlev+1)))) error stop 'nonfinite sweep reference'
+        maxerr(3)=max(maxerr(3),maxval(abs(fu(:,:,top(i)+1:nlev+1,i)-fuh(:,:,top(i)+1:nlev+1))))
+        maxerr(4)=max(maxerr(4),maxval(abs(fd(:,:,top(i)+1:nlev+1,i)-fdh(:,:,top(i)+1:nlev+1))))
         if (.not. matches(fu(:,:,top(i)+1:nlev+1,i:i), &
              & spread(fuh(:,:,top(i)+1:nlev+1),4,1),tol)) &
              & error stop 'sweep up mismatch'
@@ -194,6 +210,8 @@ program private_tripleclouds_lw
              & error stop 'sweep down mismatch'
       end if
     end do
+    write(*,'(a,i0,a,4(es24.16,1x),a,es24.16)') 'LW_METRIC pass=',ipass, &
+         & ' max_abs_albedo_source_up_down=',maxerr,' tolerance=',tol
     if (ipass==1) then
       taa=ta
       tsa=ts
@@ -206,38 +224,81 @@ program private_tripleclouds_lw
       tsb=ts
       fub=fu
       fdb=fd
-    else
+    else if (ipass==3) then
       if (any(ta/=taa) .or. any(ts/=tsa) .or. any(fu/=fua) .or. any(fd/=fda)) &
            & error stop 'A not restored exactly'
+    else if (ipass==4) then
+      if (matches(ta,taa,tol) .or. matches(ts,tsa,tol) .or. &
+           & matches(fu,fua,tol) .or. matches(fd,fda,tol)) error stop 'reflectance-only B not detected'
+    else if (ipass==5) then
+      if (any(ta/=taa) .or. matches(ts,tsa,tol) .or. &
+           & matches(fu,fua,tol) .or. matches(fd,fda,tol)) error stop 'source-only B not isolated'
+    else
+      if (any(ta/=taa) .or. any(ts/=tsa) .or. matches(fu,fua,tol) .or. matches(fd,fda,tol)) &
+           & error stop 'incoming-only B not isolated'
     end if
-    write(77) ta,ts,fu,fd
+    if (ipass<=3) write(77) ta,ts,fu,fd
   end do
   close(77)
+
+  ! Host fallback has shared memory, so omitted updates cannot model stale
+  ! device mappings. It is only a numerical/fixture preflight.
+  if (trim(mode)/='host-fixture') then
+  ! Restore A after the separate perturbation cases.
+  refl=refl_a
+  su=su_a
+  ftop=ftop_a
+  !$acc update device(refl,su,ftop) async(1)
+  call run_device()
+  if (any(ta/=taa) .or. any(ts/=tsa) .or. any(fu/=fua) .or. any(fd/=fda)) &
+       & error stop 'A restore before stale controls failed'
 
   ! Omit the A->B input update intentionally. Outputs must remain A and
   ! the same comparison used below must reject each stale B result.
   refl(:,:,:,first:last)=refl_a(:,:,:,first:last)+0.003_jprb
   su(:,:,:,first:last)=su_a(:,:,:,first:last)*1.1_jprb
   ftop(:,first:last)=ftop_a(:,first:last)+0.07_jprb
-  call tripleclouds_adding_up_lw_acc(ng,nlev,first,last,top(first:last),clear(:,first:last), &
-       & frac(:,:,first:last),u(:,:,:,first:last),v(:,:,:,first:last),refl(:,:,:,first:last), &
-       & trans(:,:,:,first:last),su(:,:,:,first:last),sd(:,:,:,first:last), &
-       & emission(:,first:last),albedo(:,first:last),ta(:,:,:,first:last),ts(:,:,:,first:last))
-  do i=first,last
-    call tripleclouds_sweep_down_lw_acc(ng,nlev,top(i),clear(:,i),v(:,:,:,i),refl(:,:,:,i), &
-         & trans(:,:,:,i),sd(:,:,:,i),ta(:,:,:,i),ts(:,:,:,i),ftop(:,i),fu(:,:,:,i),fd(:,:,:,i))
-  end do
-  !$acc update host(ta,ts,fu,fd) async(1)
-  !$acc wait(1)
+  call run_device()
   if (any(ta/=taa) .or. any(ts/=tsa) .or. any(fu/=fua) .or. any(fd/=fda)) &
        & error stop 'omitted-refresh control did not retain A'
   if (matches(ta,tab,tol) .or. matches(ts,tsb,tol) .or. &
        & matches(fu,fub,tol) .or. matches(fd,fdb,tol)) error stop 'stale B not detected'
-  if (matches(tab,taa,tol) .or. matches(tsb,tsa,tol) .or. &
-       & matches(fub,fua,tol) .or. matches(fdb,fda,tol)) error stop 'stale A not detected'
+  ! Upload B, verify the live result, then omit the B->A update.
+  !$acc update device(refl,su,ftop) async(1)
+  call run_device()
+  if (any(ta/=tab) .or. any(ts/=tsb) .or. any(fu/=fub) .or. any(fd/=fdb)) &
+       & error stop 'B restore before reverse stale control failed'
+  refl=refl_a
+  su=su_a
+  ftop=ftop_a
+  call run_device()
+  if (any(ta/=tab) .or. any(ts/=tsb) .or. any(fu/=fub) .or. any(fd/=fdb)) &
+       & error stop 'omitted reverse refresh did not retain B'
+  if (matches(ta,taa,tol) .or. matches(ts,tsa,tol) .or. &
+       & matches(fu,fua,tol) .or. matches(fd,fda,tol)) error stop 'live stale A not detected'
+  end if
   !$acc exit data delete(top,clear,frac,u,v,refl,trans,su,sd,emission,albedo,ftop,ta,ts,fu,fd)
-  print *, 'PASS private LW recurrence and stale controls'
+  if (trim(mode)=='host-fixture') then
+    print *, 'PASS host LW fixture without device stale controls'
+  else
+    print *, 'PASS private LW recurrence and stale controls'
+  end if
 contains
+  subroutine run_device()
+    integer :: jcol
+    call tripleclouds_adding_up_lw_acc(ng,nlev,first,last,top(first:last),clear(:,first:last), &
+         & frac(:,:,first:last),u(:,:,:,first:last),v(:,:,:,first:last),refl(:,:,:,first:last), &
+         & trans(:,:,:,first:last),su(:,:,:,first:last),sd(:,:,:,first:last), &
+         & emission(:,first:last),albedo(:,first:last),ta(:,:,:,first:last),ts(:,:,:,first:last))
+    do jcol=first,last
+      call tripleclouds_sweep_down_lw_acc(ng,nlev,top(jcol),clear(:,jcol),v(:,:,:,jcol),refl(:,:,:,jcol), &
+           & trans(:,:,:,jcol),sd(:,:,:,jcol),ta(:,:,:,jcol),ts(:,:,:,jcol),ftop(:,jcol), &
+           & fu(:,:,:,jcol),fd(:,:,:,jcol))
+    end do
+    !$acc update host(ta,ts,fu,fd) async(1)
+    !$acc wait(1)
+  end subroutine run_device
+
   logical function matches(actual,reference,threshold)
     real(jprb), intent(in) :: actual(:,:,:,:),reference(:,:,:,:),threshold
     matches=.false.
