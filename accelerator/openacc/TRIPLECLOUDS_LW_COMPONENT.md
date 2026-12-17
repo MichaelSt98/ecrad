@@ -113,6 +113,24 @@ also propagates. The submission helper computes its hashes directly and checks
 them against the manifest; its fake-sbatch tests validate the exact arguments
 and reject modified and untracked source.
 
+Corrected A100 job 30337237 ran the component at commit `40a4dd1c` with
+NVHPC 24.5 in SP and DP, and completed successfully. Pre/post checks matched
+all 829 source entries and 3,130 build entries in the submitted manifest;
+the helper digest and synthetic manifest, runner and fake-submission controls
+passed. Both precisions rejected host and hidden-NVIDIA execution, traced 10
+named adding and 560 named sweep launches, and passed the partial-range,
+empty-sweep, padding, isolated-input and live stale-update controls. The
+three-phase snapshots were byte-identical to frozen donor job 30265571 in
+both precisions, despite the deliberate sweep `intent(inout)` correction.
+Across all six synthetic cases, the largest absolute host-recurrence
+difference was `1.7881393432617188e-7` SP and `3.3306690738754696e-16` DP;
+adding albedo/source differences were zero. Full logs, snapshots, hashes,
+source listings and the build manifest are under
+`results/private-tc-lw-audit-40a4dd1c/` in the convergence workspace.
+The job exercised the same named-launch checks directly, not the CTest device
+wrapper. This is component evidence only and does not resolve the separate
+full-driver SP failures or validate full LW solver physics.
+
 The temporary parent is gas commit `cec6650d`, whose table and region parents
 precede their reviewed tips. Replay this slice onto the final reviewed
 table/gas child and rebuild and rerun all combined tests there; no compatibility
