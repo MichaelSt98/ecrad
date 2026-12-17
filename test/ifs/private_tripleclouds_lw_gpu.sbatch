@@ -58,6 +58,7 @@ sha256sum "$src/accelerator/openacc/radiation/radiation_tripleclouds_lw_acc.F90"
 PYTHONDONTWRITEBYTECODE=1 python3 "$src/test/ifs/test_private_tc_lw_manifest.py" > "$out/manifest-controls.log" 2>&1
 PYTHONDONTWRITEBYTECODE=1 python3 "$src/test/ifs/test_private_tc_lw_runner.py" > "$out/runner-controls.log" 2>&1
 PYTHONDONTWRITEBYTECODE=1 python3 "$src/test/ifs/test_private_tc_lw_submit.py" > "$out/submit-controls.log" 2>&1
+PYTHONDONTWRITEBYTECODE=1 python3 "$src/test/ifs/test_private_tc_lw_no_device.py" > "$out/no-device-controls.log" 2>&1
 export OMP_NUM_THREADS=1 NVCOMPILER_ACC_NOTIFY=1 ACC_DEVICE_TYPE=nvidia
 for p in sp dp; do
   mkdir "$out/$p"
@@ -66,8 +67,10 @@ for p in sp dp; do
     env ACC_DEVICE_TYPE=host CUDA_VISIBLE_DEVICES= "$build/openacc.$p/ecrad_acc_tripleclouds_lw_$p" controls > cpu-controls.log 2>&1
     grep -q LW_CONTROLS_PASSED cpu-controls.log
     env ACC_DEVICE_TYPE=host CUDA_VISIBLE_DEVICES= cmake "-DTEST_EXEC=$build/openacc.$p/ecrad_acc_tripleclouds_lw_$p" \
+      "-DOUT_PREFIX=$PWD/no-device" \
       -P "$src/test/ifs/private_tripleclouds_lw_no_device.cmake" > no-device.log 2>&1
     env ACC_DEVICE_TYPE=nvidia CUDA_VISIBLE_DEVICES= cmake "-DTEST_EXEC=$build/openacc.$p/ecrad_acc_tripleclouds_lw_$p" \
+      "-DOUT_PREFIX=$PWD/no-visible-nvidia" \
       -P "$src/test/ifs/private_tripleclouds_lw_no_device.cmake" > no-visible-nvidia.log 2>&1
     "$build/openacc.$p/ecrad_acc_tripleclouds_lw_$p" > test.log 2>&1
     grep -q 'PASS private LW recurrence and stale controls' test.log

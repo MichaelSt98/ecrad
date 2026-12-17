@@ -318,11 +318,13 @@ if( ECRAD_PRIVATE_OPENACC_TC_LW_TEST )
         LABELS "accelerator;experimental" )
     add_test( NAME ecrad_acc_tripleclouds_lw_no_device_${PREC}
         COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_tripleclouds_lw_${PREC}>"
+        "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/tc-lw-no-device-host"
         -P "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw_no_device.cmake" )
     set_tests_properties( ecrad_acc_tripleclouds_lw_no_device_${PREC} PROPERTIES
         ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
     add_test( NAME ecrad_acc_tripleclouds_lw_no_visible_nvidia_${PREC}
         COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_tripleclouds_lw_${PREC}>"
+        "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/tc-lw-no-visible-nvidia"
         -P "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw_no_device.cmake" )
     set_tests_properties( ecrad_acc_tripleclouds_lw_no_visible_nvidia_${PREC} PROPERTIES
         ENVIRONMENT "ACC_DEVICE_TYPE=nvidia;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )

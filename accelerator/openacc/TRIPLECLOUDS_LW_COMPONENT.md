@@ -36,6 +36,12 @@ adding `-DENABLE_TESTS=ON -DECRAD_PRIVATE_OPENACC_TC_LW_TEST=ON`, and build
 `ecrad_acc_tripleclouds_lw_sp` and `ecrad_acc_tripleclouds_lw_dp`. CPU-side
 controls, host fixture and GPU rejection are selected by
 `ctest -R '^ecrad_acc_tripleclouds_lw_(controls|host_fixture|no_device|no_visible_nvidia)_'`.
+Each rejection test forces NVHPC launch tracing, requires a nonzero exit and
+the expected diagnostic, rejects any CUDA kernel launch, and saves raw stdout,
+stderr and status separately under `openacc.<precision>/tc-lw-no-device-host.*`
+or `tc-lw-no-visible-nvidia.*`. The batch runner saves these in each precision's
+results directory. The synthetic no-device checker tests both output streams,
+including an injected unexpected-launch message, and is also run by the job.
 The regular CTest requires a real NVIDIA GPU and verifies both named CUDA
 launches and metrics. The A100 script additionally compares complete SP/DP
 snapshots to SHA-256-pinned donor snapshots from
@@ -51,6 +57,7 @@ submits one job from that results directory; do not copy hashes manually:
 python3 "$src/test/ifs/test_private_tc_lw_manifest.py"
 python3 "$src/test/ifs/test_private_tc_lw_runner.py"
 python3 "$src/test/ifs/test_private_tc_lw_submit.py"
+python3 "$src/test/ifs/test_private_tc_lw_no_device.py"
 bash "$src/test/ifs/private_tc_lw_submit.sh" "$src" "$build" "$reference" "$results" cc156905
 ```
 
@@ -68,12 +75,14 @@ The synthetic fixture has 67 allocated columns, active 5:60, nine layers,
 clear/mixed masks and cloud-top values including `nlev+1`. It compares finite
 device values against a separate host recurrence at absolute `100*epsilon`,
 checks inactive sentinels and upper padding, and exercises same-mapping
-A–B–A changes to reflectance, upward source and incoming flux, followed by
-three separately perturbed cases checked against the host recurrence. It
-reports four maximum absolute errors per case. It intentionally omits both
-A-to-B and B-to-A device updates and detects each live stale result. The host
-fixture cannot test stale mappings because its memory is shared. The
-comparator and snapshot checker reject corruption and NaNs.
+A–B–A changes to reflectance, upward source and incoming flux together, followed
+by three live, separately perturbed input cases checked against the host
+recurrence. It reports four maximum absolute errors per case. It intentionally
+omits both A-to-B and B-to-A device updates and detects each live stale result;
+both omitted-update controls change all three inputs together, not separately.
+The host fixture cannot test stale mappings because its memory is shared.
+Corruption and NaN rejection controls modify synthetic test buffers or copies
+of snapshots; they do not inject faults into a live GPU kernel.
 Some synthetic masks are deliberately not physically consistent.
 
 The host recurrence is not a native solver call: the native adding and sweep
@@ -98,9 +107,8 @@ the site wrapper for an earlier rejected submission left an untracked
 `ecsbatch.log.None` and the clean-worktree preflight rejected it. The rejected
 submission requested QoS `dg` on the incompatible `gpu` partition; no job
 was created for that attempt. Its wrapper log is preserved with job 30329845's
-results. The component has **not** passed a fresh device test; rerun the
-documented A100 gate after authorization, with a clean worktree and
-`gpu_debug` for that QoS. The preflight now prints a diagnostic on rejection.
+results. That attempt produced no device result; the later corrected A100 job
+is described below. The preflight now prints a diagnostic on rejection.
 Job 30333411 also stopped before device identification or either precision's
 test: the manually supplied helper SHA-256 had `...b4c536...` rather than the
 manifest and file's `...b4a536...`. Its exit-trap check then continued to the
@@ -129,9 +137,21 @@ source listings and the build manifest are under
 `results/private-tc-lw-audit-40a4dd1c/` in the convergence workspace.
 The job exercised the same named-launch checks directly, not the CTest device
 wrapper. This is component evidence only and does not resolve the separate
-full-driver SP failures or validate full LW solver physics.
+full-driver SP failures or validate full LW solver physics. The historical
+30337237 rejection checks required failure and the diagnostic but did **not**
+preserve the raw child streams or assert absence of CUDA launches; the new
+checker strengthens future runs and does not retroactively change that evidence.
+A separate NVHPC 24.5 Release/Ninja SP/DP focused build passed eight local
+host/no-visible-device and host-fixture tests, plus four synthetic tests of the
+rejection checker. On that non-GPU host, all four raw rejection statuses were
+1 and the retained stderr contained `device execution required`, with no traced
+CUDA launch. These local controls are not a fresh GPU-node validation. Raw
+files are in `builds/15-ecckd-tc-lw-no-device-followon/openacc.{sp,dp}/` in
+the convergence workspace; the earlier A100 output is unchanged.
 
 The temporary parent is gas commit `cec6650d`, whose table and region parents
 precede their reviewed tips. Replay this slice onto the final reviewed
 table/gas child and rebuild and rerun all combined tests there; no compatibility
-or acceptance of the temporary stack is implied.
+or acceptance of the temporary stack is implied. A final full clean build and
+runtime audit, including no-device raw diagnostics and the combined parent
+tests, remains required.
