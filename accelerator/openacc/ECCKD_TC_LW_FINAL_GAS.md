@@ -29,19 +29,25 @@ selected component compile paths/flags and both precision objects, hashes
 every source and build-tree entry, and records configure/build logs, linked
 libraries, selected compiler/tool executables, NetCDF includes and ecbuild
 files. External compiler installations, dynamically loaded drivers and every
-system file are not exhaustively captured. Do not modify source, build or
-provenance until the job finishes; integrity is checked before and after it.
+system file are not exhaustively captured. The current compile-path check
+does not cover every workspace directory or `-isystem` path: audit all
+workspace and `-isystem` paths independently. Do not modify source, build
+or provenance until the job finishes; integrity is checked before and after it.
 
 ## Combined tests
 
-The same runner supports `host` and `device` modes, writes all outputs outside
-the hashed build, and requires the exact reviewed gas parent for device mode.
+The same runner supports `host` and `device` modes and writes all outputs
+outside the hashed build. Its device-mode parent check requires the reviewed
+gas commit as an ancestor, not an unchanged parent slice; independently review
+the parent-to-HEAD diff before relying on a new run.
 It covers the parent region, table, gas refresh, mixed-gas-unit and abort
 controls, plus LW recurrence, partial-range/empty-sweep sentinels, live
 stale-update controls, named CUDA launches and frozen donor snapshots. The
 LW host and hidden-device rejection tests save raw stdout, stderr and status,
-enable tracing, and reject any CUDA kernel launch. Corruption/NaN injections
-are synthetic; they do not alter a live kernel. The LW omitted-update controls
+enable tracing, and reject any CUDA kernel launch. The combined runner does
+not repeat the earlier region forced-host/no-launch controls, and gas selector
+guards do not assert absence of launches. Corruption/NaN injections are
+synthetic; they do not alter a live kernel. The LW omitted-update controls
 change three inputs together, while separate live tests vary them one at a time.
 
 After all host preflights and capacity/duplicate checks, the helper
@@ -49,8 +55,10 @@ After all host preflights and capacity/duplicate checks, the helper
 existing empty isolated results directory, the frozen gas capture directory
 from 30320713, and the frozen LW donor directory from 30265571. It validates
 the manifests and references and submits exactly one A100 job from that
-results directory, calculating all passed digests itself. No coupled runs,
-full LW scattering, performance or scientific gate acceptance are implied.
+results directory, calculating all passed digests itself. Independently pin
+the gas-reference capture digests: the current external manifest does not
+pin the supplied reference directory's own hash file. No coupled runs, full
+LW scattering, performance or scientific gate acceptance are implied.
 
 ## Combined-stack evidence
 
