@@ -69,6 +69,10 @@ program private_ecckd_tables
         sw%norm_solar_irradiance=1.125_jprb*sw%norm_solar_irradiance
         temperature(first:last)=temperature(first:last)+3.0_jprb
         !$acc update device(lw%planck_function,sw%norm_solar_irradiance,temperature) async(1)
+        if (allocated(sw%norm_amplitude_solar_irradiance)) then
+          sw%norm_amplitude_solar_irradiance=1.5_jprb*sw%norm_amplitude_solar_irradiance
+          !$acc update device(sw%norm_amplitude_solar_irradiance) async(1)
+        end if
       end if
       host_planck=sentinel
       call lw%calc_planck_function(last-first+1,temperature(first:last),host_planck(:,first:last))
