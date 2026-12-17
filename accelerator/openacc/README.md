@@ -79,6 +79,47 @@ requires named launches of both kernels. The original test writes
 component evidence, not a full solver, offline-driver, lifecycle or
 scientific qualification.
 
+## Private ecCKD table component
+
+The private archive also contains Planck and incoming-solar table kernels
+derived from the ecCKD host implementation by Robin Hogan and the OpenACC
+work of Michael Staneker (donor commits `336ab26c` and `5eb7ebaf`, in
+`1bd375f9`). They have no selector or solver dispatch and do not enable
+ecCKD execution. The linker may omit the unused routines from the shared
+image. They take private-image `ckd_model_type` objects, never native
+modules or objects.
+The private solar kernel requires an explicit multiplier; unlike the host
+method it does not provide an omitted-multiplier interface.
+
+Callers must map the model first, then attach its allocated Planck table or
+solar irradiance table, and the solar-cycle amplitude table when needed.
+They must map input/output arrays, update changed coefficients and inputs,
+order operations on queue 1, and wait before host use or deletion. The
+component does not implement coefficient ownership, refresh, reallocation,
+concurrent access or teardown for production callers. A nonzero solar-cycle
+multiplier without amplitude data aborts, as in the host implementation.
+Unlike the host's no-argument abort under NVHPC, this private guard requests
+the message-bearing abort path so that the process exits with failure status.
+
+Add `-DENABLE_TESTS=ON -DECRAD_PRIVATE_OPENACC_TABLES_TEST=ON` and build
+`ecrad_acc_ecckd_tables_sp` and `ecrad_acc_ecckd_tables_dp`. On an allocated
+NVIDIA device, run:
+
+```sh
+ctest --test-dir "$build" --output-on-failure -R '^ecrad_acc_ecckd_tables_'
+```
+
+The device test requires actual device execution and compares finite results
+against host calculations using repository LW/SW coefficient files, including
+non-unit output ranges, interpolation/extrapolation, refresh, and optional
+synthetic solar-cycle amplitudes. Active elements are checked individually
+against `32*epsilon*max(abs(reference),1e-8)` in output units; inactive
+sentinels are checked separately and exactly. The missing-cycle test checks both failure
+status and the expected diagnostic. These tests are component evidence only;
+they do not establish end-to-end ecCKD, production mapping ownership, or
+coupled-driver correctness. For qualification also capture launch traces for
+both kernels in each precision; a completed build is not a GPU test.
+
 Initial correctness gates: compare native to upstream native and each
 accelerator mode to its same-mode manual reference; require actual LW
 and SW gas-optics and McICA GPU launches in `device` mode, no kernel

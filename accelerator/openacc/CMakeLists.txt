@@ -8,6 +8,7 @@ option( ECRAD_PRIVATE_OPENACC_REENTRY_TEST "Enable the private same-context devi
 option( ECRAD_PRIVATE_OPENACC_TILE_TEST "Build the experimental resident blocked-tile device test" OFF )
 option( ECRAD_PRIVATE_OPENACC_BLOCKED_TEST "Enable the private blocked staging driver experiment" OFF )
 option( ECRAD_PRIVATE_OPENACC_REGIONS_TEST "Build the private Tripleclouds region device test" OFF )
+option( ECRAD_PRIVATE_OPENACC_TABLES_TEST "Build the private ecCKD tables device test" OFF )
 if( ECRAD_PRIVATE_OPENACC_BLOCKED_TEST )
     if( NOT HAVE_BITIDENTITY_TESTING )
         message( FATAL_ERROR "The private blocked driver experiment requires controlled BITIDENTITY_TESTING inputs" )
@@ -144,6 +145,28 @@ if( ECRAD_PRIVATE_OPENACC_REGIONS_TEST )
         set_tests_properties( "${test_name}" PROPERTIES
             WORKING_DIRECTORY "${regions_test_dir}" LABELS "accelerator;experimental" )
     endforeach()
+endif()
+
+if( ECRAD_PRIVATE_OPENACC_TABLES_TEST )
+    if( NOT HAVE_TESTS )
+        message( FATAL_ERROR "The private OpenACC tables test requires ENABLE_TESTS" )
+    endif()
+    add_executable( ecrad_acc_ecckd_tables_${PREC}
+        "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables.F90" )
+    target_link_libraries( ecrad_acc_ecckd_tables_${PREC} PRIVATE
+        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    add_test( NAME ecrad_acc_ecckd_tables_${PREC} COMMAND ecrad_acc_ecckd_tables_${PREC}
+        "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_lw_climate_fsck-32b_ckd-definition.nc"
+        "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_sw_climate_rgb-32b_ckd-definition.nc" )
+    set_tests_properties( ecrad_acc_ecckd_tables_${PREC} PROPERTIES LABELS "accelerator;experimental" )
+    add_test( NAME ecrad_acc_ecckd_tables_missing_cycle_${PREC}
+        COMMAND "${CMAKE_COMMAND}"
+        "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_ecckd_tables_${PREC}>"
+        "-DLW_FILE=${PROJECT_SOURCE_DIR}/data/ecckd-1.0_lw_climate_fsck-32b_ckd-definition.nc"
+        "-DSW_FILE=${PROJECT_SOURCE_DIR}/data/ecckd-1.0_sw_climate_rgb-32b_ckd-definition.nc"
+        -P "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables_missing_cycle.cmake" )
+    set_tests_properties( ecrad_acc_ecckd_tables_missing_cycle_${PREC} PROPERTIES
+        ENVIRONMENT "ACC_DEVICE_TYPE=host" LABELS "accelerator;experimental" )
 endif()
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )

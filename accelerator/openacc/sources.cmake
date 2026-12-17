@@ -210,6 +210,7 @@ set( acc_radiation_sources
     "${PROJECT_SOURCE_DIR}/radiation/radiation_ecckd_gas.F90"
     "radiation/radiation_ecckd_interface.F90"
     "${PROJECT_SOURCE_DIR}/radiation/radiation_ecckd.F90"
+    "radiation/radiation_ecckd_tables_acc.F90"
     "radiation/radiation_flux.F90"
     "radiation/radiation_gas_constants.F90"
     "radiation/radiation_gas.F90"
