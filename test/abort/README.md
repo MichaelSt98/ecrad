@@ -13,6 +13,8 @@ successful controls check valid units and mismatches with `istatus`. They use
 one gas deliberately: they do not depend on, or test, the separate all-gases
 status-aggregation correction. A CMake wrapper distinguishes normal exits from
 signals and checks that an unexpected return cannot pass as an abort.
+It captures stdout and stderr separately, then concatenates them for regex
+diagnostic matching; it makes no assertion about cross-stream ordering.
 
 ## Running
 
@@ -24,6 +26,8 @@ enabled, `ecrad_sp_abort_probe`, then run:
 ```sh
 ctest --test-dir <build-dir> -R '^ecrad_(dp|sp)_abort_' --output-on-failure
 ```
+
+These are CMake/CTest tests; they are not included in `make test`.
 
 The same tests can be run as a small standalone, no-FIAT host-only CMake
 project; it compiles the repository's `parkind1`, `yomlun_ecrad`, dummy
@@ -65,6 +69,7 @@ and 4.9.3 respectively. NVHPC's project flags included `-g -O0 -Ktrap=fp
 `PARKIND1_SINGLE`. Only the targeted tests were run; this is not numerical
 regression, optimized-build, FIAT, GPU, MPI or coupled-model validation.
 
-**Review gate:** because this changes observable failure exit behavior, obtain
-independent review of the error-path change and subprocess checks before any
-push or pull request.
+Independent review of `f64f05c4` reported no correctness blocker. Since this
+changes observable failure exit behavior, review follow-on changes before any
+push or pull request. The recorded test provenance does not hash compiler,
+runtime, linker, or other toolchain libraries.
