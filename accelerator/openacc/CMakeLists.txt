@@ -210,7 +210,7 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
     set( sw_coeff "${PROJECT_SOURCE_DIR}/data/ecckd-1.4_sw_climate_rgb-32b_ckd-definition.nc" )
     set( lw_coeff "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_lw_climate_fsck-32b_ckd-definition.nc" )
     file( MAKE_DIRECTORY "${optics_test_dir}" )
-    foreach( component optics sw_host )
+    foreach( component optics sw_host sw_refresh )
         add_executable( ecrad_acc_ecckd_${component}_${PREC}
             "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_${component}.F90" )
         target_link_libraries( ecrad_acc_ecckd_${component}_${PREC} PRIVATE
@@ -220,10 +220,24 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
         COMMAND ecrad_acc_ecckd_optics_${PREC} "${sw_coeff}" "${lw_coeff}" )
     add_test( NAME ecrad_acc_ecckd_sw_host_${PREC}
         COMMAND ecrad_acc_ecckd_sw_host_${PREC} "${sw_coeff}" )
+    add_test( NAME ecrad_acc_ecckd_sw_refresh_${PREC}
+        COMMAND ecrad_acc_ecckd_sw_refresh_${PREC} "${sw_coeff}" )
+    add_test( NAME ecrad_acc_ecckd_sw_refresh_controls_${PREC}
+        COMMAND ecrad_acc_ecckd_sw_refresh_${PREC} controls )
+    add_test( NAME ecrad_acc_ecckd_sw_refresh_missing_cycle_${PREC}
+        COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_ecckd_sw_refresh_${PREC}>"
+            "-DSW_FILE=${sw_coeff}" "-DTEST_MODE=missing-present"
+            "-DEXPECTED=no information present on solar cycle"
+            -P "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_sw_guard.cmake" )
     add_test( NAME ecrad_acc_ecckd_optics_controls_${PREC}
         COMMAND ecrad_acc_ecckd_optics_${PREC} controls )
     set_tests_properties( ecrad_acc_ecckd_optics_${PREC} ecrad_acc_ecckd_sw_host_${PREC}
         PROPERTIES WORKING_DIRECTORY "${optics_test_dir}" LABELS "accelerator;experimental" )
+    set_tests_properties( ecrad_acc_ecckd_sw_refresh_${PREC} ecrad_acc_ecckd_sw_refresh_missing_cycle_${PREC}
+        PROPERTIES WORKING_DIRECTORY "${optics_test_dir}" LABELS "accelerator;experimental" )
+    set_tests_properties( ecrad_acc_ecckd_sw_refresh_controls_${PREC}
+        PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host" PASS_REGULAR_EXPRESSION "REFRESH_CPU_CONTROLS_PASSED"
+        LABELS "accelerator;experimental" )
     set_tests_properties( ecrad_acc_ecckd_optics_controls_${PREC}
         PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host" PASS_REGULAR_EXPRESSION "OPTICS_CPU_CONTROLS_PASSED"
         LABELS "accelerator;experimental" )

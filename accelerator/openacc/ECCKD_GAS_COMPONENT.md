@@ -1,11 +1,11 @@
 # Private ecCKD gas-optics experiment
 
-This slice temporarily builds on table commit `c076e86f` and region commit
-`41fc0259`. The later region tip `7742402c` is not its ancestor. Transplant the
-slice onto the final region/table stack after those branches finish; table
-hardening `d6805762` and its later transplanted child are not included here.
-Rerun the combined tests on that final stack. Do not rewrite their published
-history or assume the temporary dependency is final.
+This slice was originally developed and tested on table commit `c076e86f`
+and region commit `41fc0259`. The reviewed table child is now `00af5623`,
+based on region tip `7742402c`. The original results remain evidence for the
+temporary stack only; transplant onto the reviewed child and rerun combined
+region/table/gas tests. Do not rewrite published history or assume the
+original table dependency contained later hardening `d6805762`.
 
 These modules are private component work, with no selector, solver, offline
 driver, coupled API, or native-path dispatch. The ordinary native build does
