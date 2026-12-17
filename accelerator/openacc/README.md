@@ -112,10 +112,24 @@ ctest --test-dir "$build" --output-on-failure -R '^ecrad_acc_ecckd_tables_'
 The device test requires actual device execution and compares finite results
 against host calculations using repository LW/SW coefficient files, including
 non-unit output ranges, interpolation/extrapolation, refresh, and optional
-synthetic solar-cycle amplitudes. Active elements are checked individually
-against `32*epsilon*max(abs(reference),1e-8)` in output units; inactive
-sentinels are checked separately and exactly. The missing-cycle test checks both failure
-status and the expected diagnostic. These tests are component evidence only;
+synthetic solar-cycle amplitudes. An additional A-B-A sequence changes only
+the amplitude in one mapping, checks that B changes the output, verifies
+bit-identical restored A, and requires deliberate stale-B and stale-A
+comparisons to fail. Inactive sentinels are checked exactly in every case.
+Active elements are checked individually against
+`32*epsilon*max(abs(reference),1e-8)` in output units. The test emits
+`TABLE_METRIC` CSV records to stdout: case, precision bits, active element
+count, maximum absolute error, maximum elementwise scaled error, maximum
+absolute reference, maximum absolute device value, tolerance and scale floor.
+Preserve stdout per precision to reconstruct these maxima; validate a log with
+`python3 test/ifs/private_ecckd_tables_metrics.py sp <sp-log>` (or `dp`).
+The `aba_stale_b` and `aba_stale_a` records are expected mismatches and must
+not be included in the positive-case accuracy maxima.
+Successful cases have finite inputs, outputs and metrics. The
+`metrics-self-test` runs comparison, NaN and sentinel controls on the host,
+without relaxing the device requirement for the normal test.
+The missing-cycle test checks both failure status and the expected diagnostic.
+These tests are component evidence only;
 they do not establish end-to-end ecCKD, production mapping ownership, or
 coupled-driver correctness. For qualification also capture launch traces for
 both kernels in each precision; a completed build is not a GPU test.

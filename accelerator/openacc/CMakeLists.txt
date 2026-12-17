@@ -167,6 +167,13 @@ if( ECRAD_PRIVATE_OPENACC_TABLES_TEST )
         -P "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables_missing_cycle.cmake" )
     set_tests_properties( ecrad_acc_ecckd_tables_missing_cycle_${PREC} PROPERTIES
         ENVIRONMENT "ACC_DEVICE_TYPE=host" LABELS "accelerator;experimental" )
+    add_test( NAME ecrad_acc_ecckd_tables_metrics_self_test_${PREC}
+        COMMAND ecrad_acc_ecckd_tables_${PREC}
+        "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_lw_climate_fsck-32b_ckd-definition.nc"
+        "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_sw_climate_rgb-32b_ckd-definition.nc" metrics-self-test )
+    set_tests_properties( ecrad_acc_ecckd_tables_metrics_self_test_${PREC} PROPERTIES
+        ENVIRONMENT "ACC_DEVICE_TYPE=host" PASS_REGULAR_EXPRESSION "TABLE_CPU_CONTROLS_PASSED"
+        LABELS "accelerator;experimental" )
 endif()
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )

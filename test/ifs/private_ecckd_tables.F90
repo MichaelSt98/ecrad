@@ -1,6 +1,7 @@
 ! (C) Copyright 2026- ECMWF. Licensed under Apache-2.0; see COPYING.
 program private_ecckd_tables
-  use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+  use, intrinsic :: ieee_arithmetic, only : ieee_is_finite, ieee_value, ieee_quiet_nan
+  use, intrinsic :: iso_fortran_env, only : int8
   use openacc, only : acc_on_device, acc_device_host
   use parkind1, only : jprb
   use radiation_ecckd, only : ckd_model_type
@@ -8,11 +9,14 @@ program private_ecckd_tables
   implicit none
   integer, parameter :: nt=9, first=2, last=8, ns=6, first_sw=2, last_sw=5
   real(jprb), parameter :: sentinel=-9876.0_jprb
+  real(jprb), parameter :: scale_floor=1.0e-8_jprb
   type(ckd_model_type) :: lw, sw
   character(len=1024) :: lw_file, sw_file, mode
+  character(len=64) :: label
   real(jprb) :: temperature(nt), multiplier, tolerance
   real(jprb), allocatable :: host_planck(:,:), device_planck(:,:), previous_planck(:,:)
   real(jprb), allocatable :: host_solar(:,:), device_solar(:,:), previous_solar(:,:)
+  real(jprb), allocatable :: solar_from_file(:)
   integer :: ipass, irefresh, imult, on_host
 
   if (command_argument_count() < 2 .or. command_argument_count() > 3) &
@@ -25,16 +29,24 @@ program private_ecckd_tables
        & error stop 'unexpected coefficient files'
   if (.not. all(ieee_is_finite(lw%planck_function)) .or. &
        & .not. all(ieee_is_finite(sw%norm_solar_irradiance))) error stop 'nonfinite coefficients'
+  solar_from_file=sw%norm_solar_irradiance
   allocate(host_planck(lw%ng,nt),device_planck(lw%ng,nt),previous_planck(lw%ng,nt))
   allocate(host_solar(sw%ng,ns),device_solar(sw%ng,ns),previous_solar(sw%ng,ns))
+  tolerance=32.0_jprb*epsilon(1.0_jprb)
   if (command_argument_count() == 3) then
     call get_command_argument(3,mode)
-    if (trim(mode) /= 'missing-cycle') error stop 'unknown test mode'
-    if (allocated(sw%norm_amplitude_solar_irradiance)) error stop 'unexpected solar-cycle data'
-    call calc_incoming_sw_acc(sw,1361.0_jprb,device_solar,0.5_jprb)
-    stop 0 ! The guard test must reject a return without aborting.
+    select case (trim(mode))
+    case ('missing-cycle')
+      if (allocated(sw%norm_amplitude_solar_irradiance)) error stop 'unexpected solar-cycle data'
+      call calc_incoming_sw_acc(sw,1361.0_jprb,device_solar,0.5_jprb)
+      stop 0 ! The guard test must reject a return without aborting.
+    case ('metrics-self-test')
+      call metrics_self_test()
+      stop 0
+    case default
+      error stop 'unknown test mode'
+    end select
   end if
-  tolerance=32.0_jprb*epsilon(1.0_jprb)
   !$acc serial copyout(on_host)
   on_host=0
   if (acc_on_device(acc_device_host)) on_host=1
@@ -81,7 +93,8 @@ program private_ecckd_tables
       !$acc wait(1)
       if (any(device_planck(:,1:first-1) /= sentinel) .or. &
            & any(device_planck(:,last+1:nt) /= sentinel)) error stop 'Planck range overwritten'
-      call check_values(host_planck(:,first:last),device_planck(:,first:last),'Planck')
+      write(label,'(a,i0,a,i0)') 'planck_p',ipass,'_r',irefresh
+      call check_values(host_planck(:,first:last),device_planck(:,first:last),label,.true.)
       if (irefresh == 1) then
         previous_planck=device_planck
       else if (.not. any(device_planck(:,first:last) /= previous_planck(:,first:last))) then
@@ -96,9 +109,9 @@ program private_ecckd_tables
         call calc_incoming_sw_acc(sw,1361.0_jprb,device_solar(:,first_sw:last_sw),multiplier)
         !$acc update host(device_solar) async(1)
         !$acc wait(1)
-        if (any(device_solar(:,1:first_sw-1) /= sentinel) .or. &
-             & any(device_solar(:,last_sw+1:ns) /= sentinel)) error stop 'solar range overwritten'
-        call check_values(host_solar(:,first_sw:last_sw),device_solar(:,first_sw:last_sw),'solar')
+        if (.not. solar_sentinels_ok(device_solar)) error stop 'solar range overwritten'
+        write(label,'(a,i0,a,i0,a,i0)') 'solar_p',ipass,'_r',irefresh,'_m',imult
+        call check_values(host_solar(:,first_sw:last_sw),device_solar(:,first_sw:last_sw),label,.true.)
         if (imult == 1) then
           if (irefresh == 1) then
             previous_solar=device_solar
@@ -115,19 +128,132 @@ program private_ecckd_tables
     !$acc wait(1)
     !$acc exit data delete(lw,sw,temperature,device_planck,device_solar)
   end do
+  ! Use the original file-derived mean for ABA, rather than the deliberately
+  ! rescaled mean used by the earlier refresh checks.
+  sw%norm_solar_irradiance=solar_from_file
+  sw%norm_amplitude_solar_irradiance=0.1_jprb*(solar_from_file-1.0_jprb/real(sw%ng,jprb))
+  call check_amplitude_aba()
 contains
-  subroutine check_values(expected,actual,name)
+  subroutine check_values(expected,actual,name,expect_match)
     real(jprb), intent(in) :: expected(:,:),actual(:,:)
     character(len=*), intent(in) :: name
-    if (.not. all(ieee_is_finite(expected)) .or. .not. all(ieee_is_finite(actual))) then
+    logical, intent(in) :: expect_match
+    real(jprb) :: max_abs, max_scaled, max_reference, max_actual
+    logical :: matches
+    if (.not. arrays_finite(expected,actual)) then
       print *, trim(name), ' nonfinite'
       error stop 1
     end if
     ! Elementwise scaling: no inactive sentinel or other g-point can mask an
     ! error. The small absolute floor is 32*epsilon*1e-8 in the output units.
-    if (any(abs(actual-expected) > tolerance*max(abs(expected),1.0e-8_jprb))) then
-      print *, trim(name), ' mismatch, max abs error:', maxval(abs(actual-expected))
+    max_abs=maxval(abs(actual-expected))
+    max_scaled=maxval(abs(actual-expected)/max(abs(expected),scale_floor))
+    max_reference=maxval(abs(expected))
+    max_actual=maxval(abs(actual))
+    if (.not. ieee_is_finite(max_abs) .or. .not. ieee_is_finite(max_scaled) .or. &
+         & .not. ieee_is_finite(max_reference) .or. .not. ieee_is_finite(max_actual)) &
+         & error stop 'nonfinite comparison metrics'
+    matches=.not. any(abs(actual-expected) > tolerance*max(abs(expected),scale_floor))
+    ! CSV fields: case, precision bits, active count, max absolute error,
+    ! max elementwise scaled error, max abs reference, max abs device,
+    ! tolerance, scale floor.
+    write(*,'(a,",",a,",",i0,",",i0,6(",",es25.16e3))') 'TABLE_METRIC',trim(name), &
+         & storage_size(1.0_jprb),size(expected),max_abs,max_scaled,max_reference,max_actual,tolerance,scale_floor
+    if (matches .neqv. expect_match) then
+      print *, trim(name), ' unexpected comparison result'
       error stop 1
     end if
   end subroutine check_values
+
+  logical function arrays_finite(expected,actual)
+    real(jprb), intent(in) :: expected(:,:),actual(:,:)
+    arrays_finite=all(ieee_is_finite(expected)) .and. all(ieee_is_finite(actual))
+  end function arrays_finite
+
+  logical function solar_sentinels_ok(values)
+    real(jprb), intent(in) :: values(:,:)
+    solar_sentinels_ok=all(values(:,1:first_sw-1) == sentinel) .and. &
+         & all(values(:,last_sw+1:ns) == sentinel)
+  end function solar_sentinels_ok
+
+  logical function identical_bits(left,right)
+    real(jprb), intent(in) :: left(:,:),right(:,:)
+    integer :: nbytes
+    if (any(shape(left) /= shape(right))) then
+      identical_bits=.false.
+      return
+    end if
+    nbytes=size(left)*storage_size(left(1,1))/8
+    identical_bits=all(transfer(left,[0_int8],nbytes) == transfer(right,[0_int8],nbytes))
+  end function identical_bits
+
+  subroutine metrics_self_test()
+    real(jprb) :: expected(2,2),actual(2,2),ranges(2,ns)
+    expected=1.0_jprb
+    actual=expected
+    call check_values(expected,actual,'cpu_match',.true.)
+    actual(1,1)=2.0_jprb
+    call check_values(expected,actual,'cpu_expected_mismatch',.false.)
+    actual(1,1)=ieee_value(0.0_jprb,ieee_quiet_nan)
+    if (arrays_finite(expected,actual)) error stop 'NaN control not rejected'
+    ranges=sentinel
+    if (.not. solar_sentinels_ok(ranges)) error stop 'valid sentinels rejected'
+    ranges(1,1)=0.0_jprb
+    if (solar_sentinels_ok(ranges)) error stop 'bad sentinel accepted'
+    actual=expected
+    if (.not. identical_bits(expected,actual)) error stop 'identical-bit control failed'
+    actual(2,2)=2.0_jprb
+    if (identical_bits(expected,actual)) error stop 'different-bit control failed'
+    print '(a)', 'TABLE_CPU_CONTROLS_PASSED'
+  end subroutine metrics_self_test
+
+  subroutine check_amplitude_aba()
+    real(jprb) :: amplitude_a(sw%ng),solar_a(sw%ng,ns),solar_b(sw%ng,ns)
+    if (.not. allocated(sw%norm_amplitude_solar_irradiance)) error stop 'missing ABA amplitude'
+    amplitude_a=sw%norm_amplitude_solar_irradiance
+    device_solar=sentinel
+    ! One mapping for the complete sequence. Mean irradiance and all other
+    ! inputs stay fixed; only the amplitude changes on the host/device.
+    !$acc enter data copyin(sw,device_solar)
+    !$acc enter data copyin(sw%norm_solar_irradiance,sw%norm_amplitude_solar_irradiance) async(1)
+    call sw%calc_incoming_sw(1361.0_jprb,host_solar(:,first_sw:last_sw),0.5_jprb)
+    call run_aba_device()
+    call check_values(host_solar(:,first_sw:last_sw),device_solar(:,first_sw:last_sw),'aba_a1',.true.)
+    solar_a=device_solar
+
+    sw%norm_amplitude_solar_irradiance=2.0_jprb*amplitude_a
+    call sw%calc_incoming_sw(1361.0_jprb,host_solar(:,first_sw:last_sw),0.5_jprb)
+    ! Deliberately omit the update: the stale device must still produce A,
+    ! and comparison with the host's B must fail the original tolerance.
+    call run_aba_device()
+    if (.not. identical_bits(device_solar,solar_a)) error stop 'stale B did not retain A'
+    call check_values(host_solar(:,first_sw:last_sw),device_solar(:,first_sw:last_sw),'aba_stale_b',.false.)
+    !$acc update device(sw%norm_amplitude_solar_irradiance) async(1)
+    call run_aba_device()
+    call check_values(host_solar(:,first_sw:last_sw),device_solar(:,first_sw:last_sw),'aba_b',.true.)
+    if (identical_bits(device_solar,solar_a)) error stop 'amplitude B did not change output'
+    solar_b=device_solar
+
+    sw%norm_amplitude_solar_irradiance=amplitude_a
+    call sw%calc_incoming_sw(1361.0_jprb,host_solar(:,first_sw:last_sw),0.5_jprb)
+    ! Omitting restoration must retain B and fail the comparison to A.
+    call run_aba_device()
+    if (.not. identical_bits(device_solar,solar_b)) error stop 'stale A did not retain B'
+    call check_values(host_solar(:,first_sw:last_sw),device_solar(:,first_sw:last_sw),'aba_stale_a',.false.)
+    !$acc update device(sw%norm_amplitude_solar_irradiance) async(1)
+    call run_aba_device()
+    call check_values(host_solar(:,first_sw:last_sw),device_solar(:,first_sw:last_sw),'aba_a2',.true.)
+    if (.not. identical_bits(device_solar,solar_a)) error stop 'restored A is not bit-identical'
+    print '(a)', 'TABLE_ABA_EXACT_CONTROLS_PASSED'
+    !$acc exit data delete(sw%norm_amplitude_solar_irradiance,sw%norm_solar_irradiance) async(1)
+    !$acc wait(1)
+    !$acc exit data delete(sw,device_solar)
+  end subroutine check_amplitude_aba
+
+  subroutine run_aba_device()
+    call calc_incoming_sw_acc(sw,1361.0_jprb,device_solar(:,first_sw:last_sw),0.5_jprb)
+    !$acc update host(device_solar) async(1)
+    !$acc wait(1)
+    if (.not. solar_sentinels_ok(device_solar)) error stop 'ABA solar range overwritten'
+  end subroutine run_aba_device
 end program private_ecckd_tables
