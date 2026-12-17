@@ -41,20 +41,17 @@ launches and metrics. The A100 script additionally compares complete SP/DP
 snapshots to SHA-256-pinned donor snapshots from
 `results/tc-lw-refresh-30265571/`.
 
-For the A100 audit, finish all builds and host controls first. From a clean
-committed source and an isolated, initially empty results directory, create a
-manifest outside both source and build and run the synthetic manifest tests:
+For the A100 audit, finish all builds and host controls first. Run the synthetic
+tests, then pass clean committed source, the completed build, frozen donor
+results, an **existing empty** isolated results directory, and the baseline
+commit to the submission helper. It calculates and verifies both digests and
+submits one job from that results directory; do not copy hashes manually:
 
 ```sh
 python3 "$src/test/ifs/test_private_tc_lw_manifest.py"
-rev=$(git -C "$src" rev-parse HEAD)
-python3 "$src/test/ifs/private_tc_lw_manifest.py" create --source "$src" --build "$build" \
-  --revision "$rev" --manifest "$results/manifest.json"
-digest=$(sha256sum "$results/manifest.json" | cut -d' ' -f1)
-helper=$(sha256sum "$src/test/ifs/private_tc_lw_manifest.py" | cut -d' ' -f1)
-cd "$results"
-sbatch -p gpu_debug --output="$results/slurm-%j.log" "$src/test/ifs/private_tripleclouds_lw_gpu.sbatch" \
-  "$src" "$build" "$reference" "$results" "$results/manifest.json" "$digest" "$helper" "$rev"
+python3 "$src/test/ifs/test_private_tc_lw_runner.py"
+python3 "$src/test/ifs/test_private_tc_lw_submit.py"
+bash "$src/test/ifs/private_tc_lw_submit.sh" "$src" "$build" "$reference" "$results" cc156905
 ```
 
 The manifest checks every tracked file against its commit, rejects *all*
@@ -96,7 +93,7 @@ failed because the generated namelists were not built; after building those
 targets both passed. The NVHPC configure first failed because Ninja was not
 loaded; the corrected configure used Ninja 1.11.1.
 
-The one new A100 attempt, job 30329845, failed before launching any kernel:
+The A100 attempt, job 30329845, failed before launching any kernel:
 the site wrapper for an earlier rejected submission left an untracked
 `ecsbatch.log.None` and the clean-worktree preflight rejected it. The rejected
 submission requested QoS `dg` on the incompatible `gpu` partition; no job
@@ -104,6 +101,17 @@ was created for that attempt. Its wrapper log is preserved with job 30329845's
 results. The component has **not** passed a fresh device test; rerun the
 documented A100 gate after authorization, with a clean worktree and
 `gpu_debug` for that QoS. The preflight now prints a diagnostic on rejection.
+Job 30333411 also stopped before device identification or either precision's
+test: the manually supplied helper SHA-256 had `...b4c536...` rather than the
+manifest and file's `...b4a536...`. Its exit-trap check then continued to the
+manifest verification despite that failed helper hash because Bash suppresses
+`errexit` in a function called by `if !`. The test still failed overall; no
+source/build discrepancy or physics failure was observed. The runner now
+returns explicitly on hash failure, including in the exit trap; synthetic
+tests ensure the helper is not executed on a bad hash and that helper failure
+also propagates. The submission helper computes its hashes directly and checks
+them against the manifest; its fake-sbatch tests validate the exact arguments
+and reject modified and untracked source.
 
 The temporary parent is gas commit `cec6650d`, whose table and region parents
 precede their reviewed tips. Replay this slice onto the final reviewed

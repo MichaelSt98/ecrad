@@ -28,7 +28,9 @@ mkdir "$out"
 module load prgenv/nvidia nvidia/24.5 netcdf4 cmake/3.28.3 python3
 helper="$src/test/ifs/private_tc_lw_manifest.py"
 check_integrity() {
-  printf '%s  %s\n' "$helper_sha" "$helper" | sha256sum -c -
+  # Bash suppresses errexit inside a function used by `if !` in finish().
+  # Return explicitly so a failed helper hash can never reach the helper.
+  printf '%s  %s\n' "$helper_sha" "$helper" | sha256sum -c - || return 1
   python3 "$helper" verify --source "$src" --build "$build" --revision "$revision" \
     --manifest "$manifest" --digest "$manifest_sha"
 }
@@ -54,6 +56,8 @@ sha256sum "$src/accelerator/openacc/radiation/radiation_tripleclouds_lw_acc.F90"
   "$build/openacc.sp/ecrad_acc_tripleclouds_lw_sp" \
   "$build/openacc.dp/ecrad_acc_tripleclouds_lw_dp" > "$out/inputs.sha256"
 PYTHONDONTWRITEBYTECODE=1 python3 "$src/test/ifs/test_private_tc_lw_manifest.py" > "$out/manifest-controls.log" 2>&1
+PYTHONDONTWRITEBYTECODE=1 python3 "$src/test/ifs/test_private_tc_lw_runner.py" > "$out/runner-controls.log" 2>&1
+PYTHONDONTWRITEBYTECODE=1 python3 "$src/test/ifs/test_private_tc_lw_submit.py" > "$out/submit-controls.log" 2>&1
 export OMP_NUM_THREADS=1 NVCOMPILER_ACC_NOTIFY=1 ACC_DEVICE_TYPE=nvidia
 for p in sp dp; do
   mkdir "$out/$p"
