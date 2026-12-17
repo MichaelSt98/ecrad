@@ -617,6 +617,13 @@ contains
     if (lhook) call dr_hook('radiation_two_stream:calc_ref_trans_sw',0,hook_handle)
 #endif
 
+    ! Near k_exponent*mu0 = 1, cancellation in the direct-to-diffuse
+    ! expression below can cause substantial single-precision error. In
+    ! one captured case (k_exponent*mu0 = 1.00002193), it returned 4.85e-4,
+    ! compared with 1.04e-4 from a 70-digit evaluation of the same inputs.
+    ! The denominator epsilon guard does not ensure accuracy near this
+    ! limit. Both implementations below use the same expression; any
+    ! replacement needs independent SP/DP scientific validation.
 #ifndef DWD_TWO_STREAM_OPTIMIZATIONS
     ! GCC 9.3 strange error: intermediate values of ~ -8000 cause a
     ! FPE when vectorizing exp(), but not in non-vectorized loop, nor
