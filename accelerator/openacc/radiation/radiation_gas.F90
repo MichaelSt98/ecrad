@@ -796,7 +796,9 @@ contains
           else
             write(nulerr,'(a,a,a)') '*** Error: ', trim(GasName(igas)), &
                  &  ' is not in the required units'
-            call radiation_abort()
+            ! In the private NVHPC image the message-bearing path returns a
+            ! failure status; the no-message STOP previously returned zero.
+            call radiation_abort('Error in radiation scheme')
           end if
         else if (sf /= this%scale_factor(igas)) then
           if (present(istatus)) then
@@ -805,7 +807,7 @@ contains
             write(nulerr,'(a,a,a,e12.4,a,e12.4)') '*** Error: ', GasName(igas), &
                  &  ' scaling of ', this%scale_factor(igas), &
                  &  ' does not match required ', sf
-            call radiation_abort()
+            call radiation_abort('Error in radiation scheme')
           end if
         end if
       end if

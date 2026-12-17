@@ -34,7 +34,8 @@ targets=()
 for p in sp dp; do
   targets+=("ecrad_acc_tripleclouds_regions_$p" "ecrad_acc_tripleclouds_regions_aba_$p"
     "ecrad_acc_ecckd_tables_$p" "ecrad_acc_ecckd_optics_$p"
-    "ecrad_acc_ecckd_sw_host_$p" "ecrad_acc_ecckd_sw_refresh_$p")
+    "ecrad_acc_ecckd_sw_host_$p" "ecrad_acc_ecckd_sw_refresh_$p"
+    "ecrad_acc_ecckd_sw_units_$p" "ecrad_acc_gas_assert_units_$p")
 done
 cmake --build "$build" --parallel 8 --target "${targets[@]}" > "$build/provenance/build.log" 2>&1
 ninja -C "$build" -t commands "${targets[@]}" > "$build/provenance/commands.txt"
@@ -48,7 +49,7 @@ fi
 find "$build/openacc.sp" "$build/openacc.dp" -type f \( -name '*.o' -o -name '*.a' -o -name '*.mod' \) \
   -print0 | sort -z | xargs -0 sha256sum > "$build/provenance/objects.sha256"
 for p in sp dp; do
-  for name in tripleclouds_regions tripleclouds_regions_aba ecckd_tables ecckd_optics ecckd_sw_host ecckd_sw_refresh; do
+  for name in tripleclouds_regions tripleclouds_regions_aba ecckd_tables ecckd_optics ecckd_sw_host ecckd_sw_refresh ecckd_sw_units gas_assert_units; do
     exe="$build/openacc.$p/ecrad_acc_${name}_$p"
     sha256sum "$exe" >> "$build/provenance/executables.sha256"
     ldd "$exe" > "$build/provenance/ldd-${name}-${p}.txt"

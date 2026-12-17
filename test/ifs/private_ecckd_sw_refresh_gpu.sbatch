@@ -37,7 +37,8 @@ ctest --test-dir "$build" --output-on-failure -V -R '^ecrad_acc_tripleclouds_reg
 ctest --test-dir "$build" --output-on-failure -V -R '^ecrad_acc_ecckd_tables_' \
   > "$out/tables-ctest.log" 2>&1
 ctest --test-dir "$build" --output-on-failure -V \
-  -R '^ecrad_acc_ecckd_(optics_controls|sw_reject-|sw_refresh_controls)' > "$out/guards-ctest.log" 2>&1
+  -R '^ecrad_acc_(ecckd_(optics_controls|sw_reject-|sw_refresh_controls|sw_units_controls|sw_units_no_gpu)|gas_(assert_units|abort_))' \
+  > "$out/guards-ctest.log" 2>&1
 for p in sp dp; do
   ( cd "$reference" && sha256sum -c "$p/candidate/present/capture-hashes.txt" ) > "$out/$p-reference-hashes.txt"
   mkdir "$out/$p"
@@ -50,9 +51,12 @@ for p in sp dp; do
       "$src/data/ecckd-1.4_sw_climate_rgb-32b_ckd-definition.nc" > sw-host.log 2>&1
     "$build/openacc.$p/ecrad_acc_ecckd_sw_refresh_$p" \
       "$src/data/ecckd-1.4_sw_climate_rgb-32b_ckd-definition.nc" > refresh.log 2>&1
+    "$build/openacc.$p/ecrad_acc_ecckd_sw_units_$p" \
+      "$src/data/ecckd-1.4_sw_climate_rgb-32b_ckd-definition.nc" > units.log 2>&1
     grep -q 'PASS active-only comparison and corrupt controls' optics.log
     grep -q 'PASS private ecCKD SW host interface' sw-host.log
     grep -q 'PASS independent ecCKD SW input refresh' refresh.log
+    grep -q 'PASS private ecCKD mixed gas units and orderings' units.log
     test "$(grep -c 'launch CUDA kernel.*calc_optical_depth_acc' optics.log)" -eq 4
     test "$(grep -c 'launch CUDA kernel.*calc_optical_depth_acc' sw-host.log)" -eq 12
     test "$(grep -c 'launch CUDA kernel.*gas_optics_sw_acc' sw-host.log)" -eq 12
@@ -60,6 +64,13 @@ for p in sp dp; do
     test "$(grep -c 'launch CUDA kernel.*calc_optical_depth_acc' refresh.log)" -eq 20
     test "$(grep -c 'launch CUDA kernel.*gas_optics_sw_acc' refresh.log)" -eq 20
     test "$(grep -c 'launch CUDA kernel.*calc_incoming_sw_acc' refresh.log)" -eq 18
+    test "$(grep -c 'launch CUDA kernel.*calc_optical_depth_acc' units.log)" -eq 24
+    test "$(grep -c 'launch CUDA kernel.*gas_optics_sw_acc' units.log)" -eq 24
+    test "$(grep -c 'launch CUDA kernel.*calc_incoming_sw_acc' units.log)" -eq 12
+    test "$(grep -c 'PASS equivalent representation/order' units.log)" -eq 9
+    test "$(grep -c 'PASS exact first/last/first order' units.log)" -eq 6
+    grep -q 'PASS normalized/mixed/normalized A-B-A' units.log
+    grep -q 'PASS physically different water negative' units.log
     for kind in temperature water pressure scaling solar; do
       test "$(grep -c "REFRESH_PASS $kind " refresh.log)" -eq 3
       grep -q "STALE_REJECTED $kind " refresh.log

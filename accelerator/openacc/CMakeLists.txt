@@ -210,7 +210,7 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
     set( sw_coeff "${PROJECT_SOURCE_DIR}/data/ecckd-1.4_sw_climate_rgb-32b_ckd-definition.nc" )
     set( lw_coeff "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_lw_climate_fsck-32b_ckd-definition.nc" )
     file( MAKE_DIRECTORY "${optics_test_dir}" )
-    foreach( component optics sw_host sw_refresh )
+    foreach( component optics sw_host sw_refresh sw_units )
         add_executable( ecrad_acc_ecckd_${component}_${PREC}
             "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_${component}.F90" )
         target_link_libraries( ecrad_acc_ecckd_${component}_${PREC} PRIVATE
@@ -222,6 +222,13 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
         COMMAND ecrad_acc_ecckd_sw_host_${PREC} "${sw_coeff}" )
     add_test( NAME ecrad_acc_ecckd_sw_refresh_${PREC}
         COMMAND ecrad_acc_ecckd_sw_refresh_${PREC} "${sw_coeff}" )
+    add_test( NAME ecrad_acc_ecckd_sw_units_${PREC}
+        COMMAND ecrad_acc_ecckd_sw_units_${PREC} "${sw_coeff}" )
+    add_test( NAME ecrad_acc_ecckd_sw_units_controls_${PREC}
+        COMMAND ecrad_acc_ecckd_sw_units_${PREC} controls )
+    add_test( NAME ecrad_acc_ecckd_sw_units_no_gpu_${PREC}
+        COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_ecckd_sw_units_${PREC}>"
+            "-DSW_FILE=${sw_coeff}" -P "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_sw_units_no_gpu.cmake" )
     add_test( NAME ecrad_acc_ecckd_sw_refresh_controls_${PREC}
         COMMAND ecrad_acc_ecckd_sw_refresh_${PREC} controls )
     add_test( NAME ecrad_acc_ecckd_sw_refresh_missing_cycle_${PREC}
@@ -235,6 +242,14 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
         PROPERTIES WORKING_DIRECTORY "${optics_test_dir}" LABELS "accelerator;experimental" )
     set_tests_properties( ecrad_acc_ecckd_sw_refresh_${PREC} ecrad_acc_ecckd_sw_refresh_missing_cycle_${PREC}
         PROPERTIES WORKING_DIRECTORY "${optics_test_dir}" LABELS "accelerator;experimental" )
+    set_tests_properties( ecrad_acc_ecckd_sw_units_${PREC}
+        PROPERTIES WORKING_DIRECTORY "${optics_test_dir}" LABELS "accelerator;experimental" )
+    set_tests_properties( ecrad_acc_ecckd_sw_units_controls_${PREC}
+        PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host" PASS_REGULAR_EXPRESSION "UNITS_CPU_CONTROLS_PASSED"
+        LABELS "accelerator;experimental" )
+    set_tests_properties( ecrad_acc_ecckd_sw_units_no_gpu_${PREC}
+        PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=;NVCOMPILER_ACC_NOTIFY=1"
+        LABELS "accelerator;experimental" )
     set_tests_properties( ecrad_acc_ecckd_sw_refresh_controls_${PREC}
         PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host" PASS_REGULAR_EXPRESSION "REFRESH_CPU_CONTROLS_PASSED"
         LABELS "accelerator;experimental" )
@@ -260,6 +275,21 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
             -P "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_sw_guard.cmake" )
     set_tests_properties( ecrad_acc_ecckd_sw_reject-no-visible-nvidia_${PREC} PROPERTIES
         ENVIRONMENT "ACC_DEVICE_TYPE=nvidia;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
+    # Compile the published gas contract test against the private modules as
+    # well as against native modules; each precision has its own image.
+    add_executable( ecrad_acc_gas_assert_units_${PREC} "${PROJECT_SOURCE_DIR}/test/gas/gas_assert_units.F90" )
+    target_link_libraries( ecrad_acc_gas_assert_units_${PREC} PRIVATE
+        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    add_test( NAME ecrad_acc_gas_assert_units_${PREC} COMMAND ecrad_acc_gas_assert_units_${PREC} )
+    set_tests_properties( ecrad_acc_gas_assert_units_${PREC}
+        PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
+    foreach( mode all_units all_scale single_units single_scale )
+        add_test( NAME ecrad_acc_gas_abort_${mode}_${PREC}
+            COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:ecrad_acc_gas_assert_units_${PREC}>"
+                "-DMODE=${mode}" -P "${PROJECT_SOURCE_DIR}/test/gas/check_abort.cmake" )
+        set_tests_properties( ecrad_acc_gas_abort_${mode}_${PREC}
+            PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
+    endforeach()
 endif()
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )

@@ -18,6 +18,7 @@ for path in re.findall(pattern, commands):
 required = [
     'radiation/radiation_ecckd.F90',
     'radiation/radiation_ecckd_gas.F90',
+    'accelerator/openacc/radiation/radiation_gas.F90',
     'accelerator/openacc/radiation/radiation_ecckd_mapping_acc.F90',
     'accelerator/openacc/radiation/radiation_ecckd_optics_acc.F90',
     'accelerator/openacc/radiation/radiation_ecckd_tables_acc.F90',
@@ -26,6 +27,8 @@ required = [
     'test/ifs/private_ecckd_optics.F90',
     'test/ifs/private_ecckd_sw_host.F90',
     'test/ifs/private_ecckd_sw_refresh.F90',
+    'test/ifs/private_ecckd_sw_units.F90',
+    'test/gas/gas_assert_units.F90',
     'test/ifs/private_ecckd_tables.F90',
     'test/ifs/private_tripleclouds_regions.F90',
     'test/ifs/private_tripleclouds_regions_aba.F90',

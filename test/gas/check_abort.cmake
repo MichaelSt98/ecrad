@@ -2,8 +2,8 @@
 # or a different earlier abort must not count as a successful contract test.
 execute_process( COMMAND "${PROGRAM}" "${MODE}"
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err )
-if( "${result}" STREQUAL "0" )
-    message( FATAL_ERROR "${MODE}: expected a nonzero exit" )
+if( NOT "${result}" MATCHES "^[0-9]+$" OR "${result}" STREQUAL "0" )
+    message( FATAL_ERROR "${MODE}: expected a normal nonzero exit, got ${result}" )
 endif()
 if( MODE MATCHES "units$" )
     set( expected "H2O is not in the required units" )

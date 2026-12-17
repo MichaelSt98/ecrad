@@ -64,6 +64,9 @@ program gas_assert_units_test
         order = [gases(ja), gases(jb), gases(jc)]
         do itype = 1,2
           do jp = 1,3
+            ! The private image requires explicit deallocation before reuse;
+            ! this is also harmless for the native allocate binding.
+            call gas%deallocate()
             call gas%allocate(1, 1)
             do jk = 1,3
               igas = order(jk)
@@ -97,6 +100,7 @@ program gas_assert_units_test
             call check(status, 'missing gas among present gases')
           end do
         end do
+        call gas%deallocate()
         call gas%allocate(1, 1)
         do jk = 1,3
           call gas%put_well_mixed(order(jk), IVolumeMixingRatio, 0.1_jprb, scale_factor=0.5_jprb)
