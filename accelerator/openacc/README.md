@@ -49,6 +49,31 @@ Run `bash accelerator/openacc/test-config.sh "$build/bin" "$out"`
 for the hidden-GPU guard test. Pass `device` as the third argument
 on an allocated GPU to check the same rejection path on the device run.
 
+## Private Tripleclouds region component
+
+The private radiation archive also builds cloud-mask and three-region routines
+derived from donor `1bd375f989d292ad35f36ef691281a63e2b605af`. No current
+shared-image entry references them, so the linker may omit them from that
+image. They are not wired into either selector mode and do not enable
+ecCKD/Tripleclouds execution.
+Their arrays must already be mapped, and callers must wait for queue 1
+before using the results on the host or on another queue.
+
+To build the opt-in device comparison against the native region calculation,
+add `-DENABLE_TESTS=ON -DECRAD_PRIVATE_OPENACC_REGIONS_TEST=ON` to the
+configuration above, then build `ecrad_acc_tripleclouds_regions_sp` and
+`ecrad_acc_tripleclouds_regions_dp`. On an allocated NVIDIA device run:
+
+```sh
+ctest --test-dir "$build" --output-on-failure -R '^ecrad_acc_tripleclouds_regions_(sp|dp)$'
+```
+
+The test requires actual device execution. It covers lognormal and gamma
+regions, non-one-based active bounds, cloud masks and optional cloud tops,
+and device-side input changes. It writes `device-snapshot.bin` in a separate
+per-precision build directory. This is component evidence, not a full
+solver, offline-driver, lifecycle or scientific qualification.
+
 Initial correctness gates: compare native to upstream native and each
 accelerator mode to its same-mode manual reference; require actual LW
 and SW gas-optics and McICA GPU launches in `device` mode, no kernel

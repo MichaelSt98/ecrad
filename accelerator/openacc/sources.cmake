@@ -239,6 +239,7 @@ set( acc_radiation_sources
     "radiation/radiation_pdf_sampler.F90"
     "radiation/radiation_random_numbers.F90"
     "${PROJECT_SOURCE_DIR}/radiation/radiation_regions.F90"
+    "radiation/radiation_tripleclouds_regions_acc.F90"
     "${PROJECT_SOURCE_DIR}/radiation/radiation_save.F90"
     "radiation/radiation_single_level.F90"
     "${PROJECT_SOURCE_DIR}/radiation/radiation_spartacus_lw.F90"

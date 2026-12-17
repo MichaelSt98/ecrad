@@ -7,6 +7,7 @@ set( ECRAD_PRIVATE_OPENACC_ARCH "" CACHE STRING "NVHPC architecture for the priv
 option( ECRAD_PRIVATE_OPENACC_REENTRY_TEST "Enable the private same-context device reentry probe" OFF )
 option( ECRAD_PRIVATE_OPENACC_TILE_TEST "Build the experimental resident blocked-tile device test" OFF )
 option( ECRAD_PRIVATE_OPENACC_BLOCKED_TEST "Enable the private blocked staging driver experiment" OFF )
+option( ECRAD_PRIVATE_OPENACC_REGIONS_TEST "Build the private Tripleclouds region device test" OFF )
 if( ECRAD_PRIVATE_OPENACC_BLOCKED_TEST )
     if( NOT HAVE_BITIDENTITY_TESTING )
         message( FATAL_ERROR "The private blocked driver experiment requires controlled BITIDENTITY_TESTING inputs" )
@@ -112,6 +113,24 @@ list( REMOVE_ITEM inline_consumers ${inline_sources} )
 set_property( SOURCE ${inline_consumers} APPEND PROPERTY COMPILE_OPTIONS
     "-Minline=lib:${inline_library},${inline_functions_csv}" )
 set_property( SOURCE ${inline_consumers} APPEND PROPERTY OBJECT_DEPENDS "${inline_ready}" )
+
+if( ECRAD_PRIVATE_OPENACC_REGIONS_TEST )
+    if( NOT HAVE_TESTS )
+        message( FATAL_ERROR "The private OpenACC regions test requires ENABLE_TESTS" )
+    endif()
+    # Link only the private image's objects and modules, never native Fortran
+    # modules. Separate working directories prevent SP/DP snapshot collisions.
+    set( regions_test_dir "${CMAKE_CURRENT_BINARY_DIR}/regions-test" )
+    file( MAKE_DIRECTORY "${regions_test_dir}" )
+    add_executable( ecrad_acc_tripleclouds_regions_${PREC}
+        "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_regions.F90" )
+    target_link_libraries( ecrad_acc_tripleclouds_regions_${PREC} PRIVATE
+        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    add_test( NAME ecrad_acc_tripleclouds_regions_${PREC}
+        COMMAND ecrad_acc_tripleclouds_regions_${PREC} )
+    set_tests_properties( ecrad_acc_tripleclouds_regions_${PREC} PROPERTIES
+        WORKING_DIRECTORY "${regions_test_dir}" LABELS "accelerator;experimental" )
+endif()
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )
 ecrad_acc_object( ecrad_acc_driver.${PREC} "${driver_module}" ${acc_driver_sources} )
