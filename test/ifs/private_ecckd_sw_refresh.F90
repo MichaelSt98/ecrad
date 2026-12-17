@@ -80,8 +80,8 @@ program private_ecckd_sw_refresh
       gas%mixing_ratio(col,lev,IH2O)=2.0e-4_jprb+1.0e-4_jprb*real(lev,jprb)+1.0e-6_jprb*real(col,jprb)
     end do
   end do
-  ! Put H2O last: the native assert_units routine reports the last checked
-  ! status, so the scaling case must not be masked by a later unscaled gas.
+  ! Keep H2O last for the original pre-fix refresh fixture; the mixed-units
+  ! test separately checks aggregate status with H2O first and last.
   gas%ntype=NMaxGases
   do jgas=1,NMaxGases-1
     gas%icode(jgas)=jgas+1

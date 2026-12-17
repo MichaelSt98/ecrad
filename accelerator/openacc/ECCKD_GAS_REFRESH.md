@@ -20,10 +20,14 @@ change the gas optics must remain bit-identical; for atmospheric changes the
 incoming solar spectrum must remain bit-identical. Input-change assertions
 also ensure no second field was mutated. Pressures remain positive and ordered.
 
-The native `assert_units` implementation reports the status of the last gas
-checked. The test deliberately lists H2O last and explicitly asserts the
-expected unit decision, so the water-scaling path is genuinely exercised.
-This does not fix or qualify `assert_units` for arbitrary gas orderings.
+The original refresh fixture listed H2O last because it predated the fix for
+an aggregate `assert_units` status that could be overwritten by a later gas.
+It retains that ordering and explicitly checks the water-scaling decision.
+The reviewed native fix `367b2021` and its private mirror aggregate mismatches;
+`private_ecckd_sw_units.F90` separately checks mixed representations with H2O
+first and last. The refresh fixture itself does not test arbitrary ordering.
+The separate limitations on other private no-argument abort callers remain;
+see `ECCKD_GAS_UNITS_DEPENDENCY.md`.
 
 With a nonzero cycle multiplier, the test runs the optional-absent path against
 native when no amplitude table exists, then unmaps the model before allocating
