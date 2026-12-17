@@ -1,3 +1,8 @@
+Unreleased
+	- Make the no-FIAT PGI/NVHPC no-argument radiation_abort path report
+	  its generic diagnostic and exit with a nonzero status, rather than
+	  potentially reporting success after an error
+
 version 1.8.0 (4 November 2026)
 	- Array components in single_level_type, thermodynamics_type, gas_type,
 	  cloud_type, aerosol_type and flux_type now use pointers rather than
