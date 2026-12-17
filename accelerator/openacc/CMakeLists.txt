@@ -127,9 +127,23 @@ if( ECRAD_PRIVATE_OPENACC_REGIONS_TEST )
     target_link_libraries( ecrad_acc_tripleclouds_regions_${PREC} PRIVATE
         ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
     add_test( NAME ecrad_acc_tripleclouds_regions_${PREC}
-        COMMAND ecrad_acc_tripleclouds_regions_${PREC} )
+        COMMAND bash "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_regions_check.sh"
+            $<TARGET_FILE:ecrad_acc_tripleclouds_regions_${PREC}> pass )
     set_tests_properties( ecrad_acc_tripleclouds_regions_${PREC} PROPERTIES
         WORKING_DIRECTORY "${regions_test_dir}" LABELS "accelerator;experimental" )
+
+    add_executable( ecrad_acc_tripleclouds_regions_aba_${PREC}
+        "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_regions_aba.F90" )
+    target_link_libraries( ecrad_acc_tripleclouds_regions_aba_${PREC} PRIVATE
+        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    foreach( mode pass stale-region stale-mask region-padding scale-padding mask-padding top-padding nonfinite )
+        set( test_name "ecrad_acc_tripleclouds_regions_aba_${PREC}_${mode}" )
+        add_test( NAME "${test_name}"
+            COMMAND bash "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_regions_check.sh"
+                $<TARGET_FILE:ecrad_acc_tripleclouds_regions_aba_${PREC}> "${mode}" )
+        set_tests_properties( "${test_name}" PROPERTIES
+            WORKING_DIRECTORY "${regions_test_dir}" LABELS "accelerator;experimental" )
+    endforeach()
 endif()
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )

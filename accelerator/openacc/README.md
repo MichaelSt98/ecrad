@@ -61,18 +61,23 @@ before using the results on the host or on another queue.
 
 To build the opt-in device comparison against the native region calculation,
 add `-DENABLE_TESTS=ON -DECRAD_PRIVATE_OPENACC_REGIONS_TEST=ON` to the
-configuration above, then build `ecrad_acc_tripleclouds_regions_sp` and
-`ecrad_acc_tripleclouds_regions_dp`. On an allocated NVIDIA device run:
+configuration above, then build `ecrad_acc_tripleclouds_regions_{sp,dp}`
+and `ecrad_acc_tripleclouds_regions_aba_{sp,dp}`. On an allocated NVIDIA
+device run:
 
 ```sh
-ctest --test-dir "$build" --output-on-failure -R '^ecrad_acc_tripleclouds_regions_(sp|dp)$'
+ctest --test-dir "$build" --output-on-failure -R '^ecrad_acc_tripleclouds_regions_'
 ```
 
 The test requires actual device execution. It covers lognormal and gamma
-regions, non-one-based active bounds, cloud masks and optional cloud tops,
-and device-side input changes. It writes `device-snapshot.bin` in a separate
-per-precision build directory. This is component evidence, not a full
-solver, offline-driver, lifecycle or scientific qualification.
+regions, non-one-based active bounds, cloud masks and optional cloud tops.
+The A–B–A test refreshes mapped fraction and variability inputs, checks
+native references and inactive padding for both routines, and verifies
+stale-input, padding-corruption and nonfinite negative controls. Each test
+requires named launches of both kernels. The original test writes
+`device-snapshot.bin` in a separate per-precision build directory. This is
+component evidence, not a full solver, offline-driver, lifecycle or
+scientific qualification.
 
 Initial correctness gates: compare native to upstream native and each
 accelerator mode to its same-mode manual reference; require actual LW

@@ -1,5 +1,21 @@
-! Private OpenACC Tripleclouds component, based on donor 1bd375f9.
-! (C) Copyright 2026 ECMWF. Licensed under Apache-2.0; see COPYING.
+! Private OpenACC Tripleclouds component, based on donor 1bd375f9 and
+! radiation_regions.F90 -- Properties of horizontal regions in Tripleclouds & SPARTACUS
+!
+! (C) Copyright 2016- ECMWF.
+!
+! This software is licensed under the terms of the Apache Licence Version 2.0
+! which can be obtained at http://www.apache.org/licenses/LICENSE-2.0.
+!
+! In applying this licence, ECMWF does not waive the privileges and immunities
+! granted to it by virtue of its status as an intergovernmental organisation
+! nor does it submit to any jurisdiction.
+!
+! Author:  Robin Hogan
+! Email:   r.j.hogan@ecmwf.int
+!
+! Modifications
+!   2017-07-14  R. Hogan  Incorporate gamma distribution option
+!   2018-10-06  R. Hogan  Merged from radiation_optical_depth_scaling.h and radiation_overlap.F90
 module radiation_tripleclouds_regions_acc
   use parkind1, only : jprb
   implicit none
