@@ -761,8 +761,8 @@ contains
   ! program will exit, except if the optional argument "istatus" is
   ! provided in which case it will return true if the units are
   ! correct and false if they are not. Optional argument scale factor
-  ! specifies any subsequent multiplication to apply; for PPMV one
-  ! would use iunits=IVolumeMixingRatio and scale_factor=1.0e6.
+  ! specifies the stored gas scaling; for PPMV one would use
+  ! iunits=IVolumeMixingRatio and scale_factor=1.0e-6.
   recursive subroutine assert_units_gas(this, iunits, igas, scale_factor, istatus)
 
     use radiation_io,   only : nulerr, radiation_abort
@@ -774,6 +774,7 @@ contains
     logical,    optional, intent(out) :: istatus
 
     integer :: jg
+    logical :: is_gas_matching
 
     real(jprb) :: sf
 
@@ -810,7 +811,15 @@ contains
       end if
     else
       do jg = 1,this%ntype
-        call this%assert_units(iunits, igas=this%icode(jg), scale_factor=sf, istatus=istatus)
+        if (present(istatus)) then
+          call this%assert_units(iunits, igas=this%icode(jg), scale_factor=sf, istatus=is_gas_matching)
+          if (.not. is_gas_matching) then
+            istatus = .false.
+            exit
+          end if
+        else
+          call this%assert_units(iunits, igas=this%icode(jg), scale_factor=sf)
+        end if
       end do
     end if
 
