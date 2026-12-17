@@ -7,7 +7,7 @@ program private_ecckd_tables
   use radiation_ecckd, only : ckd_model_type
   use radiation_ecckd_tables_acc, only : calc_planck_function_acc, calc_incoming_sw_acc
   implicit none
-  integer, parameter :: nt=9, first=2, last=8, ns=6, first_sw=2, last_sw=5
+  integer, parameter :: nt=11, first=2, last=10, ns=6, first_sw=2, last_sw=5
   real(jprb), parameter :: sentinel=-9876.0_jprb
   real(jprb), parameter :: scale_floor=1.0e-8_jprb
   type(ckd_model_type) :: lw, sw
@@ -52,6 +52,7 @@ program private_ecckd_tables
   if (acc_on_device(acc_device_host)) on_host=1
   !$acc end serial
   if (on_host /= 0) error stop 'device execution required'
+  print '(a)', 'TABLE_DEVICE_EXECUTION_CONFIRMED'
 
   do ipass=1,2
     ! The mean spectrum is from NetCDF. No solar-cycle fixture is assumed;
@@ -60,12 +61,12 @@ program private_ecckd_tables
       allocate(sw%norm_amplitude_solar_irradiance(sw%ng))
       sw%norm_amplitude_solar_irradiance=0.1_jprb*(sw%norm_solar_irradiance-1.0_jprb/real(sw%ng,jprb))
     end if
-    temperature=[0.0_jprb,0.5_jprb*lw%temperature1_planck,lw%temperature1_planck, &
+    temperature=[-777.0_jprb,0.0_jprb,0.5_jprb*lw%temperature1_planck,lw%temperature1_planck, &
          & lw%temperature1_planck+0.5_jprb*lw%d_temperature_planck, &
          & lw%temperature1_planck+lw%d_temperature_planck, &
          & lw%temperature1_planck+real(lw%nplanck-2,jprb)*lw%d_temperature_planck, &
          & lw%temperature1_planck+real(lw%nplanck-1,jprb)*lw%d_temperature_planck, &
-         & lw%temperature1_planck+real(lw%nplanck,jprb)*lw%d_temperature_planck,999.0_jprb]
+         & lw%temperature1_planck+real(lw%nplanck,jprb)*lw%d_temperature_planck,999.0_jprb,-777.0_jprb]
     device_planck=sentinel
     device_solar=sentinel
     !$acc enter data copyin(lw,sw,temperature,device_planck,device_solar)
@@ -133,6 +134,8 @@ program private_ecckd_tables
   sw%norm_solar_irradiance=solar_from_file
   sw%norm_amplitude_solar_irradiance=0.1_jprb*(solar_from_file-1.0_jprb/real(sw%ng,jprb))
   call check_amplitude_aba()
+  call check_isolated_aba(.true.)
+  call check_isolated_aba(.false.)
 contains
   subroutine check_values(expected,actual,name,expect_match)
     real(jprb), intent(in) :: expected(:,:),actual(:,:)
@@ -256,4 +259,104 @@ contains
     !$acc wait(1)
     if (.not. solar_sentinels_ok(device_solar)) error stop 'ABA solar range overwritten'
   end subroutine run_aba_device
+
+  subroutine check_isolated_aba(is_planck)
+    logical, intent(in) :: is_planck
+    integer :: npoints,ncolumns,lo,hi
+    character(len=16) :: prefix
+    real(jprb), allocatable :: host(:,:),device(:,:),a(:,:),b(:,:),planck_a(:,:),mean_a(:)
+    if (is_planck) then
+      npoints=lw%ng; ncolumns=nt; lo=first; hi=last; prefix='planck_aba_'
+      planck_a=lw%planck_function
+    else
+      npoints=sw%ng; ncolumns=ns; lo=first_sw; hi=last_sw; prefix='mean_aba_'
+      mean_a=sw%norm_solar_irradiance
+    end if
+    allocate(host(npoints,ncolumns),device(npoints,ncolumns),a(npoints,ncolumns),b(npoints,ncolumns))
+    host=sentinel
+    device=sentinel
+    if (is_planck) then
+      !$acc enter data copyin(lw,temperature,device)
+      !$acc enter data copyin(lw%planck_function) async(1)
+    else
+      !$acc enter data copyin(sw,device)
+      !$acc enter data copyin(sw%norm_solar_irradiance) async(1)
+    end if
+    call isolated_host(is_planck,host,lo,hi)
+    call isolated_device(is_planck,device,lo,hi)
+    call check_values(host(:,lo:hi),device(:,lo:hi),trim(prefix)//'a1',.true.)
+    a=device
+    if (is_planck) then
+      lw%planck_function=2.0_jprb*planck_a
+    else
+      sw%norm_solar_irradiance=2.0_jprb*mean_a
+    end if
+    call isolated_host(is_planck,host,lo,hi)
+    call isolated_device(is_planck,device,lo,hi)
+    if (.not. identical_bits(device,a)) error stop 'isolated stale B did not retain A'
+    call check_values(host(:,lo:hi),device(:,lo:hi),trim(prefix)//'stale_b',.false.)
+    if (is_planck) then
+      !$acc update device(lw%planck_function) async(1)
+    else
+      !$acc update device(sw%norm_solar_irradiance) async(1)
+    end if
+    call isolated_device(is_planck,device,lo,hi)
+    call check_values(host(:,lo:hi),device(:,lo:hi),trim(prefix)//'b',.true.)
+    if (identical_bits(device,a)) error stop 'isolated B did not change output'
+    b=device
+    if (is_planck) then
+      lw%planck_function=planck_a
+    else
+      sw%norm_solar_irradiance=mean_a
+    end if
+    call isolated_host(is_planck,host,lo,hi)
+    call isolated_device(is_planck,device,lo,hi)
+    if (.not. identical_bits(device,b)) error stop 'isolated stale A did not retain B'
+    call check_values(host(:,lo:hi),device(:,lo:hi),trim(prefix)//'stale_a',.false.)
+    if (is_planck) then
+      !$acc update device(lw%planck_function) async(1)
+    else
+      !$acc update device(sw%norm_solar_irradiance) async(1)
+    end if
+    call isolated_device(is_planck,device,lo,hi)
+    call check_values(host(:,lo:hi),device(:,lo:hi),trim(prefix)//'a2',.true.)
+    if (.not. identical_bits(device,a)) error stop 'isolated restored A not bit-identical'
+    if (is_planck) then
+      print '(a)', 'TABLE_PLANCK_ABA_EXACT_CONTROLS_PASSED'
+      !$acc exit data delete(lw%planck_function) async(1)
+      !$acc wait(1)
+      !$acc exit data delete(lw,temperature,device)
+    else
+      print '(a)', 'TABLE_MEAN_ABA_EXACT_CONTROLS_PASSED'
+      !$acc exit data delete(sw%norm_solar_irradiance) async(1)
+      !$acc wait(1)
+      !$acc exit data delete(sw,device)
+    end if
+  end subroutine check_isolated_aba
+
+  subroutine isolated_host(is_planck,host,lo,hi)
+    logical, intent(in) :: is_planck
+    real(jprb), intent(inout) :: host(:,:)
+    integer, intent(in) :: lo,hi
+    if (is_planck) then
+      call lw%calc_planck_function(hi-lo+1,temperature(lo:hi),host(:,lo:hi))
+    else
+      call sw%calc_incoming_sw(1361.0_jprb,host(:,lo:hi),0.0_jprb)
+    end if
+  end subroutine isolated_host
+
+  subroutine isolated_device(is_planck,device,lo,hi)
+    logical, intent(in) :: is_planck
+    real(jprb), intent(inout) :: device(:,:)
+    integer, intent(in) :: lo,hi
+    if (is_planck) then
+      call calc_planck_function_acc(lw,hi-lo+1,temperature(lo:hi),device(:,lo:hi))
+    else
+      call calc_incoming_sw_acc(sw,1361.0_jprb,device(:,lo:hi),0.0_jprb)
+    end if
+    !$acc update host(device) async(1)
+    !$acc wait(1)
+    if (any(device(:,1:lo-1) /= sentinel) .or. any(device(:,hi+1:) /= sentinel)) &
+         & error stop 'isolated padding overwritten'
+  end subroutine isolated_device
 end program private_ecckd_tables

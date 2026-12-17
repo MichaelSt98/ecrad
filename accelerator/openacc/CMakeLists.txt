@@ -151,14 +151,31 @@ if( ECRAD_PRIVATE_OPENACC_TABLES_TEST )
     if( NOT HAVE_TESTS )
         message( FATAL_ERROR "The private OpenACC tables test requires ENABLE_TESTS" )
     endif()
+    find_package( Python3 REQUIRED COMPONENTS Interpreter )
+    find_program( ECRAD_TABLES_NCDUMP ncdump REQUIRED )
+    set( tables_test_dir "${CMAKE_CURRENT_BINARY_DIR}/tables-test" )
+    file( MAKE_DIRECTORY "${tables_test_dir}" )
     add_executable( ecrad_acc_ecckd_tables_${PREC}
         "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables.F90" )
     target_link_libraries( ecrad_acc_ecckd_tables_${PREC} PRIVATE
         ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
-    add_test( NAME ecrad_acc_ecckd_tables_${PREC} COMMAND ecrad_acc_ecckd_tables_${PREC}
+    add_test( NAME ecrad_acc_ecckd_tables_${PREC}
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables_check.py"
+        device ${PREC} $<TARGET_FILE:ecrad_acc_ecckd_tables_${PREC}>
         "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_lw_climate_fsck-32b_ckd-definition.nc"
-        "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_sw_climate_rgb-32b_ckd-definition.nc" )
+        "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_sw_climate_rgb-32b_ckd-definition.nc"
+        "${ECRAD_TABLES_NCDUMP}" "${tables_test_dir}/device.log" )
     set_tests_properties( ecrad_acc_ecckd_tables_${PREC} PROPERTIES LABELS "accelerator;experimental" )
+    add_test( NAME ecrad_acc_ecckd_tables_host_negative_${PREC}
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables_check.py"
+        host-negative ${PREC} $<TARGET_FILE:ecrad_acc_ecckd_tables_${PREC}>
+        "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_lw_climate_fsck-32b_ckd-definition.nc"
+        "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_sw_climate_rgb-32b_ckd-definition.nc"
+        "${ECRAD_TABLES_NCDUMP}" "${tables_test_dir}/host-negative.log" )
+    set_tests_properties( ecrad_acc_ecckd_tables_host_negative_${PREC} PROPERTIES LABELS "accelerator;experimental" )
+    add_test( NAME ecrad_acc_ecckd_tables_validator_self_test_${PREC}
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables_metrics.py" --self-test )
+    set_tests_properties( ecrad_acc_ecckd_tables_validator_self_test_${PREC} PROPERTIES LABELS "accelerator;experimental" )
     add_test( NAME ecrad_acc_ecckd_tables_missing_cycle_${PREC}
         COMMAND "${CMAKE_COMMAND}"
         "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_ecckd_tables_${PREC}>"

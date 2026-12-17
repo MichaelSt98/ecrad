@@ -109,22 +109,34 @@ NVIDIA device, run:
 ctest --test-dir "$build" --output-on-failure -R '^ecrad_acc_ecckd_tables_'
 ```
 
+The opt-in tests require Python 3 and `ncdump`. CTest runs the normal device
+test with NVIDIA tracing and fails unless both named table kernels and both
+solar branches launch. A separate normal-mode forced-host test must reject
+execution without CUDA launches. The validator reads the `g_point` dimensions
+independently from the actual coefficient fixtures with `ncdump`, checks
+active counts and record consistency, and rejects missing run/launch evidence.
+Device logs and validated JSON are saved under each precision's `tables-test`
+build directory; preserve them when archiving a run.
+
 The device test requires actual device execution and compares finite results
 against host calculations using repository LW/SW coefficient files, including
 non-unit output ranges, interpolation/extrapolation, refresh, and optional
 synthetic solar-cycle amplitudes. An additional A-B-A sequence changes only
 the amplitude in one mapping, checks that B changes the output, verifies
 bit-identical restored A, and requires deliberate stale-B and stale-A
-comparisons to fail. Inactive sentinels are checked exactly in every case.
+comparisons to fail. Separate same-mapping A-B-A sequences do the same for
+the Planck table and mean solar table without changing other inputs.
+Zero and 999 K are inside the active range, with sentinel padding on each
+side. Inactive sentinels are checked exactly in every case.
 Active elements are checked individually against
 `32*epsilon*max(abs(reference),1e-8)` in output units. The test emits
 `TABLE_METRIC` CSV records to stdout: case, precision bits, active element
 count, maximum absolute error, maximum elementwise scaled error, maximum
 absolute reference, maximum absolute device value, tolerance and scale floor.
 Preserve stdout per precision to reconstruct these maxima; validate a log with
-`python3 test/ifs/private_ecckd_tables_metrics.py sp <sp-log>` (or `dp`).
-The `aba_stale_b` and `aba_stale_a` records are expected mismatches and must
-not be included in the positive-case accuracy maxima.
+`python3 test/ifs/private_ecckd_tables_metrics.py sp <sp-log> --lw-ng <n> --sw-ng <n>`
+(or `dp`). The `*_stale_b` and `*_stale_a` records are expected mismatches
+and must not be included in the positive-case accuracy maxima.
 Successful cases have finite inputs, outputs and metrics. The
 `metrics-self-test` runs comparison, NaN and sentinel controls on the host,
 without relaxing the device requirement for the normal test.
