@@ -1,3 +1,9 @@
+Unreleased
+	- Correct all-gas unit and scale checks when the optional status is
+	  requested. A mismatch in an earlier gas can no longer be hidden by
+	  a later matching gas; ecCKD results can change for mixed gas units or
+	  scales. Individual-gas checks and abort-on-mismatch behavior are unchanged
+
 version 1.8.0 (4 November 2026)
 	- Array components in single_level_type, thermodynamics_type, gas_type,
 	  cloud_type, aerosol_type and flux_type now use pointers rather than
