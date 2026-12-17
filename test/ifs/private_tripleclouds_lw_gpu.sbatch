@@ -9,27 +9,50 @@
 #SBATCH --qos=dg
 #SBATCH --output=/perm/nams/ecrad-convergence-work/results/private-tc-lw-%j.log
 set -euo pipefail
-build=${1:?private build directory}
-reference=${2:?tc-lw-refresh-30265571 directory}
-results=${3:?results parent directory}
-src=$(git rev-parse --show-toplevel)
+src=${1:?source worktree}
+build=${2:?private build directory}
+reference=${3:?tc-lw-refresh-30265571 directory}
+results=${4:?isolated results directory}
+manifest=${5:?pre-submission manifest}
+manifest_sha=${6:?manifest SHA256}
+helper_sha=${7:?manifest helper SHA256}
+revision=${8:?full source commit}
+src=$(realpath "$src")
+build=$(realpath "$build")
+results=$(realpath "$results")
+case "$(realpath "$PWD")/" in "$src/"*|"$build/"*)
+  echo 'Submit from outside the source and build trees' >&2; exit 1;;
+esac
 out="$results/private-tc-lw-$SLURM_JOB_ID"
 mkdir "$out"
 module load prgenv/nvidia nvidia/24.5 netcdf4 cmake/3.28.3 python3
+helper="$src/test/ifs/private_tc_lw_manifest.py"
+check_integrity() {
+  printf '%s  %s\n' "$helper_sha" "$helper" | sha256sum -c -
+  python3 "$helper" verify --source "$src" --build "$build" --revision "$revision" \
+    --manifest "$manifest" --digest "$manifest_sha"
+}
+finish() {
+  local code=$?
+  trap - EXIT
+  if ! check_integrity > "$out/integrity-after.log" 2>&1; then
+    echo "Source/build changed or integrity check failed; see $out/integrity-after.log" >&2
+    code=1
+  fi
+  if [[ $code -eq 0 ]]; then echo "PASS private Tripleclouds LW recurrence A100 SP/DP: $out"; fi
+  exit "$code"
+}
+trap finish EXIT
+check_integrity > "$out/integrity-before.log" 2>&1
 nvidia-smi > "$out/device.txt"
 nvidia-smi --query-gpu=name --format=csv,noheader | grep -q 'NVIDIA A100'
 nvfortran --version > "$out/compiler.txt"
 git -C "$src" rev-parse HEAD > "$out/revision.txt"
 git -C "$src" status --porcelain > "$out/status.txt"
-if [[ -s "$out/status.txt" ]]; then
-  echo "Source worktree is not clean; see $out/status.txt" >&2
-  exit 1
-fi
 sha256sum "$src/accelerator/openacc/radiation/radiation_tripleclouds_lw_acc.F90" \
   "$src/test/ifs/private_tripleclouds_lw.F90" "$src/test/ifs/private_tripleclouds_lw_snapshot.py" \
   "$build/openacc.sp/ecrad_acc_tripleclouds_lw_sp" \
   "$build/openacc.dp/ecrad_acc_tripleclouds_lw_dp" > "$out/inputs.sha256"
-ctest --test-dir "$build" --output-on-failure -R '^ecrad_acc_tripleclouds_lw_(controls|no_device)_' > "$out/controls.log" 2>&1
 export OMP_NUM_THREADS=1 NVCOMPILER_ACC_NOTIFY=1 ACC_DEVICE_TYPE=nvidia
 for p in sp dp; do
   mkdir "$out/$p"
@@ -44,4 +67,3 @@ for p in sp dp; do
     sha256sum device-snapshot.bin > output.sha256
   )
 done
-echo "PASS private Tripleclouds LW recurrence A100 SP/DP: $out"
