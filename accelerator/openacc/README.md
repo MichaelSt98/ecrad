@@ -9,6 +9,11 @@ standalone/blocked GPU drivers. `sources.cmake` names unchanged shared
 sources explicitly. No Git donor checkout, staging script, or Loki is
 required to configure this target.
 
+Stack freshness: this review stack is based on upstream `16cdc967` through
+the region branch `7742402c`. At preparation, `origin/main` was `9b938af4`,
+nine commits ahead of `16cdc967`; this stack has not been validated on that
+newer main and should be rechecked when transplanted.
+
 The image is deliberately isolated while we qualify the port: it
 compiles private Fortran objects and `.mod` files per precision, with
 only `ecrad_private_acc_run_mode` exported. There is no shared Fortran
