@@ -149,9 +149,7 @@ CUDA launch. These local controls are not a fresh GPU-node validation. Raw
 files are in `builds/15-ecckd-tc-lw-no-device-followon/openacc.{sp,dp}/` in
 the convergence workspace; the earlier A100 output is unchanged.
 
-The temporary parent is gas commit `cec6650d`, whose table and region parents
-precede their reviewed tips. Replay this slice onto the final reviewed
-table/gas child and rebuild and rerun all combined tests there; no compatibility
-or acceptance of the temporary stack is implied. A final full clean build and
-runtime audit, including no-device raw diagnostics and the combined parent
-tests, remains required.
+The original isolated component used temporary gas parent `cec6650d`. This
+stack replays it on reviewed gas parent `bccecc7e`; see
+`ECCKD_TC_LW_FINAL_GAS.md`. Historical component evidence is not a full LW
+solver or scientific acceptance result.
