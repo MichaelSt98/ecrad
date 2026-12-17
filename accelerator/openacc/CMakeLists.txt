@@ -10,6 +10,10 @@ option( ECRAD_PRIVATE_OPENACC_BLOCKED_TEST "Enable the private blocked staging d
 option( ECRAD_PRIVATE_OPENACC_REGIONS_TEST "Build the private Tripleclouds region device test" OFF )
 option( ECRAD_PRIVATE_OPENACC_TABLES_TEST "Build the private ecCKD tables device test" OFF )
 option( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST "Build private ecCKD optical-depth and SW component tests" OFF )
+option( ECRAD_PRIVATE_OPENACC_TC_LW_TEST "Build private Tripleclouds LW recurrence tests" OFF )
+if( ECRAD_PRIVATE_OPENACC_TC_LW_TEST )
+    list( APPEND acc_radiation_sources "radiation/radiation_tripleclouds_lw_acc.F90" )
+endif()
 if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
     # Keep these experimental modules out of the default private image too.
     list( APPEND acc_radiation_sources
@@ -290,6 +294,32 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
         set_tests_properties( ecrad_acc_gas_abort_${mode}_${PREC}
             PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
     endforeach()
+endif()
+
+if( ECRAD_PRIVATE_OPENACC_TC_LW_TEST )
+    if( NOT HAVE_TESTS )
+        message( FATAL_ERROR "The private Tripleclouds LW test requires ENABLE_TESTS" )
+    endif()
+    set( tc_lw_test_dir "${CMAKE_CURRENT_BINARY_DIR}/tc-lw-test" )
+    file( MAKE_DIRECTORY "${tc_lw_test_dir}" )
+    add_executable( ecrad_acc_tripleclouds_lw_${PREC}
+        "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw.F90" )
+    target_link_libraries( ecrad_acc_tripleclouds_lw_${PREC} PRIVATE
+        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    add_test( NAME ecrad_acc_tripleclouds_lw_${PREC}
+        COMMAND ecrad_acc_tripleclouds_lw_${PREC} )
+    set_tests_properties( ecrad_acc_tripleclouds_lw_${PREC} PROPERTIES
+        WORKING_DIRECTORY "${tc_lw_test_dir}" LABELS "accelerator;experimental" )
+    add_test( NAME ecrad_acc_tripleclouds_lw_controls_${PREC}
+        COMMAND ecrad_acc_tripleclouds_lw_${PREC} controls )
+    set_tests_properties( ecrad_acc_tripleclouds_lw_controls_${PREC} PROPERTIES
+        ENVIRONMENT "ACC_DEVICE_TYPE=host" PASS_REGULAR_EXPRESSION "LW_CONTROLS_PASSED"
+        LABELS "accelerator;experimental" )
+    add_test( NAME ecrad_acc_tripleclouds_lw_no_device_${PREC}
+        COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_tripleclouds_lw_${PREC}>"
+        -P "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw_no_device.cmake" )
+    set_tests_properties( ecrad_acc_tripleclouds_lw_no_device_${PREC} PROPERTIES
+        ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
 endif()
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )
