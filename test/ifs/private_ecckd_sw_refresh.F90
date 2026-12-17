@@ -195,14 +195,33 @@ program private_ecckd_sw_refresh
        & 0.5_jprb*config%gas_optics_sw%norm_amplitude_solar_irradiance < 0.0_jprb)) &
        & error stop 'cycle fixture has negative solar irradiance'
   call enter_ecckd_model_acc(config%gas_optics_sw)
-  call calculate_present()
-  call require_stale(reshape(h_sw,[config%n_g_sw,1,ncol]), &
-       & reshape(saved_sw,[config%n_g_sw,1,ncol]),'cycle amplitude')
-  saved_od=d_od
-  saved_ssa=d_ssa
-  call calculate_absent('present-amplitude')
-  if (.not. identical_bits(d_od,saved_od) .or. .not. identical_bits(d_ssa,saved_ssa)) &
-       & error stop 'omitted solar changed nonzero-cycle optics'
+  do ipass=1,3
+    single%spectral_solar_cycle_multiplier=0.0_jprb
+    if (ipass == 2) single%spectral_solar_cycle_multiplier=0.5_jprb
+    if (any(thermo%temperature_hl /= temperature_a) .or. any(thermo%pressure_hl /= pressure_a) .or. &
+         & any(gas%mixing_ratio(:,:,IH2O) /= water_a) .or. any(gas%scale_factor /= scaling_a) .or. &
+         & single%solar_irradiance /= solar_a) error stop 'cycle test changed another input'
+    call calculate_present()
+    if (ipass == 1) then
+      saved_od=d_od
+      saved_ssa=d_ssa
+      saved_sw=d_sw
+    else if (ipass == 2) then
+      call require_stale(reshape(h_sw,[config%n_g_sw,1,ncol]), &
+           & reshape(saved_sw,[config%n_g_sw,1,ncol]),'cycle multiplier')
+      if (.not. identical_bits(d_od,saved_od) .or. .not. identical_bits(d_ssa,saved_ssa)) &
+           & error stop 'cycle multiplier changed gas optics'
+      call calculate_absent('present-amplitude')
+      if (.not. identical_bits(d_od,saved_od) .or. .not. identical_bits(d_ssa,saved_ssa)) &
+           & error stop 'omitted solar changed nonzero-cycle optics'
+    else
+      if (.not. identical_bits(d_od,saved_od) .or. .not. identical_bits(d_ssa,saved_ssa) .or. &
+           & .not. identical_bits(reshape(d_sw,[config%n_g_sw,1,ncol]), &
+           &                       reshape(saved_sw,[config%n_g_sw,1,ncol]))) &
+           & error stop 'cycle multiplier A was not restored exactly'
+    end if
+    print '(a,1x,i0)', 'CYCLE_PASS',ipass
+  end do
   call exit_ecckd_model_acc(config%gas_optics_sw)
   print '(a)', 'PASS present and absent incoming SW with nonzero cycle and synthetic amplitude'
   print '(a)', 'PASS independent ecCKD SW input refresh'

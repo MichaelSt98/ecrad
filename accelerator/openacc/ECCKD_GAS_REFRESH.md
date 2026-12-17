@@ -27,8 +27,9 @@ This does not fix or qualify `assert_units` for arbitrary gas orderings.
 
 With a nonzero cycle multiplier, the test runs the optional-absent path against
 native when no amplitude table exists, then unmaps the model before allocating
-a small synthetic normalized amplitude. It remaps and compares the positive
-present and absent cases. A separate GPU negative requires present incoming
+a small synthetic normalized amplitude. It remaps, tests multiplier A-B-A
+and rejects stale A for nonzero B, then compares positive present and absent
+cases. A separate GPU negative requires present incoming
 SW with missing amplitude to abort with the expected diagnostic. A CPU-only
 metrics mode verifies deliberate numerical, nonfinite and inactive corruption
 controls; normal and missing-cycle runs require an actual NVIDIA device.

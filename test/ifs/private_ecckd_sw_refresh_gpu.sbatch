@@ -57,14 +57,15 @@ for p in sp dp; do
     test "$(grep -c 'launch CUDA kernel.*calc_optical_depth_acc' sw-host.log)" -eq 12
     test "$(grep -c 'launch CUDA kernel.*gas_optics_sw_acc' sw-host.log)" -eq 12
     test "$(grep -c 'launch CUDA kernel.*calc_incoming_sw_acc' sw-host.log)" -eq 6
-    test "$(grep -c 'launch CUDA kernel.*calc_optical_depth_acc' refresh.log)" -eq 18
-    test "$(grep -c 'launch CUDA kernel.*gas_optics_sw_acc' refresh.log)" -eq 18
-    test "$(grep -c 'launch CUDA kernel.*calc_incoming_sw_acc' refresh.log)" -eq 16
+    test "$(grep -c 'launch CUDA kernel.*calc_optical_depth_acc' refresh.log)" -eq 20
+    test "$(grep -c 'launch CUDA kernel.*gas_optics_sw_acc' refresh.log)" -eq 20
+    test "$(grep -c 'launch CUDA kernel.*calc_incoming_sw_acc' refresh.log)" -eq 18
     for kind in temperature water pressure scaling solar; do
       test "$(grep -c "REFRESH_PASS $kind " refresh.log)" -eq 3
       grep -q "STALE_REJECTED $kind " refresh.log
     done
-    grep -q 'STALE_REJECTED cycle amplitude' refresh.log
+    grep -q 'STALE_REJECTED cycle multiplier' refresh.log
+    test "$(grep -c 'CYCLE_PASS ' refresh.log)" -eq 3
     grep -q 'PASS absent incoming SW with nonzero cycle and missing amplitude' refresh.log
     grep -q 'PASS present and absent incoming SW with nonzero cycle and synthetic amplitude' refresh.log
     if "$build/openacc.$p/ecrad_acc_ecckd_sw_refresh_$p" \
