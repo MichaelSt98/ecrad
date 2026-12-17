@@ -1,0 +1,13 @@
+if( NOT DEFINED TEST_EXEC OR NOT DEFINED SW_FILE OR NOT DEFINED TEST_MODE OR NOT DEFINED EXPECTED )
+    message( FATAL_ERROR "Missing private ecCKD SW guard test argument" )
+endif()
+execute_process( COMMAND "${TEST_EXEC}" "${SW_FILE}" "${TEST_MODE}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error )
+if( "${status}" STREQUAL "0" )
+    message( FATAL_ERROR "${TEST_MODE} unexpectedly returned success: ${output} ${error}" )
+endif()
+string( FIND "${output}\n${error}" "${EXPECTED}" found )
+if( found EQUAL -1 )
+    message( FATAL_ERROR "${TEST_MODE} failed without expected diagnostic: ${output} ${error}" )
+endif()
+message( STATUS "${TEST_MODE} rejected as expected" )

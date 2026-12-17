@@ -9,6 +9,15 @@ option( ECRAD_PRIVATE_OPENACC_TILE_TEST "Build the experimental resident blocked
 option( ECRAD_PRIVATE_OPENACC_BLOCKED_TEST "Enable the private blocked staging driver experiment" OFF )
 option( ECRAD_PRIVATE_OPENACC_REGIONS_TEST "Build the private Tripleclouds region device test" OFF )
 option( ECRAD_PRIVATE_OPENACC_TABLES_TEST "Build the private ecCKD tables device test" OFF )
+option( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST "Build private ecCKD optical-depth and SW component tests" OFF )
+if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
+    # Keep these experimental modules out of the default private image too.
+    list( APPEND acc_radiation_sources
+        "radiation/radiation_ecckd_mapping_acc.F90"
+        "radiation/radiation_ecckd_optics_acc.F90"
+        "radiation/radiation_ecckd_sw_acc.F90"
+        "radiation/radiation_ecckd_sw_host_acc.F90" )
+endif()
 if( ECRAD_PRIVATE_OPENACC_BLOCKED_TEST )
     if( NOT HAVE_BITIDENTITY_TESTING )
         message( FATAL_ERROR "The private blocked driver experiment requires controlled BITIDENTITY_TESTING inputs" )
@@ -191,6 +200,52 @@ if( ECRAD_PRIVATE_OPENACC_TABLES_TEST )
     set_tests_properties( ecrad_acc_ecckd_tables_metrics_self_test_${PREC} PROPERTIES
         ENVIRONMENT "ACC_DEVICE_TYPE=host" PASS_REGULAR_EXPRESSION "TABLE_CPU_CONTROLS_PASSED"
         LABELS "accelerator;experimental" )
+endif()
+
+if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
+    if( NOT HAVE_TESTS )
+        message( FATAL_ERROR "The private ecCKD optics tests require ENABLE_TESTS" )
+    endif()
+    set( optics_test_dir "${CMAKE_CURRENT_BINARY_DIR}/ecckd-optics-test" )
+    set( sw_coeff "${PROJECT_SOURCE_DIR}/data/ecckd-1.4_sw_climate_rgb-32b_ckd-definition.nc" )
+    set( lw_coeff "${PROJECT_SOURCE_DIR}/data/ecckd-1.0_lw_climate_fsck-32b_ckd-definition.nc" )
+    file( MAKE_DIRECTORY "${optics_test_dir}" )
+    foreach( component optics sw_host )
+        add_executable( ecrad_acc_ecckd_${component}_${PREC}
+            "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_${component}.F90" )
+        target_link_libraries( ecrad_acc_ecckd_${component}_${PREC} PRIVATE
+            ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    endforeach()
+    add_test( NAME ecrad_acc_ecckd_optics_${PREC}
+        COMMAND ecrad_acc_ecckd_optics_${PREC} "${sw_coeff}" "${lw_coeff}" )
+    add_test( NAME ecrad_acc_ecckd_sw_host_${PREC}
+        COMMAND ecrad_acc_ecckd_sw_host_${PREC} "${sw_coeff}" )
+    add_test( NAME ecrad_acc_ecckd_optics_controls_${PREC}
+        COMMAND ecrad_acc_ecckd_optics_${PREC} controls )
+    set_tests_properties( ecrad_acc_ecckd_optics_${PREC} ecrad_acc_ecckd_sw_host_${PREC}
+        PROPERTIES WORKING_DIRECTORY "${optics_test_dir}" LABELS "accelerator;experimental" )
+    set_tests_properties( ecrad_acc_ecckd_optics_controls_${PREC}
+        PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host" PASS_REGULAR_EXPRESSION "OPTICS_CPU_CONTROLS_PASSED"
+        LABELS "accelerator;experimental" )
+    foreach( guard reject-mixed-sw reject-mixed-lw reject-lw reject-disabled-sw reject-no-gpu )
+        set( expected "Private ecCKD SW component requires SW-only and both ecCKD selectors" )
+        if( guard STREQUAL "reject-no-gpu" )
+            set( expected "Private ecCKD SW component requires an active NVIDIA device" )
+        endif()
+        add_test( NAME ecrad_acc_ecckd_sw_${guard}_${PREC}
+            COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_ecckd_sw_host_${PREC}>"
+                "-DSW_FILE=${sw_coeff}" "-DTEST_MODE=${guard}" "-DEXPECTED=${expected}"
+                -P "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_sw_guard.cmake" )
+        set_tests_properties( ecrad_acc_ecckd_sw_${guard}_${PREC} PROPERTIES
+            ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
+    endforeach()
+    add_test( NAME ecrad_acc_ecckd_sw_reject-no-visible-nvidia_${PREC}
+        COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_ecckd_sw_host_${PREC}>"
+            "-DSW_FILE=${sw_coeff}" "-DTEST_MODE=reject-no-gpu"
+            "-DEXPECTED=Private ecCKD SW component requires an active NVIDIA device"
+            -P "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_sw_guard.cmake" )
+    set_tests_properties( ecrad_acc_ecckd_sw_reject-no-visible-nvidia_${PREC} PROPERTIES
+        ENVIRONMENT "ACC_DEVICE_TYPE=nvidia;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
 endif()
 
 ecrad_acc_object( ecrad_acc_ifs.${PREC} "${ifs_module}" ${acc_ifs_sources} )
