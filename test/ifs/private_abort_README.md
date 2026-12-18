@@ -43,10 +43,21 @@ Each private test therefore has a separate module output directory. Image
 tests explicitly include and depend on the matching private radiation target;
 the blocked-tiles test instead builds its own isolated helper modules.
 
-The host-only `*_module_search_guard` tests check NVHPC's generated commands,
-include order, and stale module files; `ecrad_acc_module_search_selftest_*`
-checks that contaminated commands and directories are rejected. The shared
-gas test also checks a private-only type component at compile time. The
+The host-only `*_module_search_guard` tests check NVHPC's generated commands
+and include order. They read each Ninja `.ddi` file generated from preprocessed
+source and check every required module name, case-insensitively, against the
+source and test-output directories. Missing or inconsistent dependency records
+fail the guard. For a test with local modules, only providers recorded for that
+target at their exact generated output paths are exempted. Their hashes are
+recorded after the test executable links and checked by later guard runs,
+including incremental builds. This relies on the build system to generate
+the files before that snapshot; it does not claim to detect unrelated,
+unimported stale files or tampering before the snapshot.
+`ecrad_acc_module_search_selftest_*` checks mixed-case `radiation_config`,
+`radiation_flux`, `radiation_thermodynamics`, native search order, missing
+records and both allowed and rejected local-module cases, including replacement
+of a recorded local module. The shared gas test
+also checks a private-only type component at compile time. The
 `ecrad_acc_gas_link_guard_*` tests inspect the link map and executable symbol
 table to verify that the private gas and gas-constants objects were selected.
 These are test-only build changes; they do not alter installed modules or the

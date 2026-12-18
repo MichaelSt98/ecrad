@@ -56,14 +56,25 @@ function( ecrad_acc_test_module_guard target module_dir first_include allow_loca
         message( FATAL_ERROR "Private test module output reused: ${module_dir}" )
     endif()
     set_property( GLOBAL APPEND PROPERTY ECRAD_ACC_TEST_MODULE_DIRS "${module_dir}" )
+    set( module_guard_args
+        "-DCOMPILE_DB=${CMAKE_BINARY_DIR}/compile_commands.json"
+        "-DTARGET_NAME=${target}" "-DOUTPUT_DIR=${module_dir}"
+        "-DFIRST_INCLUDE=${first_include}" "-DPRIVATE_MODULE=${acc_module}"
+        "-DNATIVE_DP=${PROJECT_BINARY_DIR}/radiation.dp/module"
+        "-DNATIVE_SP=${PROJECT_BINARY_DIR}/radiation.sp/module"
+        "-DALLOW_LOCAL_MODULES=${allow_local_modules}"
+        "-DLOCAL_MANIFEST=${CMAKE_CURRENT_BINARY_DIR}/${target}_local_modules.sha256" )
+    if( allow_local_modules )
+        # Record bytes after the local providers have compiled. On a later
+        # incremental run the guard can detect replacement at the same path.
+        add_custom_command( TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" ${module_guard_args} -DCAPTURE_LOCAL_MANIFEST=ON
+                -P "${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_check.cmake"
+            BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/${target}_local_modules.sha256"
+            VERBATIM )
+    endif()
     add_test( NAME ${target}_module_search_guard
-        COMMAND "${CMAKE_COMMAND}"
-            "-DCOMPILE_DB=${CMAKE_BINARY_DIR}/compile_commands.json"
-            "-DTARGET_NAME=${target}" "-DOUTPUT_DIR=${module_dir}"
-            "-DFIRST_INCLUDE=${first_include}" "-DPRIVATE_MODULE=${acc_module}"
-            "-DNATIVE_DP=${PROJECT_BINARY_DIR}/radiation.dp/module"
-            "-DNATIVE_SP=${PROJECT_BINARY_DIR}/radiation.sp/module"
-            "-DALLOW_LOCAL_MODULES=${allow_local_modules}"
+        COMMAND "${CMAKE_COMMAND}" ${module_guard_args}
             -P "${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_check.cmake" )
     set_tests_properties( ${target}_module_search_guard PROPERTIES LABELS "accelerator;experimental;host-only" )
 endfunction()
