@@ -31,7 +31,8 @@ CMake/CTest-only, not part of `make test`.
 
 The private-stack parent `8cedad94` predates the published native fix
 `35580051`; without that separate dependency, its no-OpenACC NVHPC gas-abort
-tests still expose the native exit-zero bug. This branch does not import it.
+tests still expose the native exit-zero bug. The integrated review stack
+includes the native fix in addition to this private fix.
 
 Example, using a compiler-compatible NetCDF and NVHPC 24.5:
 

@@ -43,9 +43,10 @@ ctest --test-dir <build-dir> --output-on-failure
 
 ## Review validation record
 
-The work is based directly on `origin/main` commit
+The original native review was based directly on `origin/main` commit
 `9b938af4313bd33ed2d9e6fed6a46331e1347a78` (fetched 2026-12-17); no gas-status
-fix was included. On Linux x86-64, CMake 3.26.5, standalone Debug builds were
+fix was included in that review. The later integrated private stack includes
+the gas-status fix. On Linux x86-64, CMake 3.26.5, standalone Debug builds were
 run with NVHPC `nvfortran 24.5-1`, GNU Fortran 15.2.0 and Intel ifort 2021.4.0.
 Compiler modules were `nvidia/24.5`, `gcc/15.2.0`, and `intel/2021.4.0`,
 respectively. Generated flags, excluding module-output paths, were
