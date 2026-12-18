@@ -46,6 +46,39 @@ if( ECRAD_PRIVATE_OPENACC_ARCH )
     target_link_options( ecrad_acc_settings.${PREC} INTERFACE "-gpu=${ECRAD_PRIVATE_OPENACC_ARCH}" )
 endif()
 
+# NVHPC searches -module before -I. Never let a private test inherit the
+# native radiation.<precision>/module output directory, even when both images
+# are built together. Each test has its own output directory and checks its
+# generated compiler command as well as the absence of stale image modules.
+function( ecrad_acc_test_module_guard target module_dir first_include allow_local_modules )
+    get_property( used GLOBAL PROPERTY ECRAD_ACC_TEST_MODULE_DIRS )
+    if( "${module_dir}" IN_LIST used )
+        message( FATAL_ERROR "Private test module output reused: ${module_dir}" )
+    endif()
+    set_property( GLOBAL APPEND PROPERTY ECRAD_ACC_TEST_MODULE_DIRS "${module_dir}" )
+    add_test( NAME ${target}_module_search_guard
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCOMPILE_DB=${CMAKE_BINARY_DIR}/compile_commands.json"
+            "-DTARGET_NAME=${target}" "-DOUTPUT_DIR=${module_dir}"
+            "-DFIRST_INCLUDE=${first_include}" "-DPRIVATE_MODULE=${acc_module}"
+            "-DNATIVE_DP=${PROJECT_BINARY_DIR}/radiation.dp/module"
+            "-DNATIVE_SP=${PROJECT_BINARY_DIR}/radiation.sp/module"
+            "-DALLOW_LOCAL_MODULES=${allow_local_modules}"
+            -P "${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_check.cmake" )
+    set_tests_properties( ${target}_module_search_guard PROPERTIES LABELS "accelerator;experimental;host-only" )
+endfunction()
+
+function( ecrad_acc_image_test target )
+    set( module_dir "${CMAKE_CURRENT_BINARY_DIR}/${target}_modules" )
+    file( MAKE_DIRECTORY "${module_dir}" )
+    set_target_properties( ${target} PROPERTIES Fortran_MODULE_DIRECTORY "${module_dir}" )
+    target_include_directories( ${target} BEFORE PRIVATE "${acc_module}" )
+    target_link_libraries( ${target} PRIVATE ecrad_acc_settings.${PREC}
+        ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    add_dependencies( ${target} ecrad_acc_radiation.${PREC} )
+    ecrad_acc_test_module_guard( ${target} "${module_dir}" "${acc_module}" OFF )
+endfunction()
+
 if( ECRAD_PRIVATE_OPENACC_TILE_TEST )
     if( NOT HAVE_TESTS )
         message( FATAL_ERROR "The private OpenACC tile test requires ENABLE_TESTS" )
@@ -64,6 +97,7 @@ if( ECRAD_PRIVATE_OPENACC_TILE_TEST )
     target_include_directories( ecrad_acc_blocked_tiles_${PREC} BEFORE PRIVATE "${tile_test_module}" )
     target_link_libraries( ecrad_acc_blocked_tiles_${PREC}
         PRIVATE ecrad_acc_settings.${PREC} OpenACC::OpenACC_Fortran )
+    ecrad_acc_test_module_guard( ecrad_acc_blocked_tiles_${PREC} "${tile_test_module}" "${tile_test_module}" ON )
     add_test( NAME ecrad_acc_blocked_tiles_${PREC} COMMAND ecrad_acc_blocked_tiles_${PREC} )
     set_tests_properties( ecrad_acc_blocked_tiles_${PREC} PROPERTIES LABELS "accelerator;experimental" )
 endif()
@@ -95,11 +129,7 @@ target_link_libraries( ecrad_acc_radiation.${PREC} PRIVATE ecrad_acc_settings.${
 if( HAVE_TESTS )
     set( abort_probe ecrad_acc_abort_probe_${PREC} )
     add_executable( ${abort_probe} "${PROJECT_SOURCE_DIR}/test/ifs/private_abort_probe.F90" )
-    set( abort_module "${CMAKE_CURRENT_BINARY_DIR}/module_abort_test" )
-    file( MAKE_DIRECTORY "${abort_module}" )
-    set_target_properties( ${abort_probe} PROPERTIES Fortran_MODULE_DIRECTORY "${abort_module}" )
-    target_link_libraries( ${abort_probe} PRIVATE ecrad_acc_settings.${PREC}
-        ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    ecrad_acc_image_test( ${abort_probe} )
     foreach( mode noarg message flux )
         add_test( NAME ecrad_acc_abort_${mode}_${PREC}
             COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:${abort_probe}>"
@@ -115,6 +145,13 @@ if( HAVE_TESTS )
             -P "${PROJECT_SOURCE_DIR}/test/ifs/private_abort_checker_selftest.cmake" )
     set_tests_properties( ecrad_acc_abort_checker_selftest_${PREC} PROPERTIES
         ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=;NVCOMPILER_ACC_NOTIFY=3"
+        LABELS "accelerator;experimental;host-only" )
+    add_test( NAME ecrad_acc_module_search_selftest_${PREC}
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCHECK=${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_check.cmake"
+            "-DROOT=${CMAKE_CURRENT_BINARY_DIR}/module-search-selftest"
+            -P "${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_selftest.cmake" )
+    set_tests_properties( ecrad_acc_module_search_selftest_${PREC} PROPERTIES
         LABELS "accelerator;experimental;host-only" )
 endif()
 
@@ -167,8 +204,7 @@ if( ECRAD_PRIVATE_OPENACC_REGIONS_TEST )
     file( MAKE_DIRECTORY "${regions_test_dir}" )
     add_executable( ecrad_acc_tripleclouds_regions_${PREC}
         "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_regions.F90" )
-    target_link_libraries( ecrad_acc_tripleclouds_regions_${PREC} PRIVATE
-        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    ecrad_acc_image_test( ecrad_acc_tripleclouds_regions_${PREC} )
     add_test( NAME ecrad_acc_tripleclouds_regions_${PREC}
         COMMAND bash "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_regions_check.sh"
             $<TARGET_FILE:ecrad_acc_tripleclouds_regions_${PREC}> pass )
@@ -177,8 +213,7 @@ if( ECRAD_PRIVATE_OPENACC_REGIONS_TEST )
 
     add_executable( ecrad_acc_tripleclouds_regions_aba_${PREC}
         "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_regions_aba.F90" )
-    target_link_libraries( ecrad_acc_tripleclouds_regions_aba_${PREC} PRIVATE
-        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    ecrad_acc_image_test( ecrad_acc_tripleclouds_regions_aba_${PREC} )
     foreach( mode pass stale-region stale-mask region-padding scale-padding mask-padding top-padding nonfinite )
         set( test_name "ecrad_acc_tripleclouds_regions_aba_${PREC}_${mode}" )
         add_test( NAME "${test_name}"
@@ -199,8 +234,7 @@ if( ECRAD_PRIVATE_OPENACC_TABLES_TEST )
     file( MAKE_DIRECTORY "${tables_test_dir}" )
     add_executable( ecrad_acc_ecckd_tables_${PREC}
         "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables.F90" )
-    target_link_libraries( ecrad_acc_ecckd_tables_${PREC} PRIVATE
-        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    ecrad_acc_image_test( ecrad_acc_ecckd_tables_${PREC} )
     add_test( NAME ecrad_acc_ecckd_tables_${PREC}
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_tables_check.py"
         device ${PREC} $<TARGET_FILE:ecrad_acc_ecckd_tables_${PREC}>
@@ -246,8 +280,7 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
     foreach( component optics sw_host sw_refresh sw_units )
         add_executable( ecrad_acc_ecckd_${component}_${PREC}
             "${PROJECT_SOURCE_DIR}/test/ifs/private_ecckd_${component}.F90" )
-        target_link_libraries( ecrad_acc_ecckd_${component}_${PREC} PRIVATE
-            ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+        ecrad_acc_image_test( ecrad_acc_ecckd_${component}_${PREC} )
     endforeach()
     add_test( NAME ecrad_acc_ecckd_optics_${PREC}
         COMMAND ecrad_acc_ecckd_optics_${PREC} "${sw_coeff}" "${lw_coeff}" )
@@ -311,8 +344,15 @@ if( ECRAD_PRIVATE_OPENACC_ECCKD_OPTICS_TEST )
     # Compile the published gas contract test against the private modules as
     # well as against native modules; each precision has its own image.
     add_executable( ecrad_acc_gas_assert_units_${PREC} "${PROJECT_SOURCE_DIR}/test/gas/gas_assert_units.F90" )
-    target_link_libraries( ecrad_acc_gas_assert_units_${PREC} PRIVATE
-        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    ecrad_acc_image_test( ecrad_acc_gas_assert_units_${PREC} )
+    target_compile_definitions( ecrad_acc_gas_assert_units_${PREC} PRIVATE ECRAD_PRIVATE_GAS_MODULE_TEST )
+    set( gas_link_map "${CMAKE_CURRENT_BINARY_DIR}/gas_assert_units_${PREC}.map" )
+    target_link_options( ecrad_acc_gas_assert_units_${PREC} PRIVATE "LINKER:-Map,${gas_link_map}" )
+    add_test( NAME ecrad_acc_gas_link_guard_${PREC}
+        COMMAND "${CMAKE_COMMAND}" "-DMAP=${gas_link_map}" "-DPREC=${PREC}"
+            "-DNM=${CMAKE_NM}" "-DPROGRAM=$<TARGET_FILE:ecrad_acc_gas_assert_units_${PREC}>"
+            -P "${PROJECT_SOURCE_DIR}/test/ifs/private_gas_link_check.cmake" )
+    set_tests_properties( ecrad_acc_gas_link_guard_${PREC} PROPERTIES LABELS "accelerator;experimental;host-only" )
     add_test( NAME ecrad_acc_gas_assert_units_${PREC} COMMAND ecrad_acc_gas_assert_units_${PREC} )
     set_tests_properties( ecrad_acc_gas_assert_units_${PREC}
         PROPERTIES ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=" LABELS "accelerator;experimental" )
@@ -333,8 +373,7 @@ if( ECRAD_PRIVATE_OPENACC_TC_LW_TEST )
     file( MAKE_DIRECTORY "${tc_lw_test_dir}" )
     add_executable( ecrad_acc_tripleclouds_lw_${PREC}
         "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw.F90" )
-    target_link_libraries( ecrad_acc_tripleclouds_lw_${PREC} PRIVATE
-        ecrad_acc_settings.${PREC} ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    ecrad_acc_image_test( ecrad_acc_tripleclouds_lw_${PREC} )
     add_test( NAME ecrad_acc_tripleclouds_lw_${PREC}
         COMMAND "${CMAKE_COMMAND}" "-DTEST_EXEC=$<TARGET_FILE:ecrad_acc_tripleclouds_lw_${PREC}>"
         -P "${PROJECT_SOURCE_DIR}/test/ifs/private_tripleclouds_lw_trace.cmake" )

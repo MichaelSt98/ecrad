@@ -34,6 +34,24 @@ The private-stack parent `8cedad94` predates the published native fix
 tests still expose the native exit-zero bug. The integrated review stack
 includes the native fix in addition to this private fix.
 
+## Private test module isolation
+
+NVHPC searches its `-module` output directory ahead of `-I` directories. If a
+private test inherits the native precision-specific output directory, it can
+compile against native interfaces even when the private include comes first.
+Each private test therefore has a separate module output directory. Image
+tests explicitly include and depend on the matching private radiation target;
+the blocked-tiles test instead builds its own isolated helper modules.
+
+The host-only `*_module_search_guard` tests check NVHPC's generated commands,
+include order, and stale module files; `ecrad_acc_module_search_selftest_*`
+checks that contaminated commands and directories are rejected. The shared
+gas test also checks a private-only type component at compile time. The
+`ecrad_acc_gas_link_guard_*` tests inspect the link map and executable symbol
+table to verify that the private gas and gas-constants objects were selected.
+These are test-only build changes; they do not alter installed modules or the
+private DSO's public interface.
+
 Example, using a compiler-compatible NetCDF and NVHPC 24.5:
 
 ```sh

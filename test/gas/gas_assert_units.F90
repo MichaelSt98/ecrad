@@ -14,6 +14,11 @@ program gas_assert_units_test
   logical :: status
   character(len=32) :: mode
 
+#ifdef ECRAD_PRIVATE_GAS_MODULE_TEST
+  ! This private-only component makes native-module contamination fail at
+  ! compile time, before an incompatible derived-type interface can be used.
+  if (gas%defer_device_metadata) error stop 'unexpected private gas default'
+#endif
   call get_command_argument(1, mode)
   if (len_trim(mode) > 0) then
     call gas%allocate(1, 1)
