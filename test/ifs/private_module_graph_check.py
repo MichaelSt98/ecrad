@@ -6,8 +6,8 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shlex
-import subprocess
 import sys
 
 
@@ -52,12 +52,69 @@ def directory(value, base, label):
 
 
 def ninja(ninja_program, build, *args):
-    proc = subprocess.run([ninja_program, '-C', str(build), '-t'] + list(args),
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          universal_newlines=True)
-    if proc.returncode:
-        fail('Ninja graph query failed: ' + ' '.join(args) + '\n' + proc.stderr)
-    return proc.stdout
+    # subprocess may synthesize status 0 on ECHILD when SIGCHLD is ignored or
+    # SA_NOCLDWAIT is set. Use waitpid directly and reject unavailable status.
+    stdout_read, stdout_write = os.pipe()
+    try:
+        stderr_read, stderr_write = os.pipe()
+    except OSError:
+        os.close(stdout_read)
+        os.close(stdout_write)
+        raise
+    try:
+        child = os.fork()
+    except OSError:
+        for fd in (stdout_read, stdout_write, stderr_read, stderr_write):
+            os.close(fd)
+        raise
+    if child == 0:
+        try:
+            os.close(stdout_read)
+            os.close(stderr_read)
+            os.dup2(stdout_write, 1)
+            os.dup2(stderr_write, 2)
+            os.close(stdout_write)
+            os.close(stderr_write)
+            os.execv(ninja_program, [ninja_program, '-C', str(build), '-t'] + list(args))
+        except BaseException as exc:
+            try:
+                os.write(2, ('Ninja exec failed: ' + str(exc) + '\n').encode('utf-8', 'replace'))
+            finally:
+                os._exit(127)
+    os.close(stdout_write)
+    os.close(stderr_write)
+    streams = {stdout_read: bytearray(), stderr_read: bytearray()}
+    read_error = None
+    try:
+        with selectors.DefaultSelector() as selector:
+            for fd in streams:
+                selector.register(fd, selectors.EVENT_READ)
+            while selector.get_map():
+                for key, _ in selector.select():
+                    chunk = os.read(key.fd, 65536)
+                    if chunk:
+                        streams[key.fd].extend(chunk)
+                    else:
+                        selector.unregister(key.fd)
+    except OSError as exc:
+        read_error = exc
+    finally:
+        os.close(stdout_read)
+        os.close(stderr_read)
+    try:
+        waited, status = os.waitpid(child, 0)
+    except ChildProcessError:
+        fail('Ninja child status unavailable (ECHILD): ' + ' '.join(args))
+    if waited != child:
+        fail('Ninja child status did not match the requested process')
+    if read_error is not None:
+        fail('Ninja graph query output could not be read: ' + str(read_error))
+    if not os.WIFEXITED(status):
+        fail('Ninja child did not exit normally: ' + ' '.join(args))
+    if os.WEXITSTATUS(status) != 0:
+        fail('Ninja graph query failed with exit status ' + str(os.WEXITSTATUS(status)) +
+             ': ' + ' '.join(args) + '\n' + streams[stderr_read].decode('utf-8'))
+    return streams[stdout_read].decode('utf-8')
 
 
 def query_inputs(ninja_program, build, node, rule_prefix):
@@ -260,6 +317,8 @@ def main():
             fail('duplicate compile DB target object: ' + output)
         seen.add(obj_id)
         graph_obj, node, pp, graph_source, source_dir_id = expected[obj_id]
+        if output != node:
+            fail('noncanonical compile DB object spelling: ' + output)
         if obj != graph_obj:
             fail('compile DB object path differs from Ninja object: ' + output)
         source = real_file(row['file'], build, 'compile DB source file')
@@ -289,6 +348,9 @@ def main():
     if seen != set(expected):
         missing = [str(expected[x][0]) for x in set(expected) - seen]
         fail('missing compile DB target object(s): ' + ', '.join(sorted(missing)))
+    for obj_id in sorted(seen, key=lambda x: expected[x][1]):
+        print('VALIDATED_OBJECT=' + expected[obj_id][1])
+    print('VALIDATED_OBJECT_COUNT=' + str(len(seen)))
     print(args.target + ': graph, compiler commands and path identities verified for ' + str(len(seen)) + ' object(s)')
 
 

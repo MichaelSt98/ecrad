@@ -47,8 +47,12 @@ The host-only `*_module_search_guard` tests check NVHPC's generated commands
 and include order. An independent Ninja link graph supplies the exact target
 object set; missing or duplicate compile-database records fail. The guard
 binds existing source, object, preprocessor and `.ddi` records to the graph
-and actual Ninja compiler command. Include and module directories are checked
-by realpath and Linux device/inode identity, including aliases. It reads each
+and actual Ninja compiler command. Noncanonical compile-database object
+spellings are rejected, and the import scanner consumes exactly the validated
+object set with matching counts. Ninja child status is obtained with POSIX
+`waitpid`; unavailable status, signals and nonzero exits fail. Include and
+module directories are checked by realpath and Linux device/inode identity,
+including aliases. It reads each
 Ninja `.ddi` generated from preprocessed source and checks every required
 module name, case-insensitively, against the source and test-output directories.
 Missing or inconsistent records fail the guard. For a test with local modules,
@@ -60,7 +64,11 @@ checked by later guard runs, including incremental builds.
 records and both allowed and rejected local-module cases, including replacement
 of a recorded local module. When the tile test is enabled,
 `ecrad_acc_module_graph_selftest_*` also tests missing/duplicate real copied
-records, forged paths and native/private directory aliases. The shared gas test
+records, forged paths and native/private directory aliases.
+`ecrad_acc_module_alias_selftest_*` copies real blocked-tiles sources and
+records to check a single proc-fd object alias alongside a source-specific
+stale module. `ecrad_acc_module_child_status_selftest_*` checks a real exit 7,
+signal termination, ignored SIGCHLD and SA_NOCLDWAIT. The shared gas test
 also checks a private-only type component at compile time. The
 `ecrad_acc_gas_link_guard_*` tests inspect the link map and executable symbol
 table to verify that the private gas and gas-constants objects were selected.
@@ -79,7 +87,9 @@ paths at guard time; they do not attest compiler built-in/startup search paths,
 arbitrary environment options, concurrent tampering or local-module contents
 before the post-link snapshot. Use a clean build with the same environment for
 configure, build and test. This is not a security guarantee for arbitrary build
-trees or a check for unrelated, unimported stale files.
+trees, arbitrary process tampering or unrelated, unimported stale files. The
+SA_NOCLDWAIT test fixture additionally requires Linux/glibc x86-64; unsupported
+platforms fail that fixture rather than silently skipping it.
 
 Example, using a compiler-compatible NetCDF and NVHPC 24.5:
 

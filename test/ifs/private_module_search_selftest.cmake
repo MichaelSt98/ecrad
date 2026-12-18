@@ -117,13 +117,27 @@ function( check_case name module_dir first second allow local mode expected )
     if( mode STREQUAL "missing-manifest" )
         set( manifest "${ROOT}/never-created-manifest.sha256" )
     endif()
+    set( graph_helper "${GRAPH_CHECK}" )
+    if( mode STREQUAL "empty-graph" )
+        set( graph_helper "${ROOT}/empty-graph.py" )
+        file( WRITE "${graph_helper}" "pass\n" )
+    elseif( mode STREQUAL "partial-graph" )
+        set( graph_helper "${ROOT}/partial-graph.py" )
+        file( WRITE "${graph_helper}" "print('VALIDATED_OBJECT_COUNT=1')\n" )
+    elseif( mode STREQUAL "wrong-set-graph" )
+        set( graph_helper "${ROOT}/wrong-set-graph.py" )
+        file( WRITE "${graph_helper}" "print('VALIDATED_OBJECT=openacc.dp/CMakeFiles/${target}.dir/wrong.o')\nprint('VALIDATED_OBJECT_COUNT=1')\n" )
+    elseif( mode STREQUAL "duplicate-set-graph" )
+        set( graph_helper "${ROOT}/duplicate-set-graph.py" )
+        file( WRITE "${graph_helper}" "print('VALIDATED_OBJECT=${object}')\nprint('VALIDATED_OBJECT=${object}')\nprint('VALIDATED_OBJECT_COUNT=2')\n" )
+    endif()
     execute_process( COMMAND "${CMAKE_COMMAND}"
         "-DCOMPILE_DB=${ROOT}/${name}.json" "-DTARGET_NAME=${target}" "-DOUTPUT_DIR=${output}"
         "-DFIRST_INCLUDE=${first_expected}" "-DPRIVATE_MODULE=${private}"
         "-DNATIVE_DP=${native_dp}" "-DNATIVE_SP=${native_sp}" "-DALLOW_LOCAL_MODULES=${allow}"
         "-DLOCAL_MANIFEST=${manifest}" "-DCAPTURE_LOCAL_MANIFEST=${capture}"
         "-DBUILD_DIR=${ROOT}" "-DPROGRAM=${program}" "-DNINJA=${NINJA}" "-DCOMPILER=${COMPILER}"
-        "-DPYTHON=${PYTHON}" "-DGRAPH_CHECK=${GRAPH_CHECK}"
+        "-DPYTHON=${PYTHON}" "-DGRAPH_CHECK=${graph_helper}"
         -P "${CHECK}" RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err )
     if( expected STREQUAL "pass" )
         if( NOT result STREQUAL "0" )
@@ -136,6 +150,10 @@ function( check_case name module_dir first second allow local mode expected )
 endfunction()
 
 check_case( correct "${output}" "${private}" "${ROOT}" OFF OFF normal pass )
+check_case( empty_graph "${output}" "${private}" "${ROOT}" OFF OFF empty-graph "missing or inconsistent validated object" )
+check_case( partial_graph "${output}" "${private}" "${ROOT}" OFF OFF partial-graph "missing or inconsistent validated object" )
+check_case( wrong_set_graph "${output}" "${private}" "${ROOT}" OFF OFF wrong-set-graph "unvalidated or duplicate import-scan" )
+check_case( duplicate_set_graph "${output}" "${private}" "${ROOT}" OFF OFF duplicate-set-graph "duplicate validated object" )
 check_case( native_output "${native_dp}" "${private}" "${ROOT}" OFF OFF normal "wrong NVHPC -module" )
 check_case( native_first "${output}" "${native_dp}" "${private}" OFF OFF normal "private include order/root is invalid" )
 check_case( native_later "${output}" "${private}" "${native_sp}" OFF OFF normal "native module include is present" )

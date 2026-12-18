@@ -181,6 +181,12 @@ if( HAVE_TESTS )
             -P "${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_selftest.cmake" )
     set_tests_properties( ecrad_acc_module_search_selftest_${PREC} PROPERTIES
         LABELS "accelerator;experimental;host-only" )
+    add_test( NAME ecrad_acc_module_child_status_selftest_${PREC}
+        COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/ifs/private_module_child_status_selftest.py"
+            --graph-check "${PROJECT_SOURCE_DIR}/test/ifs/private_module_graph_check.py"
+            --root "${CMAKE_CURRENT_BINARY_DIR}/module-child-status-selftest" )
+    set_tests_properties( ecrad_acc_module_child_status_selftest_${PREC} PROPERTIES
+        LABELS "accelerator;experimental;host-only" )
     if( ECRAD_PRIVATE_OPENACC_TILE_TEST )
         add_test( NAME ecrad_acc_module_graph_selftest_${PREC}
             COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/ifs/private_module_graph_selftest.py"
@@ -199,6 +205,18 @@ if( HAVE_TESTS )
                 --alternate-source "${PROJECT_SOURCE_DIR}/test/gas/gas_assert_units.F90"
                 --root "${CMAKE_CURRENT_BINARY_DIR}/module-graph-selftest" )
         set_tests_properties( ecrad_acc_module_graph_selftest_${PREC} PROPERTIES
+            LABELS "accelerator;experimental;host-only" )
+        add_test( NAME ecrad_acc_module_alias_selftest_${PREC}
+            COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/ifs/private_module_alias_selftest.py"
+                --db "${CMAKE_BINARY_DIR}/compile_commands.json" --build "${CMAKE_BINARY_DIR}"
+                --tile-target "ecrad_acc_blocked_tiles_${PREC}"
+                --tile-output "${tile_test_module}"
+                --tile-manifest "${CMAKE_CURRENT_BINARY_DIR}/ecrad_acc_blocked_tiles_${PREC}_local_modules.sha256"
+                --private "${acc_module}" --ninja "${CMAKE_MAKE_PROGRAM}" --compiler "${CMAKE_Fortran_COMPILER}"
+                --cmake "${CMAKE_COMMAND}" --check "${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_check.cmake"
+                --graph-check "${PROJECT_SOURCE_DIR}/test/ifs/private_module_graph_check.py"
+                --root "${CMAKE_CURRENT_BINARY_DIR}/module-alias-selftest" )
+        set_tests_properties( ecrad_acc_module_alias_selftest_${PREC} PROPERTIES
             LABELS "accelerator;experimental;host-only" )
     endif()
 endif()
