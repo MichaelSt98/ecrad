@@ -69,7 +69,8 @@ contains
 #endif
     else
 #ifdef __PGI
-      stop 'Error in radiation scheme'
+      write(nulerr,'(a)') 'Error in radiation scheme'
+      stop 1
 #else
       error stop 'Error in radiation scheme'
 #endif

@@ -89,6 +89,35 @@ target_link_libraries( ecrad_acc_radiation.${PREC} PRIVATE ecrad_acc_settings.${
     ecrad_acc_aux.${PREC} ecrad_acc_utilities.${PREC} ecrad_acc_rrtmg.${PREC} NetCDF::NetCDF_Fortran
     OpenACC::OpenACC_Fortran )
 
+# Exercise the exact private utility and radiation objects used in the image,
+# with no device required. The image's version script hides Fortran symbols, so
+# these probes link its private static/object libraries, not its exported DSO.
+if( HAVE_TESTS )
+    set( abort_probe ecrad_acc_abort_probe_${PREC} )
+    add_executable( ${abort_probe} "${PROJECT_SOURCE_DIR}/test/ifs/private_abort_probe.F90" )
+    set( abort_module "${CMAKE_CURRENT_BINARY_DIR}/module_abort_test" )
+    file( MAKE_DIRECTORY "${abort_module}" )
+    set_target_properties( ${abort_probe} PROPERTIES Fortran_MODULE_DIRECTORY "${abort_module}" )
+    target_link_libraries( ${abort_probe} PRIVATE ecrad_acc_settings.${PREC}
+        ecrad_acc_radiation.${PREC} OpenACC::OpenACC_Fortran )
+    foreach( mode noarg message flux )
+        add_test( NAME ecrad_acc_abort_${mode}_${PREC}
+            COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:${abort_probe}>"
+                "-DMODE=${mode}" "-DEXPECT_KIND=${mode}"
+                -P "${PROJECT_SOURCE_DIR}/test/ifs/private_abort_check.cmake" )
+        set_tests_properties( ecrad_acc_abort_${mode}_${PREC} PROPERTIES
+            ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=;NVCOMPILER_ACC_NOTIFY=3"
+            LABELS "accelerator;experimental;host-only" )
+    endforeach()
+    add_test( NAME ecrad_acc_abort_checker_selftest_${PREC}
+        COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:${abort_probe}>"
+            "-DCHECK=${PROJECT_SOURCE_DIR}/test/ifs/private_abort_check.cmake"
+            -P "${PROJECT_SOURCE_DIR}/test/ifs/private_abort_checker_selftest.cmake" )
+    set_tests_properties( ecrad_acc_abort_checker_selftest_${PREC} PROPERTIES
+        ENVIRONMENT "ACC_DEVICE_TYPE=host;CUDA_VISIBLE_DEVICES=;NVCOMPILER_ACC_NOTIFY=3"
+        LABELS "accelerator;experimental;host-only" )
+endif()
+
 # Preserve the donor's inlining boundary while comparing against its saved
 # fields. Libraries must have distinct names for parallel SP and DP builds.
 set( inline_sources

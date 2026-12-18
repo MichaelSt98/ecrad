@@ -1,0 +1,45 @@
+# Private-image host abort checks
+
+The no-FIAT `__PGI` no-argument branch preserves the generic error message but
+now exits with status 1 instead of the zero status observed with NVHPC 24.5's
+character `STOP`. Its existing `nulout` flush remains in place. FIAT and the
+other compiler branches are unchanged.
+
+With `ECRAD_ENABLE_PRIVATE_OPENACC=ON` and tests enabled, CTest registers
+`ecrad_acc_abort_{noarg,message,flux}_<precision>` and
+`ecrad_acc_abort_checker_selftest_<precision>`. The first two call the private
+`radiation_abort` directly; `flux` exercises the private flux allocator's
+missing-LW-spectral-size error, a real non-gas no-argument caller. The wrapper
+requires a normal nonzero exit and the expected diagnostic. For flux it also
+requires the generic abort diagnostic. It captures stdout and stderr separately
+and does not assert their relative order.
+
+The checker self-test requires rejection of a zero exit, wrong diagnostic,
+SIGSEGV and a synthetic kernel-launch notification, and acceptance of a
+matching normal nonzero exit. These deliberately synthetic cases test the
+checker, not `radiation_abort` itself. On the
+Linux-only private backend, tests hide visible NVIDIA devices, set
+`ACC_DEVICE_TYPE=host`, enable NVHPC launch notifications and reject a kernel
+launch notification. They do not establish device execution or performance.
+
+The probes link the same private radiation static archive and utility/auxiliary
+objects used by the private image. The image's version script hides its Fortran
+symbols, so these tests do not call the hidden utility through the exported
+shared library. The shared image must also be built to validate its link.
+The native no-FIAT utility is separate and is not changed here. These tests are
+CMake/CTest-only, not part of `make test`.
+
+The private-stack parent `8cedad94` predates the published native fix
+`35580051`; without that separate dependency, its no-OpenACC NVHPC gas-abort
+tests still expose the native exit-zero bug. This branch does not import it.
+
+Example, using a compiler-compatible NetCDF and NVHPC 24.5:
+
+```sh
+cmake -G Ninja -S . -B <build> -DCMAKE_BUILD_TYPE=Debug \
+  -DENABLE_FIAT=OFF -DENABLE_SINGLE_PRECISION=ON -DENABLE_TESTS=ON \
+  -DECRAD_ENABLE_PRIVATE_OPENACC=ON -DECRAD_PRIVATE_OPENACC_ARCH=cc80
+cmake --build <build> --target ecrad_acc_abort_probe_dp ecrad_acc_abort_probe_sp \
+  ecrad_private_acc.dp ecrad_private_acc.sp --parallel
+ctest --test-dir <build> -R '^ecrad_acc_abort_' --output-on-failure
+```

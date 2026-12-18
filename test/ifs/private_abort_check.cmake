@@ -1,0 +1,37 @@
+# (C) Copyright 2026- ECMWF.
+# This software is licensed under the Apache Licence Version 2.0; see COPYING.
+if( MODE STREQUAL "fake-crash" )
+    # This synthetic SIGSEGV should not leave a core file in a user's build.
+    # exec preserves the signal result observed by execute_process.
+    execute_process( COMMAND /bin/sh -c "ulimit -c 0; exec \"$1\" \"$2\"" sh "${PROGRAM}" "${MODE}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err )
+else()
+    execute_process( COMMAND "${PROGRAM}" "${MODE}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err )
+endif()
+set( output "${out}\n${err}" )
+if( NOT "${result}" MATCHES "^[0-9]+$" OR "${result}" STREQUAL "0" )
+    message( FATAL_ERROR "${MODE}: expected normal nonzero exit; got ${result}\n${output}" )
+endif()
+if( output MATCHES "UNEXPECTED ABORT RETURN" )
+    message( FATAL_ERROR "${MODE}: unexpected return\n${output}" )
+endif()
+if( EXPECT_KIND STREQUAL "message" )
+    set( expected "private abort control message" )
+else()
+    set( expected "Error in radiation scheme" )
+endif()
+string( FIND "${output}" "${expected}" found )
+if( found EQUAL -1 )
+    message( FATAL_ERROR "${MODE}: missing expected diagnostic: ${expected}\n${output}" )
+endif()
+if( EXPECT_KIND STREQUAL "flux" )
+    string( FIND "${output}" "number of LW spectral points to save not yet defined" found )
+    if( found EQUAL -1 )
+        message( FATAL_ERROR "${MODE}: missing flux diagnostic\n${output}" )
+    endif()
+endif()
+string( TOLOWER "${output}" lower_output )
+if( lower_output MATCHES "launch[^\n]*kernel" )
+    message( FATAL_ERROR "${MODE}: unexpected device kernel launch\n${output}" )
+endif()

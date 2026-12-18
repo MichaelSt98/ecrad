@@ -1,0 +1,26 @@
+# (C) Copyright 2026- ECMWF.
+# This software is licensed under the Apache Licence Version 2.0; see COPYING.
+foreach( mode fake-good fake-zero fake-wrong fake-crash fake-launch )
+    execute_process( COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${PROGRAM}" "-DMODE=${mode}"
+        -DEXPECT_KIND=noarg -P "${CHECK}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err )
+    if( mode STREQUAL "fake-good" )
+        if( NOT "${result}" STREQUAL "0" )
+            message( FATAL_ERROR "checker rejected valid fixture: ${out}${err}" )
+        endif()
+    else()
+        if( NOT "${result}" MATCHES "^[0-9]+$" OR "${result}" STREQUAL "0" )
+            message( FATAL_ERROR "checker did not reject ${mode}: ${result}\n${out}${err}" )
+        endif()
+        if( mode STREQUAL "fake-wrong" )
+            set( expected "missing expected diagnostic" )
+        elseif( mode STREQUAL "fake-launch" )
+            set( expected "unexpected device kernel launch" )
+        else()
+            set( expected "expected normal nonzero exit" )
+        endif()
+        if( NOT "${out}${err}" MATCHES "${expected}" )
+            message( FATAL_ERROR "checker rejected ${mode} for the wrong reason: ${out}${err}" )
+        endif()
+    endif()
+endforeach()
