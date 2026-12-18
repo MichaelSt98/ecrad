@@ -4,6 +4,24 @@
 # they provide the actual per-source USE and target-local module providers.
 # Fail closed if those records are unavailable or inconsistent.
 cmake_minimum_required( VERSION 3.25 )
+# Independently compare every unique compile-db object with Ninja's link graph,
+# preprocessor graph and actual compiler command. This Linux/NVHPC/Ninja check
+# also resolves directories by realpath and device/inode before this script
+# reads the compiler-generated module dependency records.
+execute_process( COMMAND "${PYTHON}" -B "${GRAPH_CHECK}"
+    --db "${COMPILE_DB}" --target "${TARGET_NAME}" --program "${PROGRAM}"
+    --build "${BUILD_DIR}" --private "${PRIVATE_MODULE}" --output "${OUTPUT_DIR}"
+    --first "${FIRST_INCLUDE}" --native-dp "${NATIVE_DP}" --native-sp "${NATIVE_SP}"
+    --ninja "${NINJA}" --compiler "${COMPILER}" --allow-local "${ALLOW_LOCAL_MODULES}"
+    RESULT_VARIABLE graph_status OUTPUT_VARIABLE graph_output ERROR_VARIABLE graph_error )
+if( NOT graph_status STREQUAL "0" )
+    message( FATAL_ERROR "${TARGET_NAME}: graph/path identity guard failed: ${graph_output}${graph_error}" )
+endif()
+foreach( path_var OUTPUT_DIR FIRST_INCLUDE PRIVATE_MODULE NATIVE_DP NATIVE_SP )
+    if( IS_DIRECTORY "${${path_var}}" )
+        file( REAL_PATH "${${path_var}}" ${path_var} )
+    endif()
+endforeach()
 file( READ "${COMPILE_DB}" database )
 string( JSON count LENGTH "${database}" )
 if( count EQUAL 0 )
@@ -28,6 +46,7 @@ foreach( index RANGE 0 ${last} )
     string( JSON directory GET "${database}" ${index} directory )
     string( JSON source GET "${database}" ${index} file )
     get_filename_component( source "${source}" ABSOLUTE BASE_DIR "${directory}" )
+    file( REAL_PATH "${source}" source )
     get_filename_component( source_dir "${source}" DIRECTORY )
     get_filename_component( dependency_file "${object}.ddi" ABSOLUTE BASE_DIR "${directory}" )
     if( NOT EXISTS "${dependency_file}" )
@@ -81,6 +100,8 @@ foreach( index RANGE 0 ${last} )
             get_filename_component( module_path "${module_path}" ABSOLUTE BASE_DIR "${directory}" )
             get_filename_component( module_parent "${module_path}" DIRECTORY )
             get_filename_component( module_name "${module_path}" NAME )
+            file( REAL_PATH "${module_parent}" module_parent )
+            set( module_path "${module_parent}/${module_name}" )
             string( TOLOWER "${module_name}" module_name )
             list( FIND local_modules "${name}" duplicate )
             if( NOT module_parent STREQUAL OUTPUT_DIR OR NOT module_name STREQUAL name OR NOT duplicate EQUAL -1 )
@@ -109,9 +130,11 @@ foreach( index RANGE 0 ${last} )
     foreach( arg IN LISTS arguments )
         if( pending STREQUAL "module" )
             get_filename_component( module_dir "${arg}" ABSOLUTE BASE_DIR "${directory}" )
+            file( REAL_PATH "${module_dir}" module_dir )
             set( pending "" )
         elseif( pending STREQUAL "include" )
             get_filename_component( include_dir "${arg}" ABSOLUTE BASE_DIR "${directory}" )
+            file( REAL_PATH "${include_dir}" include_dir )
             list( APPEND includes "${include_dir}" )
             set( pending "" )
         elseif( arg STREQUAL "-module" )
@@ -120,6 +143,7 @@ foreach( index RANGE 0 ${last} )
             set( pending "include" )
         elseif( arg MATCHES "^-I(.+)$" )
             get_filename_component( include_dir "${CMAKE_MATCH_1}" ABSOLUTE BASE_DIR "${directory}" )
+            file( REAL_PATH "${include_dir}" include_dir )
             list( APPEND includes "${include_dir}" )
         endif()
     endforeach()

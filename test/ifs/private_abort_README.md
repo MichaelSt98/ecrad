@@ -44,24 +44,42 @@ tests explicitly include and depend on the matching private radiation target;
 the blocked-tiles test instead builds its own isolated helper modules.
 
 The host-only `*_module_search_guard` tests check NVHPC's generated commands
-and include order. They read each Ninja `.ddi` file generated from preprocessed
-source and check every required module name, case-insensitively, against the
-source and test-output directories. Missing or inconsistent dependency records
-fail the guard. For a test with local modules, only providers recorded for that
-target at their exact generated output paths are exempted. Their hashes are
-recorded after the test executable links and checked by later guard runs,
-including incremental builds. This relies on the build system to generate
-the files before that snapshot; it does not claim to detect unrelated,
-unimported stale files or tampering before the snapshot.
+and include order. An independent Ninja link graph supplies the exact target
+object set; missing or duplicate compile-database records fail. The guard
+binds existing source, object, preprocessor and `.ddi` records to the graph
+and actual Ninja compiler command. Include and module directories are checked
+by realpath and Linux device/inode identity, including aliases. It reads each
+Ninja `.ddi` generated from preprocessed source and checks every required
+module name, case-insensitively, against the source and test-output directories.
+Missing or inconsistent records fail the guard. For a test with local modules,
+only providers recorded for that target at their exact generated output paths
+are exempted. Their hashes are recorded after the test executable links and
+checked by later guard runs, including incremental builds.
 `ecrad_acc_module_search_selftest_*` checks mixed-case `radiation_config`,
 `radiation_flux`, `radiation_thermodynamics`, native search order, missing
 records and both allowed and rejected local-module cases, including replacement
-of a recorded local module. The shared gas test
+of a recorded local module. When the tile test is enabled,
+`ecrad_acc_module_graph_selftest_*` also tests missing/duplicate real copied
+records, forged paths and native/private directory aliases. The shared gas test
 also checks a private-only type component at compile time. The
 `ecrad_acc_gas_link_guard_*` tests inspect the link map and executable symbol
 table to verify that the private gas and gas-constants objects were selected.
 These are test-only build changes; they do not alter installed modules or the
 private DSO's public interface.
+
+These guards require Linux, single-config Ninja with `-t commands -s`, NVHPC,
+and a Python 3.6+ standard-library interpreter. Compiler launchers, response
+files, unsupported include/module flag forms and source-file symlinks across
+directories fail closed. Environment include directories must exist, must not
+alias a native module directory, and must not contain imported modules;
+`NVFORTRANFLAGS` is unsupported. Paths containing semicolons or newlines and
+filesystems without stable inode identities are unsupported. The checks trust
+the Ninja graph, compiler executable and `.ddi` records, and inspect environment
+paths at guard time; they do not attest compiler built-in/startup search paths,
+arbitrary environment options, concurrent tampering or local-module contents
+before the post-link snapshot. Use a clean build with the same environment for
+configure, build and test. This is not a security guarantee for arbitrary build
+trees or a check for unrelated, unimported stale files.
 
 Example, using a compiler-compatible NetCDF and NVHPC 24.5:
 

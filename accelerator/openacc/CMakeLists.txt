@@ -46,6 +46,16 @@ if( ECRAD_PRIVATE_OPENACC_ARCH )
     target_link_options( ecrad_acc_settings.${PREC} INTERFACE "-gpu=${ECRAD_PRIVATE_OPENACC_ARCH}" )
 endif()
 
+# The host-only guard uses Ninja graph queries and Python's standard library
+# to verify target identity and Linux device/inode path identity. It does not
+# add a Python or Ninja dependency to the installed private image.
+if( HAVE_TESTS )
+    if( NOT CMAKE_GENERATOR STREQUAL "Ninja" )
+        message( FATAL_ERROR "Private test module guards require the single-config Ninja generator" )
+    endif()
+    find_package( Python3 3.6 REQUIRED COMPONENTS Interpreter )
+endif()
+
 # NVHPC searches -module before -I. Never let a private test inherit the
 # native radiation.<precision>/module output directory, even when both images
 # are built together. Each test has its own output directory and checks its
@@ -62,6 +72,10 @@ function( ecrad_acc_test_module_guard target module_dir first_include allow_loca
         "-DFIRST_INCLUDE=${first_include}" "-DPRIVATE_MODULE=${acc_module}"
         "-DNATIVE_DP=${PROJECT_BINARY_DIR}/radiation.dp/module"
         "-DNATIVE_SP=${PROJECT_BINARY_DIR}/radiation.sp/module"
+        "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DPROGRAM=$<TARGET_FILE:${target}>"
+        "-DNINJA=${CMAKE_MAKE_PROGRAM}" "-DCOMPILER=${CMAKE_Fortran_COMPILER}"
+        "-DPYTHON=${Python3_EXECUTABLE}"
+        "-DGRAPH_CHECK=${PROJECT_SOURCE_DIR}/test/ifs/private_module_graph_check.py"
         "-DALLOW_LOCAL_MODULES=${allow_local_modules}"
         "-DLOCAL_MANIFEST=${CMAKE_CURRENT_BINARY_DIR}/${target}_local_modules.sha256" )
     if( allow_local_modules )
@@ -160,10 +174,33 @@ if( HAVE_TESTS )
     add_test( NAME ecrad_acc_module_search_selftest_${PREC}
         COMMAND "${CMAKE_COMMAND}"
             "-DCHECK=${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_check.cmake"
+            "-DGRAPH_CHECK=${PROJECT_SOURCE_DIR}/test/ifs/private_module_graph_check.py"
+            "-DNINJA=${CMAKE_MAKE_PROGRAM}" "-DCOMPILER=${CMAKE_Fortran_COMPILER}"
+            "-DPYTHON=${Python3_EXECUTABLE}"
             "-DROOT=${CMAKE_CURRENT_BINARY_DIR}/module-search-selftest"
             -P "${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_selftest.cmake" )
     set_tests_properties( ecrad_acc_module_search_selftest_${PREC} PROPERTIES
         LABELS "accelerator;experimental;host-only" )
+    if( ECRAD_PRIVATE_OPENACC_TILE_TEST )
+        add_test( NAME ecrad_acc_module_graph_selftest_${PREC}
+            COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/ifs/private_module_graph_selftest.py"
+                --db "${CMAKE_BINARY_DIR}/compile_commands.json" --build "${CMAKE_BINARY_DIR}"
+                --abort-target "${abort_probe}" --abort-program "$<TARGET_FILE:${abort_probe}>"
+                --abort-output "${CMAKE_CURRENT_BINARY_DIR}/${abort_probe}_modules"
+                --tile-target "ecrad_acc_blocked_tiles_${PREC}"
+                --tile-program "$<TARGET_FILE:ecrad_acc_blocked_tiles_${PREC}>"
+                --tile-output "${tile_test_module}"
+                --tile-manifest "${CMAKE_CURRENT_BINARY_DIR}/ecrad_acc_blocked_tiles_${PREC}_local_modules.sha256"
+                --private "${acc_module}" --native-dp "${PROJECT_BINARY_DIR}/radiation.dp/module"
+                --native-sp "${PROJECT_BINARY_DIR}/radiation.sp/module"
+                --ninja "${CMAKE_MAKE_PROGRAM}" --compiler "${CMAKE_Fortran_COMPILER}"
+                --cmake "${CMAKE_COMMAND}" --check "${PROJECT_SOURCE_DIR}/test/ifs/private_module_search_check.cmake"
+                --graph-check "${PROJECT_SOURCE_DIR}/test/ifs/private_module_graph_check.py"
+                --alternate-source "${PROJECT_SOURCE_DIR}/test/gas/gas_assert_units.F90"
+                --root "${CMAKE_CURRENT_BINARY_DIR}/module-graph-selftest" )
+        set_tests_properties( ecrad_acc_module_graph_selftest_${PREC} PROPERTIES
+            LABELS "accelerator;experimental;host-only" )
+    endif()
 endif()
 
 # Preserve the donor's inlining boundary while comparing against its saved
