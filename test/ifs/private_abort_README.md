@@ -26,8 +26,9 @@ The probes link the same private radiation static archive and utility/auxiliary
 objects used by the private image. The image's version script hides its Fortran
 symbols, so these tests do not call the hidden utility through the exported
 shared library. The shared image must also be built to validate its link.
-The native no-FIAT utility is separate and is not changed here. These tests are
-CMake/CTest-only, not part of `make test`.
+The private fix alone does not change the separate native no-FIAT utility;
+this integrated review stack also contains the native fix described below.
+These tests are CMake/CTest-only, not part of `make test`.
 
 The private-stack parent `8cedad94` predates the published native fix
 `35580051`; without that separate dependency, its no-OpenACC NVHPC gas-abort
@@ -88,6 +89,8 @@ arbitrary environment options, concurrent tampering or local-module contents
 before the post-link snapshot. Use a clean build with the same environment for
 configure, build and test. This is not a security guarantee for arbitrary build
 trees, arbitrary process tampering or unrelated, unimported stale files. The
+Ninja status check supervises its direct child; a deadline and output bound for
+a hung child or inherited pipe have not been established. The
 SA_NOCLDWAIT test fixture additionally requires Linux/glibc x86-64; unsupported
 platforms fail that fixture rather than silently skipping it.
 
