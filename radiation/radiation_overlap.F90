@@ -164,6 +164,11 @@ contains
            &  + (1.0_jprb - op) &
            &  * (cf_upper+cf_lower-cf_upper*cf_lower)
 
+    ! Near overcast, a rounded single-precision pair_cloud_cover may not
+    ! retain enough precision for this subtraction; later normalization by
+    ! a small clear-region fraction can amplify the error. A stable
+    ! reformulation can change native and donor bit identity and requires
+    ! separate SP/DP scientific validation, including threshold cases.
     ! Clear in both layers
     overlap_matrix(1,1) = 1.0_jprb - pair_cloud_cover
     if (nreg == 2) then
