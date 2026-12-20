@@ -35,3 +35,28 @@ ecbuild_add_test(
 )
 set_target_properties( ecrad_${PREC}_reverse_cloud_cover PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_reverse_gas
+    SOURCES reverse_gas.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+)
+set_target_properties( ecrad_${PREC}_reverse_gas PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_reverse_ecckd
+    SOURCES reverse_ecckd.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+set_target_properties( ecrad_${PREC}_reverse_ecckd PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+# Ordinary unwaived regression for the surface g-point copy-back.
+add_test( NAME ecrad_${PREC}_reverse_ecckd_spectral_output
+    COMMAND $<TARGET_FILE:ecrad_${PREC}_reverse_ecckd> spectral )
+set_tests_properties( ecrad_${PREC}_reverse_ecckd_spectral_output PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    ENVIRONMENT "OMP_NUM_THREADS=1"
+    LABELS "ecrad;executable" )

@@ -646,6 +646,12 @@ contains
       end select
     end if
 
+    ! The surface g-point flux has no vertical dimension; preserve the
+    ! spectral and column ordering when copying it back.
+    if (config%do_lw .and. associated(flux%lw_dn_surf_g)) then
+      flux%lw_dn_surf_g(:,istartcol:iendcol) = flux_rev%lw_dn_surf_g(:,istartcol:iendcol)
+    end if
+
     ! Reorder fluxes
     if (config%do_lw .and. associated(flux%lw_up)) then
       flux%lw_up(istartcol:iendcol,:) &

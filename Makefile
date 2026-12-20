@@ -162,7 +162,7 @@ symlinks: clean-symlinks
 	cd practical && ln -s ../bin/ecrad
 	cd practical && ln -s ../data
 
-test: test_overlap test_ifs test_i3rc test_ckdmip test_reverse_cloud_cover
+test: test_overlap test_ifs test_i3rc test_ckdmip test_reverse_cloud_cover test_reverse_gas test_reverse_ecckd test_reverse_ecckd_spectral_output
 
 # Compile from driver/ so profile module and library paths resolve as usual.
 test_overlap: build
@@ -171,6 +171,18 @@ test_overlap: build
 test_reverse_cloud_cover: libradiation
 	cd driver && $(MAKE) test_reverse_cloud_cover
 	./driver/test_reverse_cloud_cover
+
+test_reverse_gas: libradiation
+	cd driver && $(MAKE) test_reverse_gas
+	./driver/test_reverse_gas
+
+test_reverse_ecckd: libradiation
+	cd driver && $(MAKE) test_reverse_ecckd
+	./driver/test_reverse_ecckd
+
+# Ordinary unwaived surface g-point copy-back regression.
+test_reverse_ecckd_spectral_output: test_reverse_ecckd
+	./driver/test_reverse_ecckd spectral
 
 test_ifs: driver
 	cd test/ifs && $(MAKE) test
@@ -211,4 +223,5 @@ clean-autosaves:
 
 .PHONY: all build help deps clean-deps libifsaux libdummydrhook libutilities libifsrrtm \
 	libradiation driver symlinks clean clean-toplevel test test_overlap test_ifs ifsdriver \
-	test_i3rc test_reverse_cloud_cover clean-tests clean-utilities clean-mods clean-symlinks
+	test_i3rc test_reverse_cloud_cover test_reverse_gas test_reverse_ecckd test_reverse_ecckd_spectral_output \
+	clean-tests clean-utilities clean-mods clean-symlinks
