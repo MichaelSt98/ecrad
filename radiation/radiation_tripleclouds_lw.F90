@@ -177,6 +177,9 @@ contains
 
     integer :: jcol, jlev, jg, jreg, jreg2, ng
 
+    ! The overlap interface indexes cover by global column, even for blocks.
+    real(jprb), allocatable, target :: cover_storage(:)
+    real(jprb), pointer :: overlap_cover(:)
     real(jphook) :: hook_handle
 
     if (lhook) call dr_hook('radiation_tripleclouds_lw:solver_tripleclouds_lw',0,hook_handle)
@@ -194,6 +197,16 @@ contains
          &  cloud%fraction, cloud%fractional_std, region_fracs, &
          &  od_scaling, config%cloud_fraction_threshold)
 
+    ! Do not read cover on entry: only active columns are defined by overlap.
+    nullify(overlap_cover)
+    if (associated(flux%cloud_cover_lw)) then
+      if (lbound(flux%cloud_cover_lw,1) == 1) then
+        overlap_cover => flux%cloud_cover_lw
+      else
+        allocate(cover_storage(1:iendcol))
+        overlap_cover => cover_storage
+      end if
+    end if
     ! Compute wavelength-independent overlap matrices u_matrix and v_matrix
     call calc_overlap_matrices(nlev,nregions,istartcol,iendcol, &
          &  region_fracs, cloud%overlap_param, &
@@ -201,7 +214,10 @@ contains
          &  decorrelation_scaling=config%cloud_inhom_decorr_scaling, &
          &  cloud_fraction_threshold=config%cloud_fraction_threshold, &
          &  use_beta_overlap=config%use_beta_overlap, &
-         &  cloud_cover=flux%cloud_cover_lw)
+         &  cloud_cover=overlap_cover)
+    if (allocated(cover_storage)) then
+      flux%cloud_cover_lw(istartcol:iendcol) = cover_storage(istartcol:iendcol)
+    end if
 
     ! Main loop over columns
     do jcol = istartcol, iendcol
