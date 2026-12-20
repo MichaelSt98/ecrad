@@ -26,3 +26,12 @@ ecbuild_add_test(
 )
 set_target_properties( ecrad_${PREC}_overlap_cover_blocks PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_reverse_cloud_cover
+    SOURCES reverse_cloud_cover.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+set_target_properties( ecrad_${PREC}_reverse_cloud_cover PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )

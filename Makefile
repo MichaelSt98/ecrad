@@ -134,7 +134,7 @@ clean-deps:
 libifs: libradiation
 	cd ifs && $(MAKE)
 
-libifsaux:
+libifsaux: | directories
 	cd ifsaux && $(MAKE)
 
 libdummydrhook: libifsaux
@@ -162,12 +162,15 @@ symlinks: clean-symlinks
 	cd practical && ln -s ../bin/ecrad
 	cd practical && ln -s ../data
 
-test: test_overlap test_ifs test_i3rc test_ckdmip
+test: test_overlap test_ifs test_i3rc test_ckdmip test_reverse_cloud_cover
 
 # Compile from driver/ so profile module and library paths resolve as usual.
 test_overlap: build
 	cd driver && $(FC) $(FCFLAGS) ../test/cloud_cover/overlap_cover_blocks.F90 $(LIBS) -o ../bin/test_overlap_cover_blocks
 	./bin/test_overlap_cover_blocks
+test_reverse_cloud_cover: libradiation
+	cd driver && $(MAKE) test_reverse_cloud_cover
+	./driver/test_reverse_cloud_cover
 
 test_ifs: driver
 	cd test/ifs && $(MAKE) test
@@ -208,4 +211,4 @@ clean-autosaves:
 
 .PHONY: all build help deps clean-deps libifsaux libdummydrhook libutilities libifsrrtm \
 	libradiation driver symlinks clean clean-toplevel test test_overlap test_ifs ifsdriver \
-	test_i3rc clean-tests clean-utilities clean-mods clean-symlinks
+	test_i3rc test_reverse_cloud_cover clean-tests clean-utilities clean-mods clean-symlinks
