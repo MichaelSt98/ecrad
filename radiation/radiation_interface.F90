@@ -522,7 +522,8 @@ contains
     use parkind1, only : jprb
 
     use radiation_io,             only : nulout
-    use radiation_config,         only : config_type
+    use radiation_config,         only : config_type, ISolverMcICA, &
+         &  ISolverSpartacus, ISolverTripleclouds
     use radiation_single_level,   only : single_level_type
     use radiation_thermodynamics, only : thermodynamics_type
     use radiation_gas,            only : gas_type
@@ -552,6 +553,7 @@ contains
 
     ! Start and end levels for aerosol data
     integer :: istartlev, iendlev
+    integer :: jcol
 
     if (config%iverbose >= 2) then
       write(nulout,'(a)') 'Reversing arrays to be in order of increasing pressure'
@@ -560,7 +562,14 @@ contains
     ! Allocate reversed arrays
     call thermodynamics_rev%allocate(ncol, nlev)
     call cloud_rev%allocate(ncol, nlev)
-    call flux_rev%allocate(config, istartcol, iendcol, nlev)
+    ! Some solver routines use global column indices with assumed-shape
+    ! flux arrays, whose dummy lower bound is one.
+    call flux_rev%allocate(config, 1, iendcol, nlev)
+    if (config%do_clouds) then
+      ! cloud%allocate does not allocate this optional field, but the
+      ! reversed structure needs storage for its value or a zero default.
+      allocate(cloud_rev%inv_cloud_effective_size(ncol,nlev))
+    end if
     if (associated(aerosol%mixing_ratio)) then
       istartlev = nlev + 1 - aerosol%iendlev
       iendlev   = nlev + 1 - aerosol%istartlev
@@ -615,8 +624,30 @@ contains
          &  config, single_level, thermodynamics_rev, gas_rev, &
          &  cloud_rev, aerosol_rev, flux_rev)
 
+    ! Cloud cover has no vertical dimension. Only copy values actually
+    ! written by the selected solver; other solvers leave it unchanged.
+    if (config%do_lw .and. associated(flux%cloud_cover_lw)) then
+      select case (config%i_solver_lw)
+      case (ISolverMcICA, ISolverSpartacus, ISolverTripleclouds)
+        flux%cloud_cover_lw(istartcol:iendcol) = flux_rev%cloud_cover_lw(istartcol:iendcol)
+      end select
+    end if
+    if (config%do_sw .and. associated(flux%cloud_cover_sw)) then
+      select case (config%i_solver_sw)
+      case (ISolverSpartacus, ISolverTripleclouds)
+        flux%cloud_cover_sw(istartcol:iendcol) = flux_rev%cloud_cover_sw(istartcol:iendcol)
+      case (ISolverMcICA)
+        ! The native shortwave McICA solver skips the cover at night.
+        do jcol = istartcol, iendcol
+          if (single_level%cos_sza(jcol) > 0.0_jprb) then
+            flux%cloud_cover_sw(jcol) = flux_rev%cloud_cover_sw(jcol)
+          end if
+        end do
+      end select
+    end if
+
     ! Reorder fluxes
-    if (associated(flux%lw_up)) then
+    if (config%do_lw .and. associated(flux%lw_up)) then
       flux%lw_up(istartcol:iendcol,:) &
            &  = flux_rev%lw_up(istartcol:iendcol,nlev+1:1:-1)
       flux%lw_dn(istartcol:iendcol,:) &
@@ -628,7 +659,7 @@ contains
              &  = flux_rev%lw_dn_clear(istartcol:iendcol,nlev+1:1:-1)
       end if
     end if
-    if (associated(flux%sw_up)) then
+    if (config%do_sw .and. associated(flux%sw_up)) then
       flux%sw_up(istartcol:iendcol,:) &
            &  = flux_rev%sw_up(istartcol:iendcol,nlev+1:1:-1)
       flux%sw_dn(istartcol:iendcol,:) &
