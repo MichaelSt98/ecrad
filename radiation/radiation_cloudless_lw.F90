@@ -168,8 +168,8 @@ contains
       ! Compute the longwave derivatives needed by Hogan and Bozzo
       ! (2015) approximate radiation update scheme
       if (config%do_lw_derivatives) then
-        call calc_lw_derivatives_ica(ng, nlev, jcol, transmittance, flux_up(:,nlev+1), &
-             &                       flux%lw_derivatives)
+        call calc_lw_derivatives_ica(ng, nlev, 1, transmittance, flux_up(:,nlev+1), &
+             &                       flux%lw_derivatives(jcol:jcol,1:nlev+1))
        end if
 
     end do

@@ -385,12 +385,12 @@ contains
         ! Compute the longwave derivatives needed by Hogan and Bozzo
         ! (2015) approximate radiation update scheme
         if (config%do_lw_derivatives) then
-          call calc_lw_derivatives_ica(ng, nlev, jcol, transmittance, flux_up(:,nlev+1), &
-               &                       flux%lw_derivatives)
+          call calc_lw_derivatives_ica(ng, nlev, 1, transmittance, flux_up(:,nlev+1), &
+               &                       flux%lw_derivatives(jcol:jcol,1:nlev+1))
           if (total_cloud_cover < 1.0_jprb - config%cloud_fraction_threshold) then
             ! Modify the existing derivative with the contribution from the clear sky
-            call modify_lw_derivatives_ica(ng, nlev, jcol, trans_clear, flux_up_clear(:,nlev+1), &
-                 &                         1.0_jprb-total_cloud_cover, flux%lw_derivatives)
+            call modify_lw_derivatives_ica(ng, nlev, 1, trans_clear, flux_up_clear(:,nlev+1), &
+                 &                         1.0_jprb-total_cloud_cover, flux%lw_derivatives(jcol:jcol,1:nlev+1))
           end if
         end if
 
@@ -407,8 +407,8 @@ contains
         end do
         
         if (config%do_lw_derivatives) then
-          call calc_lw_derivatives_ica(ng, nlev, jcol, trans_clear, flux_up_clear(:,nlev+1), &
-               &                       flux%lw_derivatives)
+          call calc_lw_derivatives_ica(ng, nlev, 1, trans_clear, flux_up_clear(:,nlev+1), &
+               &                       flux%lw_derivatives(jcol:jcol,1:nlev+1))
  
         end if
       end if ! Cloud is present in profile

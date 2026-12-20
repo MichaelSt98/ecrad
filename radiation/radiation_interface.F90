@@ -652,6 +652,12 @@ contains
       flux%lw_dn_surf_g(:,istartcol:iendcol) = flux_rev%lw_dn_surf_g(:,istartcol:iendcol)
     end if
 
+    ! The derivative is defined on half-levels, like the broadband fluxes.
+    if (config%do_lw .and. config%do_lw_derivatives .and. associated(flux%lw_derivatives)) then
+      flux%lw_derivatives(istartcol:iendcol,1:nlev+1) &
+           &  = flux_rev%lw_derivatives(istartcol:iendcol,nlev+1:1:-1)
+    end if
+
     ! Reorder fluxes
     if (config%do_lw .and. associated(flux%lw_up)) then
       flux%lw_up(istartcol:iendcol,:) &

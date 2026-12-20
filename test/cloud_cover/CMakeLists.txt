@@ -37,6 +37,23 @@ set_target_properties( ecrad_${PREC}_reverse_cloud_cover PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
 
 ecbuild_add_test(
+    TARGET ecrad_${PREC}_lw_derivative_helpers
+    SOURCES lw_derivative_helpers.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+)
+set_target_properties( ecrad_${PREC}_lw_derivative_helpers PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_lw_derivative_blocks
+    SOURCES lw_derivative_blocks.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+set_target_properties( ecrad_${PREC}_lw_derivative_blocks PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
     TARGET ecrad_${PREC}_reverse_gas
     SOURCES reverse_gas.F90
     LIBS ecrad.${PREC} ecrad_base.${PREC}

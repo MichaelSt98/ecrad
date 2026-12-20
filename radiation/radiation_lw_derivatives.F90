@@ -54,8 +54,9 @@ contains
     real(jprb), intent(in) :: transmittance(ng,nlev)
     real(jprb), intent(in) :: flux_up_surf(ng) ! Upwelling surface spectral flux (W m-2)
     
-    ! Output
-    real(jprb), intent(out) :: lw_derivatives(:,:) ! dimensioned (ncol,nlev+1)
+    ! Only row icol is written; other rows retain their definedness.
+    ! No incoming value in row icol is read.
+    real(jprb), intent(inout) :: lw_derivatives(:,:) ! dimensioned (ncol,nlev+1)
 
     ! Rate of change of spectral flux at a given height with respect
     ! to the surface value
@@ -154,8 +155,9 @@ contains
     real(jprb), intent(in) :: u_matrix(nreg,nreg,nlev+1) ! Upward overlap matrix
     real(jprb), intent(in) :: flux_up_surf(ng) ! Upwelling surface spectral flux (W m-2)
     
-    ! Output
-    real(jprb), intent(out) :: lw_derivatives(:,:) ! dimensioned (ncol,nlev+1)
+    ! Only row icol is written; other rows retain their definedness.
+    ! No incoming value in row icol is read.
+    real(jprb), intent(inout) :: lw_derivatives(:,:) ! dimensioned (ncol,nlev+1)
 
     ! Rate of change of spectral flux at a given height with respect
     ! to the surface value
@@ -216,8 +218,9 @@ contains
     real(jprb), intent(in) :: u_matrix(nreg,nreg,nlev+1) ! Upward overlap matrix
     real(jprb), intent(in) :: flux_up_surf(ng) ! Upwelling surface spectral flux (W m-2)
     
-    ! Output
-    real(jprb), intent(out) :: lw_derivatives(:,:) ! dimensioned (ncol,nlev+1)
+    ! Only row icol is written; other rows retain their definedness.
+    ! No incoming value in row icol is read.
+    real(jprb), intent(inout) :: lw_derivatives(:,:) ! dimensioned (ncol,nlev+1)
 
     ! Rate of change of spectral flux at a given height with respect
     ! to the surface value

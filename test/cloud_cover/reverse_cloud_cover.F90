@@ -28,7 +28,9 @@ program reverse_cloud_cover
   real(jprb) :: expected(ncol), c1, c2
   real(jprb) :: sw_up_rev(ncol,nlev+1), sw_dn_rev(ncol,nlev+1)
   real(jprb) :: lw_up_rev(ncol,nlev+1), lw_dn_rev(ncol,nlev+1)
+  real(jprb) :: derivative_rev(ncol,nlev+1)
   integer :: jcol
+  character(len=80) :: argument
 
   config%i_gas_model_sw = IGasModelMonochromatic
   config%i_gas_model_lw = IGasModelMonochromatic
@@ -81,6 +83,20 @@ program reverse_cloud_cover
   cloud%fraction(8,:) = 0.0_jprb
   expected(8) = 0.0_jprb
   call flux%allocate(config,1,ncol,nlev)
+
+  ! Manual, unwaived reproducer for the separate whole-flux native block
+  ! issue documented in KNOWN_ISSUES.md. It is not a normal CTest case.
+  call get_command_argument(1,argument)
+  if (trim(argument)=='whole_flux_block_native') then
+    call flux%deallocate()
+    config%do_sw = .false.
+    call flux%allocate(config,5,11,nlev)
+    thermo%pressure_hl = thermo%pressure_hl(:,nlev+1:1:-1)
+    thermo%temperature_hl = thermo%temperature_hl(:,nlev+1:1:-1)
+    cloud%fraction = cloud%fraction(:,nlev:1:-1)
+    call run_block(5,11)
+    stop
+  end if
 
   ! A non-one-based temporary is created even with a full-sized caller flux.
   flux%cloud_cover_sw = sentinel_sw
@@ -177,8 +193,8 @@ program reverse_cloud_cover
        & any(flux%cloud_cover_lw(12:15)/=sentinel_lw)) error stop 'McICA LW outside block'
   config%do_lw_derivatives = .false.
 
-  ! A non-one-based temporary also used to overrun the LW derivative
-  ! dummy. Reverse currently does not copy derivatives back.
+  ! Reverse copies the active derivative half-levels back. Compare to a
+  ! native-order calculation with a valid, globally based output pointer.
   config%i_solver_sw = ISolverTripleclouds
   config%i_solver_lw = ISolverTripleclouds
   config%do_lw_derivatives = .true.
@@ -186,7 +202,21 @@ program reverse_cloud_cover
   flux%lw_derivatives = sentinel_lw
   call run_block(5,11)
   call check_range(5,11)
-  if (any(flux%lw_derivatives/=sentinel_lw)) error stop 'unexpected derivative copy-back'
+  derivative_rev = flux%lw_derivatives
+  if (.not. all(ieee_is_finite(derivative_rev(5:11,:)))) error stop 'nonfinite reverse derivative'
+  if (any(derivative_rev(1:4,:)/=sentinel_lw) .or. &
+       & any(derivative_rev(12:ncol,:)/=sentinel_lw)) error stop 'reverse derivative outside block'
+  thermo%pressure_hl = thermo%pressure_hl(:,nlev+1:1:-1)
+  thermo%temperature_hl = thermo%temperature_hl(:,nlev+1:1:-1)
+  cloud%fraction = cloud%fraction(:,nlev:1:-1)
+  flux%lw_derivatives = sentinel_lw
+  call run_block(5,11)
+  if (.not. all(ieee_is_finite(flux%lw_derivatives(5:11,:)))) error stop 'nonfinite native derivative'
+  if (maxval(abs(flux%lw_derivatives(5:11,:)-derivative_rev(5:11,nlev+1:1:-1)))>tolerance) &
+       & error stop 'derivative reversal'
+  thermo%pressure_hl = thermo%pressure_hl(:,nlev+1:1:-1)
+  thermo%temperature_hl = thermo%temperature_hl(:,nlev+1:1:-1)
+  cloud%fraction = cloud%fraction(:,nlev:1:-1)
   config%do_lw_derivatives = .false.
 
   config%do_sw = .false.

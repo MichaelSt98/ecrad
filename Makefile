@@ -162,7 +162,7 @@ symlinks: clean-symlinks
 	cd practical && ln -s ../bin/ecrad
 	cd practical && ln -s ../data
 
-test: test_overlap test_ifs test_i3rc test_ckdmip test_reverse_cloud_cover test_reverse_gas test_reverse_ecckd test_reverse_ecckd_spectral_output
+test: test_overlap test_ifs test_i3rc test_ckdmip test_reverse_cloud_cover test_lw_derivatives test_reverse_gas test_reverse_ecckd test_reverse_ecckd_spectral_output
 
 # Compile from driver/ so profile module and library paths resolve as usual.
 test_overlap: build
@@ -171,6 +171,12 @@ test_overlap: build
 test_reverse_cloud_cover: libradiation
 	cd driver && $(MAKE) test_reverse_cloud_cover
 	./driver/test_reverse_cloud_cover
+
+test_lw_derivatives: libradiation
+	cd driver && $(FC) $(FCFLAGS) ../test/cloud_cover/lw_derivative_helpers.F90 $(LIBS) -o ../bin/test_lw_derivative_helpers
+	cd driver && $(FC) $(FCFLAGS) ../test/cloud_cover/lw_derivative_blocks.F90 $(LIBS) -o ../bin/test_lw_derivative_blocks
+	./bin/test_lw_derivative_helpers
+	./bin/test_lw_derivative_blocks
 
 test_reverse_gas: libradiation
 	cd driver && $(MAKE) test_reverse_gas
@@ -196,7 +202,7 @@ test_ckdmip:
 clean: clean-tests clean-toplevel clean-utilities clean-mods clean-symlinks
 
 clean-tests:
-	rm -f bin/test_overlap_cover_blocks
+	rm -f bin/test_overlap_cover_blocks bin/test_lw_derivative_helpers bin/test_lw_derivative_blocks
 	cd test/ifs && $(MAKE) clean
 	cd test/i3rc && $(MAKE) clean
 	cd test/ckdmip && $(MAKE) clean
@@ -223,5 +229,5 @@ clean-autosaves:
 
 .PHONY: all build help deps clean-deps libifsaux libdummydrhook libutilities libifsrrtm \
 	libradiation driver symlinks clean clean-toplevel test test_overlap test_ifs ifsdriver \
-	test_i3rc test_reverse_cloud_cover test_reverse_gas test_reverse_ecckd test_reverse_ecckd_spectral_output \
+	test_i3rc test_reverse_cloud_cover test_lw_derivatives test_reverse_gas test_reverse_ecckd test_reverse_ecckd_spectral_output \
 	clean-tests clean-utilities clean-mods clean-symlinks

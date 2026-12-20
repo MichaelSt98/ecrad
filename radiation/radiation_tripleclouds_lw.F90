@@ -595,8 +595,8 @@ contains
         ! fluxes into the regions of the lowest layer; we sum over
         ! regions first to provide a simple spectral flux upwelling
         ! from the surface
-        call calc_lw_derivatives_region(ng, nlev, nregions, jcol, transmittance, &
-             &  u_matrix(:,:,:,jcol), sum(flux_up,2), flux%lw_derivatives)
+        call calc_lw_derivatives_region(ng, nlev, nregions, 1, transmittance, &
+             &  u_matrix(:,:,:,jcol), sum(flux_up,2), flux%lw_derivatives(jcol:jcol,1:nlev+1))
       end if
       
     end do ! Loop over columns
