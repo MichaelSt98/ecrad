@@ -176,7 +176,148 @@ program native_cover_solver_blocks
       allocate(global%cloud_cover_sw(ncol),global%cloud_cover_lw(ncol))
     end do
   end do
-contains
+  call check_night_cover_integration()
+ contains
+  ! Exercise the two changes together with real ecCKD optics and a single
+  ! block-allocated flux object reused across mixed day, night, and day.
+  subroutine check_night_cover_integration()
+    type(flux_type) :: full, partial
+    real(jprb) :: day_angles(ncol)
+    real(jprb), allocatable :: saved_dn(:,:), saved_up(:,:), saved_clear(:,:)
+    real(jprb), allocatable :: saved_dn_band(:,:), saved_up_band(:,:), saved_clear_band(:,:)
+    integer :: clear_mode, phase, col
+
+    config%i_solver_sw=ISolverTripleclouds
+    config%i_solver_lw=ISolverTripleclouds
+    config%do_toa_spectral_flux=.true.
+    config%use_beta_overlap=.false.
+    if (config%n_g_sw<=0 .or. config%n_g_lw<=0 .or. config%n_bands_sw<=0) &
+         & error stop 'integration requires positive spectral counts'
+    do col=1,ncol
+      day_angles(col)=0.3_jprb+0.02_jprb*real(col,jprb)
+    end do
+    day_angles(6)=0.0_jprb
+    day_angles(9)=0.5e-10_jprb
+    allocate(saved_dn(config%n_g_sw,first:last),saved_up(config%n_g_sw,first:last), &
+         & saved_clear(config%n_g_sw,first:last))
+    allocate(saved_dn_band(config%n_bands_sw,first:last),saved_up_band(config%n_bands_sw,first:last), &
+         & saved_clear_band(config%n_bands_sw,first:last))
+
+    do clear_mode=0,1
+      config%do_clear=clear_mode==1
+      call full%allocate(config,1,ncol,nlev)
+      call partial%allocate(config,first,last,nlev)
+      if (lbound(partial%sw_up,1)/=first .or. ubound(partial%sw_up,1)/=last) &
+           & error stop 'integration flux bounds'
+      deallocate(partial%cloud_cover_sw,partial%cloud_cover_lw)
+      allocate(partial%cloud_cover_sw(3:13),partial%cloud_cover_lw(3:13))
+      call initialise_integration(full)
+      call initialise_integration(partial)
+      do phase=1,3
+        single%cos_sza=day_angles
+        if (phase==2) single%cos_sza=0.0_jprb
+        call radiation(ncol,nlev,1,ncol,config,single,thermo,gas,cloud,aerosol,full)
+        call radiation(ncol,nlev,first,last,config,single,thermo,gas,cloud,aerosol,partial)
+        if (phase==1) then
+          saved_dn=partial%sw_dn_toa_g
+          saved_up=partial%sw_up_toa_g
+          saved_dn_band=partial%sw_dn_toa_band
+          saved_up_band=partial%sw_up_toa_band
+          if (config%do_clear) then
+            saved_clear=partial%sw_up_toa_clear_g
+            saved_clear_band=partial%sw_up_toa_clear_band
+          end if
+        else if (phase==3) then
+          if (any(partial%sw_dn_toa_g/=saved_dn) .or. any(partial%sw_up_toa_g/=saved_up) .or. &
+               & any(partial%sw_dn_toa_band/=saved_dn_band) .or. &
+               & any(partial%sw_up_toa_band/=saved_up_band)) error stop 'integrated A restoration'
+          if (config%do_clear) then
+            if (any(partial%sw_up_toa_clear_g/=saved_clear) .or. &
+                 & any(partial%sw_up_toa_clear_band/=saved_clear_band)) error stop 'integrated clear A restoration'
+          end if
+        end if
+        if (any(partial%cloud_cover_sw(3:4)/=sentinel) .or. &
+             & any(partial%cloud_cover_sw(12:13)/=sentinel) .or. &
+             & any(partial%cloud_cover_lw(3:4)/=sentinel) .or. &
+             & any(partial%cloud_cover_lw(12:13)/=sentinel)) error stop 'integration cover guard'
+        call compare(partial%cloud_cover_sw(first:last),full%cloud_cover_sw(first:last),'integrated SW cover')
+        call compare(partial%cloud_cover_lw(first:last),full%cloud_cover_lw(first:last),'integrated LW cover')
+        do col=first,last
+          call compare(partial%lw_up(col,:),full%lw_up(col,:),'integrated LW up')
+          call compare(partial%lw_dn(col,:),full%lw_dn(col,:),'integrated LW down')
+          call compare(partial%lw_dn_surf_g(:,col),full%lw_dn_surf_g(:,col),'integrated LW surface g')
+          call compare(partial%lw_up_toa_g(:,col),full%lw_up_toa_g(:,col),'integrated LW TOA g')
+          call compare(partial%lw_up_toa_band(:,col),full%lw_up_toa_band(:,col),'integrated LW TOA bands')
+          call compare(partial%sw_up(col,:),full%sw_up(col,:),'integrated SW up')
+          call compare(partial%sw_dn(col,:),full%sw_dn(col,:),'integrated SW down')
+          call compare(partial%sw_dn_direct_surf_g(:,col),full%sw_dn_direct_surf_g(:,col),'integrated SW direct g')
+          call compare(partial%sw_dn_diffuse_surf_g(:,col),full%sw_dn_diffuse_surf_g(:,col),'integrated SW diffuse g')
+          call compare(partial%sw_dn_toa_g(:,col),full%sw_dn_toa_g(:,col),'integrated SW TOA down g')
+          call compare(partial%sw_up_toa_g(:,col),full%sw_up_toa_g(:,col),'integrated SW TOA up g')
+          call compare(partial%sw_dn_toa_band(:,col),full%sw_dn_toa_band(:,col),'integrated SW TOA down bands')
+          call compare(partial%sw_up_toa_band(:,col),full%sw_up_toa_band(:,col),'integrated SW TOA up bands')
+          if (config%do_clear) then
+            call compare(partial%sw_up_toa_clear_g(:,col),full%sw_up_toa_clear_g(:,col),'integrated clear TOA g')
+            call compare(partial%sw_up_toa_clear_band(:,col),full%sw_up_toa_clear_band(:,col), &
+                 & 'integrated clear TOA bands')
+          end if
+          if (single%cos_sza(col)<1.0e-10_jprb) then
+            if (any(partial%sw_dn_toa_g(:,col)/=0.0_jprb) .or. &
+                 & any(partial%sw_up_toa_g(:,col)/=0.0_jprb) .or. &
+                 & any(partial%sw_dn_toa_band(:,col)/=0.0_jprb) .or. &
+                 & any(partial%sw_up_toa_band(:,col)/=0.0_jprb)) error stop 'integrated night TOA'
+            if (config%do_clear) then
+              if (any(partial%sw_up_toa_clear_g(:,col)/=0.0_jprb) .or. &
+                   & any(partial%sw_up_toa_clear_band(:,col)/=0.0_jprb)) error stop 'integrated clear night TOA'
+            end if
+          else
+            if (maxval(partial%sw_dn_toa_g(:,col))<=0.0_jprb) error stop 'integrated day has no SW flux'
+          end if
+        end do
+      end do
+      call release_integration(full)
+      call release_integration(partial)
+    end do
+    config%do_clear=.true.
+    config%do_toa_spectral_flux=.false.
+  end subroutine check_night_cover_integration
+
+  subroutine initialise_integration(f)
+    type(flux_type), intent(inout) :: f
+    call seed_profiles(f)
+    f%cloud_cover_sw=sentinel
+    f%cloud_cover_lw=sentinel
+    f%sw_dn_diffuse_surf_g=sentinel
+    f%sw_dn_toa_g=sentinel
+    f%sw_up_toa_g=sentinel
+    f%sw_dn_toa_band=sentinel
+    f%sw_up_toa_band=sentinel
+    f%lw_up_toa_g=sentinel
+    f%lw_up_toa_band=sentinel
+    if (config%do_clear) then
+      f%sw_up_clear=sentinel
+      f%sw_dn_clear=sentinel
+      f%sw_dn_direct_clear=sentinel
+      f%sw_dn_diffuse_surf_clear_g=sentinel
+      f%sw_dn_direct_surf_clear_g=sentinel
+      f%sw_up_toa_clear_g=sentinel
+      f%sw_up_toa_clear_band=sentinel
+      f%lw_up_clear=sentinel
+      f%lw_dn_clear=sentinel
+      f%lw_dn_surf_clear_g=sentinel
+      f%lw_up_toa_clear_g=sentinel
+      f%lw_up_toa_clear_band=sentinel
+    end if
+  end subroutine initialise_integration
+
+  subroutine release_integration(f)
+    type(flux_type), intent(inout) :: f
+    ! The production deallocator currently omits TOA band pointers.
+    deallocate(f%sw_dn_toa_band,f%sw_up_toa_band,f%lw_up_toa_band)
+    if (config%do_clear) deallocate(f%sw_up_toa_clear_band,f%lw_up_toa_clear_band)
+    call f%deallocate()
+  end subroutine release_integration
+
   subroutine check_absent_profiles()
     call check_profiles(global,first,last)
   end subroutine check_absent_profiles
