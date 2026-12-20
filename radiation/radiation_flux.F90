@@ -130,6 +130,7 @@ contains
   ! Allocate arrays for flux profiles, using config to define which
   ! fluxes are needed.  The arrays are dimensioned for columns between
   ! istartcol, iendcol and levels from 1 to nlev+1
+  ! Call deallocate before reusing a previously allocated flux object.
   subroutine allocate_flux_type(this, config, istartcol, iendcol, nlev)
 
     use yomhook,          only : lhook, dr_hook, jphook
@@ -305,7 +306,9 @@ contains
 
 
   !---------------------------------------------------------------------
-  ! Deallocate flux arrays
+  ! Deallocate flux arrays. Associated components are treated as owned
+  ! allocation targets, including the TOA band pointers; callers must
+  ! not pass borrowed targets or retain aliases across this call.
   subroutine deallocate_flux_type(this)
 
     use yomhook,          only : lhook, dr_hook, jphook
@@ -402,6 +405,22 @@ contains
     if (associated(this%sw_dn_surf_clear_band)) then
       deallocate(this%sw_dn_surf_clear_band)
       deallocate(this%sw_dn_direct_surf_clear_band)
+    end if
+
+    if (associated(this%lw_up_toa_band)) then
+      deallocate(this%lw_up_toa_band)
+    end if
+    if (associated(this%lw_up_toa_clear_band)) then
+      deallocate(this%lw_up_toa_clear_band)
+    end if
+    if (associated(this%sw_dn_toa_band)) then
+      deallocate(this%sw_dn_toa_band)
+    end if
+    if (associated(this%sw_up_toa_band)) then
+      deallocate(this%sw_up_toa_band)
+    end if
+    if (associated(this%sw_up_toa_clear_band)) then
+      deallocate(this%sw_up_toa_clear_band)
     end if
 
     if (associated(this%lw_dn_surf_canopy)) then

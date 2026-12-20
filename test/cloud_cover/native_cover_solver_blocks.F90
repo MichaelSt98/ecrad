@@ -312,9 +312,6 @@ program native_cover_solver_blocks
 
   subroutine release_integration(f)
     type(flux_type), intent(inout) :: f
-    ! The production deallocator currently omits TOA band pointers.
-    deallocate(f%sw_dn_toa_band,f%sw_up_toa_band,f%lw_up_toa_band)
-    if (config%do_clear) deallocate(f%sw_up_toa_clear_band,f%lw_up_toa_clear_band)
     call f%deallocate()
   end subroutine release_integration
 

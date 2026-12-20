@@ -350,10 +350,6 @@ contains
   end subroutine first_night
 
   subroutine release_flux()
-    ! The production deallocator currently omits these TOA band pointers.
-    if (associated(flux%sw_dn_toa_band)) deallocate(flux%sw_dn_toa_band)
-    if (associated(flux%sw_up_toa_band)) deallocate(flux%sw_up_toa_band)
-    if (associated(flux%sw_up_toa_clear_band)) deallocate(flux%sw_up_toa_clear_band)
     call flux%deallocate()
     deallocate(flux)
   end subroutine release_flux

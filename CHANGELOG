@@ -1,4 +1,10 @@
 Unreleased
+	- flux_type%deallocate now also deallocates all five associated TOA
+	  spectral band pointers, independently, following the existing owned-
+	  pointer convention. This intentionally changes lifetime behavior:
+	  borrowed or non-deallocatable targets must not be passed to this
+	  deallocator and external aliases become invalid. Explicitly deallocate
+	  an allocated flux object before allocating it with a new configuration
 	- Correct all-gas unit and scale checks when the optional status is
 	  requested. A mismatch in an earlier gas can no longer be hidden by
 	  a later matching gas; ecCKD results can change for mixed gas units or
