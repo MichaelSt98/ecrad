@@ -656,7 +656,14 @@ contains
 
   !---------------------------------------------------------------------
   ! Copy data to "gas_rev", reversing the height ordering of the gas
-  ! data
+  ! data in the selected columns. The destination has the full column
+  ! extent required by native gas optics. Other columns are zero padding,
+  ! not reversed atmospheric profiles.
+  ! The first-dimension bounds are 1:this%ncol, including for partial
+  ! blocks. As before, INTENT(OUT) default-initializes the destination
+  ! pointer without releasing its previous target. A previously allocated
+  ! target needs another alias for reclamation; full-width storage can
+  ! increase the amount leaked on reuse.
   subroutine reverse_gas(this, istartcol, iendcol, gas_rev)
 
     class(gas_type), intent(in) :: this
@@ -678,7 +685,8 @@ contains
     end if
 
     if (associated(this%mixing_ratio)) then
-      allocate(gas_rev%mixing_ratio(istartcol:iendcol,this%nlev,NMaxGases))
+      allocate(gas_rev%mixing_ratio(this%ncol,this%nlev,NMaxGases))
+      gas_rev%mixing_ratio = 0.0_jprb
       gas_rev%mixing_ratio(istartcol:iendcol,:,:) &
            &  = this%mixing_ratio(istartcol:iendcol,this%nlev:1:-1,:)
     end if
