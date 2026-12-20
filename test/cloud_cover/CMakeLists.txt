@@ -20,6 +20,14 @@ set_target_properties( ecrad_${PREC}_cloud_cover_ranges PROPERTIES
 file( MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
 
 ecbuild_add_test(
+    TARGET ecrad_${PREC}_tripleclouds_sw_night_toa
+    SOURCES tripleclouds_sw_night_toa.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+)
+set_target_properties( ecrad_${PREC}_tripleclouds_sw_night_toa PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
     TARGET ecrad_${PREC}_overlap_cover_blocks
     SOURCES overlap_cover_blocks.F90
     LIBS ecrad.${PREC} ecrad_base.${PREC}

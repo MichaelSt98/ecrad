@@ -240,9 +240,12 @@ contains
 
         flux%sw_dn_diffuse_surf_g(:,jcol) = 0.0_jprb
         flux%sw_dn_direct_surf_g(:,jcol)  = 0.0_jprb
+        flux%sw_dn_toa_g(:,jcol) = 0.0_jprb
+        flux%sw_up_toa_g(:,jcol) = 0.0_jprb
         if (config%do_clear) then
           flux%sw_dn_diffuse_surf_clear_g(:,jcol) = 0.0_jprb
           flux%sw_dn_direct_surf_clear_g(:,jcol)  = 0.0_jprb
+          flux%sw_up_toa_clear_g(:,jcol) = 0.0_jprb
         end if
 
         cycle
