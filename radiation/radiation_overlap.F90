@@ -314,8 +314,10 @@ contains
     ! Regions smaller than this are ignored
     real(jprb), intent(in), optional :: cloud_fraction_threshold
 
-    ! The diagnosed cloud cover is an optional output
-    real(jprb), intent(out), optional :: cloud_cover(:)
+    ! Optional diagnosed cloud cover: only istartcol:iendcol is written.
+    ! Other elements retain their definedness and, if defined, their values.
+    ! Incoming values are not read, so active elements need not be defined.
+    real(jprb), intent(inout), optional :: cloud_cover(:)
 
     ! Do we use Shonk et al.'s (2010) "beta" overlap parameter?
     logical, intent(in), optional :: use_beta_overlap
