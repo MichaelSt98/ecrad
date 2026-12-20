@@ -18,3 +18,11 @@ ecbuild_add_test(
 set_target_properties( ecrad_${PREC}_cloud_cover_ranges PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
 file( MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
+    TARGET ecrad_${PREC}_overlap_cover_blocks
+    SOURCES overlap_cover_blocks.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+)
+set_target_properties( ecrad_${PREC}_overlap_cover_blocks PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
