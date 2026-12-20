@@ -54,6 +54,15 @@ set_target_properties( ecrad_${PREC}_lw_derivative_blocks PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
 
 ecbuild_add_test(
+    TARGET ecrad_${PREC}_native_cover_solver_blocks
+    SOURCES native_cover_solver_blocks.F90
+    LIBS ecrad.${PREC} ecrad_base.${PREC}
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+set_target_properties( ecrad_${PREC}_native_cover_solver_blocks PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/module" )
+
+ecbuild_add_test(
     TARGET ecrad_${PREC}_reverse_gas
     SOURCES reverse_gas.F90
     LIBS ecrad.${PREC} ecrad_base.${PREC}
