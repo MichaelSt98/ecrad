@@ -555,6 +555,7 @@ program ecrad_ifs_driver
 #if defined(_OPENACC)
   !$ACC WAIT(1)
   !$ACC END DATA
+  !$ACC WAIT
 #endif
 #if defined(OMPGPU)
   !$OMP END TARGET DATA
